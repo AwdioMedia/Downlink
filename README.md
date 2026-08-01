@@ -1,3 +1,3 @@
 ![logo](./media/logo.png)
 # Downlink for Obsidian
-Downlink transforms RSS feeds (podcasts, YouTube, blogs, etc.) into a local knowledge management system inside [Obsidian](https://obsidian.md). In conjunction with the Bases Core Plugin, Downlink's highly structured YAML frontmatter turns raw feed metadata into dynamic databases and dashboards.
+Downlink transforms RSS feeds (podcasts, YouTube, blogs, etc.) into a local knowledge management system inside [Obsidian](https://obsidian.md). In conjunction with the Bases Core Plugin, Downlink's highly structured YAML frontmatter turns raw feed metadata into dynamic databases.
