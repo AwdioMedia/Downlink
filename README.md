@@ -1,4 +1,6 @@
 <img src="logo no background.png" style="width: 100%" alt="Logo">
 
-# Downlink
-Downlink is a community plugin for the notetaking app Obsidian. Downlink continuously ingests RSS feed metadata (podcasts, YouTube, blogs, etc.) into Obsidian, allowing users to build local knowledge management systems. Downlink parses RSS feed XML to populate YAML fields in Obsidian notes.
+# Downlink for [Obsidian](https://obsidian.md)
+Turn metadata from RSS feeds into a local, easily searchable knowledge management system. Downlink pulls down RSS feeds (podcasts, YouTube, blogs, etc.), parses their XML, and uses these metadata to populate YAML fields in Obsidian notes. 
+
+
