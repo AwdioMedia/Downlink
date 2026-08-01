@@ -1,6 +1,4 @@
-<img src="logo no background.png" style="width: 100%" alt="Logo">
+<img src="logo no background.png" alt="Logo" width:"500">
 
-# Downlink for [Obsidian](https://obsidian.md)
-Turn metadata from RSS feeds into a local, easily searchable knowledge management system. Downlink pulls down RSS feeds (podcasts, YouTube, blogs, etc.), parses their XML, and uses these data to populate YAML fields in Obsidian notes. 
-
-
+# Downlink for Obsidian
+Downlink transforms RSS feeds (podcasts, YouTube, blogs, etc.) into a local knowledge management system inside [Obsidian](https://obsidian.md). In conjunction with the Bases Core Plugin, Downlink's highly structured YAML frontmatter turns raw feed metadata into dynamic databases and dashboards.
