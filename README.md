@@ -12,6 +12,9 @@ Downlink transforms RSS feeds (podcasts, YouTube, blogs, etc.) into a local know
 
 # More from Awdio
 [Awdio Media Group](https://awdio.org)
+
 [Fart FM®](https://fart.fm)
+
 [The Governed](https://governed.org)
+
 [The Show Notes](https://theshownotes.net)
