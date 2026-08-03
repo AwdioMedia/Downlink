@@ -17,6 +17,14 @@ Downlink transforms RSS feeds (podcasts, YouTube, blogs, etc.) into a local know
 - Metrics
 - Activity Stream
 
+# Podcasts
+- podcasting 2.0
+- stream or download media
+
+# YouTube
+- bring your own API key
+- choose to include shorts
+
 # 2 Audience
 Create a local repository of content metadata.
 
@@ -51,9 +59,21 @@ We also have [merch](https://merch.downlink.io)
 - [Stickers](https://merch.downlink.io/products/downlink-sticker)
 
 # 4 Dependencies
-Downlink requires users to activate two Obsidian Core Plugins:
-- Bases: Create databases
-- Templates: Create new notes upon ingestion of new content (episodes, podcasts, YouTube videos, YouTube channels, etc.) with highly structured YAML frontmatter
+Downlink requires users to activate two Obsidian Core Plugins: Templates and Bases
+
+## 4.1 Templates
+Downlink includes numerous templates with highly structured YAML frontmatter.
+
+### 4.1.1 Podcasts
+Channel-level
+### 4.1.2 Podcast Episodes
+Episode-level
+### 4.1.3 YouTube Channels
+Channel-level
+### 4.1.4 YouTube Videos
+Video-level
+## 4.2 Bases
+Create databases
 
 # 5 Help
 ## 5.1 Documentation
