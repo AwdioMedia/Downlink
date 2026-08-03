@@ -2,57 +2,75 @@
 # Downlink for Obsidian
 Downlink transforms RSS feeds (podcasts, YouTube, blogs, etc.) into a local knowledge management system (KMS) inside [Obsidian](https://obsidian.md). In conjunction with the Bases and Templates Core Plugins, Downlink's highly structured YAML frontmatter turns raw feed metadata into dynamic databases.
 
-# Features
-## Downlink Dashboard
-- Feed List
-- Metrics
-- Activity Stream
-
-## Highly Structured Templates
+# 1 Features
+## 1.1 Highly Structured Templates
 - YAML frontmatter optimized to ingest podcasts, YouTube, and more
 - Pre-configured Bases automate the creation of your local KMS
 
-## Feed Diversity
+## 1.2 Feed Diversity
 - Podcasts (including [Podcasting 2.0](https://podcasting2.org) tags)
 - YouTube channels
 - Blogs (Substack, Ghost, etc.)
 
-# Use Cases
-Create a local alternative
+## 1.3 Downlink Dashboard
+- Feed List
+- Metrics
+- Activity Stream
 
-## Podcast Production Companies
+# 2 Audience
+Create a local repository of content metadata.
+
+## 2.1 Podcast Production Companies
 - Build easily searchable local KMS of your already published content
 - Publish your vault to the web for fans to interact with. Build and foster community around your podcast(s)
 
-## YouTube Channel Managers
+## 2.2 YouTube Channel Managers
 - Easily search your channel outside of YouTube and YouTube Studio
 - Build easily searchable local KMS of your already published content
 
-## Individuals
+## 2.3 Individuals
 - Take notes on podcasts, YouTube videos, and more.
 - Publish your vaults to the web to build fandoms around your favorite creators
 
-# Commercial License (Optional)
-One-time, $100 (USD) per user perpetual license*.
-Purchase an optional commercial license to support ongoing development. Licenses are not refundable. See our refund policy (DRAFT AND LINK REFUND POLICY). 
+# 3 Support Downlink
+Downlink is free and open-source. Purchase <ins>optional</ins> licenses to support ongoing development.
 
-Purchase of a commercial license is redeemable toward a consulting call with the developer. (LINK TO CONSULTING GOOGLE FORM)
+Licenses are not refundable. See our refund policy (DRAFT AND LINK REFUND POLICY).
 
-We also accept one-time monetary contributions.
-We also have [merch](https://merch.downlink.io) if that's more your vibe.
+## 3.1 Commercial License (Businesses and Teams)
+One-time, $100 (USD) per user.
 
-*Perpetual license covers major version at time of purchase. Bug fixes and patches guaranteed for one year after purchase. Customers own that version forever, but major version updates are not guaranteed ongoing support. For full coverage, customers will need to purchase a new commercial license for each subsequent major version.
+Purchase of a commercial license is redeemable as a credit toward a custom vault setup. (LINK TO PROTON CALENDAR SCHEDULING). 
 
-# Dependencies
+## 3.2 Supporter License (Individuals)
+Pay what you want (recurring or one-time). We suggest $60 per year.
+
+## 3.3 Merch
+We also have [merch](https://merch.downlink.io)
+- [Shirts](https://merch.downlink.io/products/downlink-shirt)
+- [Stickers](https://merch.downlink.io/products/downlink-sticker)
+
+# 4 Dependencies
 Downlink requires users to activate two Obsidian Core Plugins:
 - Bases: Create databases
 - Templates: Create new notes upon ingestion of new content (episodes, podcasts, YouTube videos, YouTube channels, etc.) with highly structured YAML frontmatter
 
-# Plugin Documentation
+# 5 Help
+## 5.1 Documentation
 https://docs.downlink.io
 
-# More from Awdio
+## 5.2 Video Tutorials
+Subscribe to our [YouTube channel (@down-link)](https://youtube.com/@down-link). We will be publishing tutorials on a rolling basis. Stay tuned.
+
+## 5.3 Reddit
+We lurk and occasionally post on [r/ObsidianMD](https://www.reddit.com/r/ObsidianMD/) and [r/podcasting](https://www.reddit.com/r/podcasting/).
+
+Follow us: [u/down-link](https://www.reddit.com/user/down-link/)
+
+# 6 More from Awdio
 - [Awdio Media Group](https://awdio.org)
 - [Fart FM®](https://fart.fm)
 - [The Governed](https://governed.org)
 - [The Show Notes](https://theshownotes.net)
+----
+© Awdio LLC. All rights reserved.
