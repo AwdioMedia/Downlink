@@ -162,4 +162,8 @@ Follow us: [u/down-link](https://www.reddit.com/user/down-link/)
 - [The Governed](https://governed.org)
 - [The Show Notes](https://theshownotes.net)
 ----
-© Awdio LLC. All rights reserved.
+<p align="center">
+  <img src="./media/logo.png" alt="logo" width="300"><br>
+  Pull down, link up.<br>
+  © Awdio LLC. All rights reserved.
+</p>
