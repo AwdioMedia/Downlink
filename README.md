@@ -120,7 +120,7 @@ Create databases
 > Yes. Transcripts live in the body of a note. Downlink utilizes [Subtitles MD](https://community.obsidian.md/plugins/subtitles-md) for .srt. and .vtt support.
 
 **Do you support chapters? Chapter artwork?**
-> Yes, but only via <podcast:chapters> tag. Downlink does not support embedded ID3 tags for chapters or chapter artwork.
+> Yes, but only via `<podcast:chapters>` tag. Downlink does not support embedded ID3 tags for chapters or chapter artwork.
 
 # 5 Help
 ## 5.1 Documentation
@@ -137,7 +137,7 @@ Follow us: [u/down-link](https://www.reddit.com/user/down-link/)
 # Road Map
 ## Planned
 ### Podcasting
-- <podcast:podping>
+- `<podcast:podping>`
   - notify users when a podcast goes live
   - incorporate into Dashboard>Health 
 ### Video
