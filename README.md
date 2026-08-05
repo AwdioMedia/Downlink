@@ -80,7 +80,7 @@ Create databases
 > No, RSS readers are ephemeral in nature; you read something, then mark it as "read. Downlink creates a permanent KMS using XML metadata.
 
 **Does Downlink use tags?**
-> No. Obsidian users hold strong opinions on how best to implement tags in their vaults and we don't want to muddy up your systems. we use folders out of necessity, but won't complicate your vaults much more than that.
+> No. Obsidian users hold strong opinions on how best to implement tags in their vaults and we don't want to muddy up your systems. We use folders out of necessity, but won't complicate your vaults much more than that.
 
 **Are media files going to eat up all my disc space?**
 > We default to streaming. You can choose to download media files by default in advanced settings.
@@ -88,8 +88,8 @@ Create databases
 **Telemetry?**
 > No. None. No telemetry. No tracking. No reporting back to an outside server. The only outbound traffic comes from _optional_ API calls to the Podcast Index, YouTube, etc.
 
-**How does Downlink handles duplicates?**
-> We track podcast and episode GUIDs so as to avoid duplicate entries.
+**How does Downlink handle duplicate entries?**
+> We log podcast and episode GUIDs so as to avoid duplicate entries.
 
 **Advanced settings?**
 > See our documentation for a detailed breakdown of advanced settings: https://docs.downlink.io/advanced-settings
