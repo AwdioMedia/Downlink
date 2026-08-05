@@ -75,6 +75,53 @@ Video-level
 ## 4.2 Bases
 Create databases
 
+# FAQ
+**Is this an RSS reader?**
+> No, RSS readers are ephemeral in nature; you read something, then mark it as "read. Downlink creates a permanent KMS using XML metadata.
+
+**Does Downlink use tags?**
+> No. Obsidian users hold strong opinions on how best to implement tags in their vaults and we don't want to muddy up your systems. we use folders out of necessity, but won't complicate your vaults much more than that.
+
+**Are media files going to eat up all my disc space?**
+> We default to streaming. You can choose to download media files by default in advanced settings.
+
+**Telemetry?**
+> No. None. No telemetry. No tracking. No reporting back to an outside server. The only outbound traffic comes from _optional_ API calls to the Podcast Index, YouTube, etc.
+
+**How does Downlink handles duplicates?**
+> We track podcast and episode GUIDs so as to avoid duplicate entries.
+
+**Advanced settings?**
+> See our documentation for a detailed breakdown of advanced settings: https://docs.downlink.io/advanced-settings
+
+**Commercial use?**
+> Downlink is 100% free to use. We offer [optional licenses](#3-Support-Downlink) (commercials and supporter) for those wishing to support ongoing development. Commercial licenses are redeemable toward a custom vault build.
+
+**Do you support Podcasting 2.0?**
+> Yes. We parse: Alternate Enclosure, Chapters, Transcript, Funding, GUID, Podping, Podroll, and Remote Item.
+
+**Why do I need to provide my own YouTube API key?**
+> YouTube's RSS feeds are limited to only the 15 most recent videos. If you would like to ingest more, you'll need an API key.
+> Refer to https://docs.downlink.io for setup help.
+
+**Why do I need to provide my own Podcast Index API key?**
+> We use Apple Podcasts to search for podcasts to add to your vault, but the data Apple provides is limited (basic metadata, cover art, RSS URL, etc.); no API key required.
+> You can supercharge your search using the Podcast Index, but you'll need to secure your own API key.
+> Refer to https://docs.downlink.io for setup help.
+> We also allow users to completely turn off Apple Search in Advanced Settings; Downlink will fall back to requiring manually pasting in RSS feed URLs.
+
+**Mobile support?**
+> We are desktop only for now.
+
+**How does Downlink handle podcast show notes?**
+> Show notes live in the body of a note as markdown.
+
+**Do you support transcripts?**
+> Yes. Transcripts live in the body of a note. Downlink utilizes [Subtitles MD](https://community.obsidian.md/plugins/subtitles-md) for .srt. and .vtt support.
+
+**Do you support chapters? Chapter artwork?**
+> Yes, but only via <podcast:chapters> tag. Downlink does not support embedded ID3 tags for chapters or chapter artwork.
+
 # 5 Help
 ## 5.1 Documentation
 https://docs.downlink.io
@@ -87,7 +134,29 @@ We lurk and occasionally post on [r/ObsidianMD](https://www.reddit.com/r/Obsidia
 
 Follow us: [u/down-link](https://www.reddit.com/user/down-link/)
 
-# 6 More from Awdio
+# Road Map
+## Planned
+### Podcasting
+- <podcast:podping>
+  - notify users when a podcast goes live
+  - incorporate into Dashboard>Health 
+### Video
+- Twitch
+- Vimeo
+- PeerTube
+### Business
+- finance industry press releases
+- stock tickers
+### Law & Policy
+- Federal Register
+### Academia
+- academic journals
+### Journalism & Blogs
+- Ghost
+- Substack
+- beehiiv
+
+# 8 More from Awdio
 - [Awdio Media Group](https://awdio.org)
 - [Fart FM®](https://fart.fm)
 - [The Governed](https://governed.org)
