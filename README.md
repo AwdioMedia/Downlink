@@ -77,13 +77,17 @@ Create databases
 
 # FAQ
 **Is this an RSS reader?**
-> No, RSS readers are ephemeral in nature; you read something, then mark it as "read. Downlink creates a permanent KMS using XML metadata.
+> No, RSS readers are ephemeral in nature; you read something, then mark it as "read. Downlink on the other hand creates a permanent KMS using XML metadata.
+
+**How does Downlink compare to RSS Dashboard?**
+> [RSS Dashboard](https://community.obsidian.md/plugins/rss-dashboard) is a popular RSS reader for Obsidian. Downlink prioritizes knowledge management, whereas RSS Dashboard prioritizes consumption; you _can_ save items to your vault using RSS Dashboard, but that is not the priority.
+> Downlink was created with a commercial audience in mind, especially podcast production companies. We seek to provide a local, permanent store of XML metadata. That said, you are free to use Downlink however you'd like.
 
 **Does Downlink use tags?**
 > No. Obsidian users hold strong opinions on how best to implement tags in their vaults and we don't want to muddy up your systems. We use folders out of necessity, but won't complicate your vaults much more than that.
 
 **Are media files going to eat up all my disc space?**
-> We default to streaming. You can choose to download media files by default in advanced settings.
+> We default to streaming to save you disc space. You can choose to download media files by default in advanced settings.
 
 **Telemetry?**
 > No. None. No telemetry. No tracking. No reporting back to an outside server. The only outbound traffic comes from _optional_ API calls to the Podcast Index, YouTube, etc.
@@ -95,7 +99,8 @@ Create databases
 > See our documentation for a detailed breakdown of advanced settings: https://docs.downlink.io/advanced-settings
 
 **Commercial use?**
-> Downlink is 100% free to use. We offer [optional licenses](#3-Support-Downlink) (commercials and supporter) for those wishing to support ongoing development. Commercial licenses are redeemable toward a custom vault build.
+> Downlink is 100% free to use. We offer [optional licenses](#3-Support-Downlink) (commercial and supporter) for those wishing to support ongoing development.
+> Purchase of a Commercial License include a $100 credit toward the cost of a one hour strategy call with the developer.
 
 **Do you support Podcasting 2.0?**
 > Yes. We parse: Alternate Enclosure, Chapters, Transcript, Funding, GUID, Podping, Podroll, and Remote Item.
