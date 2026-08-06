@@ -1,0 +1,14 @@
+{
+	"id": "downlink",
+	"name": "Downlink",
+	"version": "1.0.0",
+	"minAppVersion": "1.0.0",
+	"description": "RSS-based metadata knowledge management system",
+	"author": "Awdio LLC",
+	"authorUrl": "https://awdio.org",
+	"fundingUrl": {
+		"Commercial License": "https://downlink.io",
+		"Merch": "https://merch.downlink.io"
+	},	
+	"isDesktopOnly": true
+}
