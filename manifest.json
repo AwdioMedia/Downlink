@@ -2,7 +2,7 @@
 	"id": "downlink",
 	"name": "Downlink",
 	"version": "1.0.0",
-	"minAppVersion": "1.0.0",
+	"minAppVersion": "1.7.2",
 	"description": "RSS-based metadata knowledge management system",
 	"author": "Awdio LLC",
 	"authorUrl": "https://awdio.org",

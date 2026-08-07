@@ -1,8 +1,33 @@
-/*
+.downlink-player-view {
+	display: flex;
+	flex-direction: column;
+	gap: var(--size-4-2);
+	padding: var(--size-4-2);
+}
 
-This CSS file will be included with your plugin, and
-available in the app when your plugin is enabled.
+.downlink-player-art {
+	aspect-ratio: 1 / 1;
+	background: var(--background-secondary);
+	border-radius: var(--radius-m);
+	overflow: hidden;
+}
 
-If your plugin does not need CSS, delete this file.
+.downlink-player-art img {
+	width: 100%;
+	height: 100%;
+	object-fit: cover;
+}
 
-*/
+.downlink-player-media video {
+	width: 100%;
+	border-radius: var(--radius-m);
+}
+
+.downlink-player-media audio {
+	width: 100%;
+}
+
+.downlink-player-meta {
+	font-size: var(--font-ui-small);
+	color: var(--text-muted);
+}

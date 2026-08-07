@@ -1,114 +1,111 @@
-import {
-	Editor,
-	MarkdownView,
-	MarkdownFileInfo,
-	Modal,
-	Notice,
-	Plugin,
-} from 'obsidian';
-import {
-	DEFAULT_SETTINGS,
-	MyPluginSettings,
-	SampleSettingTab,
-} from './settings';
+import { Plugin, WorkspaceLeaf } from 'obsidian';
+import { MediaPlayerView, MEDIA_PLAYER_VIEW_TYPE } from './ui/media-player-view';
+import { PodcastEpisode } from './types';
+import { DEFAULT_SETTINGS, DownlinkSettings, DownlinkSettingTab } from './settings';
 
-// Remember to rename these classes and interfaces!
+// Public-domain/CC0 test assets used only by the [Dev] commands below.
+const TEST_EPISODE_MP4: PodcastEpisode = {
+	title: '[Dev] MP4 test episode',
+	guid: 'downlink-dev-mp4',
+	enclosureUrl: 'https://interactive-examples.mdn.mozilla.net/media/cc0-videos/flower.mp4',
+	enclosureType: 'video/mp4',
+	alternateEnclosures: [],
+	transcripts: [],
+};
 
-export default class MyPlugin extends Plugin {
-	settings!: MyPluginSettings;
+const TEST_EPISODE_HLS: PodcastEpisode = {
+	title: '[Dev] HLS test episode',
+	guid: 'downlink-dev-hls',
+	enclosureUrl: 'https://test-videos.co.uk/vids/bigbuckbunny/mp4/h264/360/Big_Buck_Bunny_360_10s_1MB.mp4',
+	enclosureType: 'video/mp4',
+	alternateEnclosures: [
+		{
+			type: 'application/vnd.apple.mpegurl',
+			sources: ['https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8'],
+		},
+	],
+	transcripts: [],
+};
+
+const TEST_EPISODE_AUDIO: PodcastEpisode = {
+	title: '[Dev] Audio test episode',
+	guid: 'downlink-dev-audio',
+	enclosureUrl: 'https://www.soundhelix.com/examples/mp3/SoundHelix-Song-1.mp3',
+	enclosureType: 'audio/mpeg',
+	alternateEnclosures: [],
+	transcripts: [],
+};
+
+export default class DownlinkPlugin extends Plugin {
+	settings!: DownlinkSettings;
 
 	async onload() {
 		await this.loadSettings();
 
-		// This creates an icon in the left ribbon.
-		this.addRibbonIcon('dice', 'Sample', (_evt: MouseEvent) => {
-			// Called when the user clicks the icon.
-			new Notice('This is a notice!');
+		this.registerView(MEDIA_PLAYER_VIEW_TYPE, (leaf) => new MediaPlayerView(leaf, this));
+
+		this.addRibbonIcon('play-circle', 'Open Downlink player', () => {
+			void this.activateMediaPlayerView();
 		});
 
-		// This adds a status bar item to the bottom of the app. Does not work on mobile apps.
-		const statusBarItemEl = this.addStatusBarItem();
-		statusBarItemEl.setText('Status bar text');
-
-		// This adds a simple command that can be triggered anywhere
 		this.addCommand({
-			id: 'open-modal-simple',
-			name: 'Open modal (simple)',
+			id: 'open-media-player',
+			name: 'Open media player',
 			callback: () => {
-				new SampleModal(this.app).open();
+				void this.activateMediaPlayerView();
 			},
 		});
-		// This adds an editor command that can perform some operation on the current editor instance
+
+		// TODO(ingestion): remove these once real feed data can be loaded into the player.
 		this.addCommand({
-			id: 'replace-selected',
-			name: 'Replace selected content',
-			editorCallback: (
-				editor: Editor,
-				_ctx: MarkdownView | MarkdownFileInfo,
-			) => {
-				editor.replaceSelection('Sample editor command');
-			},
+			id: 'dev-load-test-episode-mp4',
+			name: '[Dev] Load test episode (MP4)',
+			callback: () => this.loadTestEpisode(TEST_EPISODE_MP4),
 		});
-		// This adds a complex command that can check whether the current state of the app allows execution of the command
 		this.addCommand({
-			id: 'open-modal-complex',
-			name: 'Open modal (complex)',
-			checkCallback: (checking: boolean) => {
-				// Conditions to check
-				const markdownView =
-					this.app.workspace.getActiveViewOfType(MarkdownView);
-				if (markdownView) {
-					// If checking is true, we're simply "checking" if the command can be run.
-					// If checking is false, then we want to actually perform the operation.
-					if (!checking) {
-						new SampleModal(this.app).open();
-					}
-
-					// This command will only show up in Command Palette when the check function returns true
-					return true;
-				}
-				return false;
-			},
+			id: 'dev-load-test-episode-hls',
+			name: '[Dev] Load test episode (HLS)',
+			callback: () => this.loadTestEpisode(TEST_EPISODE_HLS),
+		});
+		this.addCommand({
+			id: 'dev-load-test-episode-audio',
+			name: '[Dev] Load test episode (Audio)',
+			callback: () => this.loadTestEpisode(TEST_EPISODE_AUDIO),
 		});
 
-		// This adds a settings tab so the user can configure various aspects of the plugin
-		this.addSettingTab(new SampleSettingTab(this.app, this));
-
-		// If the plugin hooks up any global DOM events (on parts of the app that doesn't belong to this plugin)
-		// Using this function will automatically remove the event listener when this plugin is disabled.
-		this.registerDomEvent(activeDocument, 'click', (_evt: MouseEvent) => {
-			new Notice('Click');
-		});
-
-		// When registering intervals, this function will automatically clear the interval when the plugin is disabled.
-		this.registerInterval(
-			window.setInterval(() => console.log('setInterval'), 5 * 60 * 1000),
-		);
+		this.addSettingTab(new DownlinkSettingTab(this.app, this));
 	}
 
 	onunload() {}
 
 	async loadSettings() {
-		this.settings = Object.assign(
-			{},
-			DEFAULT_SETTINGS,
-			(await this.loadData()) as Partial<MyPluginSettings>,
-		);
+		this.settings = Object.assign({}, DEFAULT_SETTINGS, (await this.loadData()) as Partial<DownlinkSettings>);
 	}
 
 	async saveSettings() {
 		await this.saveData(this.settings);
 	}
-}
 
-class SampleModal extends Modal {
-	onOpen() {
-		const { contentEl } = this;
-		contentEl.setText('Woah!');
+	private async activateMediaPlayerView(): Promise<WorkspaceLeaf | null> {
+		const [existingLeaf] = this.app.workspace.getLeavesOfType(MEDIA_PLAYER_VIEW_TYPE);
+		if (existingLeaf) {
+			await this.app.workspace.revealLeaf(existingLeaf);
+			return existingLeaf;
+		}
+
+		const leaf = this.app.workspace.getRightLeaf(false);
+		if (!leaf) return null;
+
+		await leaf.setViewState({ type: MEDIA_PLAYER_VIEW_TYPE, active: true });
+		await this.app.workspace.revealLeaf(leaf);
+		return leaf;
 	}
 
-	onClose() {
-		const { contentEl } = this;
-		contentEl.empty();
+	private async loadTestEpisode(episode: PodcastEpisode): Promise<void> {
+		const leaf = await this.activateMediaPlayerView();
+		const view = leaf?.view;
+		if (view instanceof MediaPlayerView) {
+			view.loadEpisode(episode);
+		}
 	}
 }

@@ -1,18 +1,18 @@
 import { App, PluginSettingTab, Setting } from 'obsidian';
-import MyPlugin from './main';
+import DownlinkPlugin from './main';
 
-export interface MyPluginSettings {
-	mySetting: string;
+export interface DownlinkSettings {
+	preferStandardVideoOverHls: boolean;
 }
 
-export const DEFAULT_SETTINGS: MyPluginSettings = {
-	mySetting: 'default',
+export const DEFAULT_SETTINGS: DownlinkSettings = {
+	preferStandardVideoOverHls: false,
 };
 
-export class SampleSettingTab extends PluginSettingTab {
-	plugin: MyPlugin;
+export class DownlinkSettingTab extends PluginSettingTab {
+	plugin: DownlinkPlugin;
 
-	constructor(app: App, plugin: MyPlugin) {
+	constructor(app: App, plugin: DownlinkPlugin) {
 		super(app, plugin);
 		this.plugin = plugin;
 	}
@@ -22,17 +22,25 @@ export class SampleSettingTab extends PluginSettingTab {
 
 		containerEl.empty();
 
+		new Setting(containerEl).setName('Advanced').setHeading();
+
 		new Setting(containerEl)
-			.setName('Settings #1')
-			.setDesc("It's a secret")
-			.addText((text) =>
-				text
-					.setPlaceholder('Enter your secret')
-					.setValue(this.plugin.settings.mySetting)
+			.setName('Prefer standard video over HLS')
+			.setDesc(
+				'Play standard MP4 video even when an HLS stream is available from the feed. ' +
+					'By default, Downlink prefers HLS for smoother streaming.',
+			)
+			.addToggle((toggle) =>
+				toggle
+					.setValue(this.plugin.settings.preferStandardVideoOverHls)
 					.onChange(async (value) => {
-						this.plugin.settings.mySetting = value;
+						this.plugin.settings.preferStandardVideoOverHls = value;
 						await this.plugin.saveSettings();
 					}),
 			);
+
+		// TODO(download-to-disc): a future "Download content locally" toggle belongs here,
+		// under this same Advanced settings section, with a warning that it will consume
+		// disc space. Not implemented yet — see CLAUDE.md's Media Playback section.
 	}
 }
