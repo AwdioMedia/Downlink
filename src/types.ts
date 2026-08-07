@@ -110,3 +110,21 @@ export interface ParsedYouTubeFeed {
 	channel: YouTubeChannelMetadata;
 	videos: YouTubeVideo[];
 }
+
+// Downlink's own tracking of notes it has created, independent of the RSS/Atom source formats above.
+
+export type DownlinkContentType = 'podcast-episode' | 'youtube-video' | 'podcast-show' | 'youtube-channel';
+
+export interface DownlinkManifestEntry {
+	/** UUID written into the note's `downlink-id` frontmatter field; the entry's key in DownlinkManifest. */
+	downlinkId: string;
+	/** Last known vault path. Not the identity — used only to detect drift against the live vault. */
+	path: string;
+	contentType: DownlinkContentType;
+	/** The RSS/Atom-native identifier (episode guid, YouTube videoId) this note was ingested from. */
+	sourceId: string;
+	feedUrl: string;
+}
+
+/** Keyed by downlinkId. */
+export type DownlinkManifest = Record<string, DownlinkManifestEntry>;

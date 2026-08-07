@@ -1,7 +1,13 @@
-import { Plugin, WorkspaceLeaf } from 'obsidian';
+import { Notice, Plugin, TFile, WorkspaceLeaf } from 'obsidian';
 import { MediaPlayerView, MEDIA_PLAYER_VIEW_TYPE } from './ui/media-player-view';
-import { PodcastEpisode } from './types';
+import { DownlinkManifest, PodcastEpisode } from './types';
 import { DEFAULT_SETTINGS, DownlinkSettings, DownlinkSettingTab } from './settings';
+import { DownlinkManifestStore } from './manifest';
+
+interface DownlinkData {
+	settings: DownlinkSettings;
+	manifest: DownlinkManifest;
+}
 
 // Public-domain/CC0 test assets used only by the [Dev] commands below.
 const TEST_EPISODE_MP4: PodcastEpisode = {
@@ -38,9 +44,25 @@ const TEST_EPISODE_AUDIO: PodcastEpisode = {
 
 export default class DownlinkPlugin extends Plugin {
 	settings!: DownlinkSettings;
+	manifestStore!: DownlinkManifestStore;
 
 	async onload() {
-		await this.loadSettings();
+		const data = await this.loadPluginData();
+		this.settings = data.settings;
+		this.manifestStore = new DownlinkManifestStore(data.manifest, this.app.vault, this.app.metadataCache, () =>
+			this.savePluginData(),
+		);
+
+		this.registerEvent(
+			this.app.vault.on('rename', (file, oldPath) => {
+				if (file instanceof TFile) void this.manifestStore.handleRename(file.path, oldPath);
+			}),
+		);
+
+		// Repairs manifest entries against moves made while Obsidian was closed (external sync, OS-level moves).
+		this.app.workspace.onLayoutReady(() => {
+			void this.manifestStore.reconcile();
+		});
 
 		this.registerView(MEDIA_PLAYER_VIEW_TYPE, (leaf) => new MediaPlayerView(leaf, this));
 
@@ -73,17 +95,41 @@ export default class DownlinkPlugin extends Plugin {
 			callback: () => this.loadTestEpisode(TEST_EPISODE_AUDIO),
 		});
 
+		this.addCommand({
+			id: 'repair-manifest',
+			name: 'Repair note tracking',
+			callback: () => void this.repairManifest(),
+		});
+
 		this.addSettingTab(new DownlinkSettingTab(this.app, this));
 	}
 
 	onunload() {}
 
-	async loadSettings() {
-		this.settings = Object.assign({}, DEFAULT_SETTINGS, (await this.loadData()) as Partial<DownlinkSettings>);
+	async loadPluginData(): Promise<DownlinkData> {
+		const stored = (await this.loadData()) as Partial<DownlinkData> | null;
+		return {
+			settings: Object.assign({}, DEFAULT_SETTINGS, stored?.settings),
+			manifest: stored?.manifest ?? {},
+		};
 	}
 
-	async saveSettings() {
-		await this.saveData(this.settings);
+	async savePluginData(): Promise<void> {
+		const data: DownlinkData = { settings: this.settings, manifest: this.manifestStore.toJSON() };
+		await this.saveData(data);
+	}
+
+	async saveSettings(): Promise<void> {
+		await this.savePluginData();
+	}
+
+	private async repairManifest(): Promise<void> {
+		const { repaired, missing } = await this.manifestStore.reconcile();
+		if (repaired.length === 0 && missing.length === 0) {
+			new Notice('Downlink: all tracked notes are where expected.');
+			return;
+		}
+		new Notice(`Downlink: repaired ${repaired.length} moved note(s), ${missing.length} could not be found.`);
 	}
 
 	private async activateMediaPlayerView(): Promise<WorkspaceLeaf | null> {
