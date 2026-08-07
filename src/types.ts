@@ -128,3 +128,49 @@ export interface DownlinkManifestEntry {
 
 /** Keyed by downlinkId. */
 export type DownlinkManifest = Record<string, DownlinkManifestEntry>;
+
+// A subscribed feed: the persisted record tying a feed URL to its channel-level note
+// (in the shared channel-notes folder) and its episode folder (one per feed, vault root).
+
+export type DownlinkFeedType = 'podcast' | 'youtube';
+
+export interface DownlinkFeedSettings {
+	/** undefined = inherit DownlinkSettings.preferStandardVideoOverHls */
+	preferStandardVideoOverHls?: boolean;
+}
+
+export interface DownlinkFeed {
+	/** UUID, this feed's key in DownlinkFeedRegistryData. */
+	feedId: string;
+	feedUrl: string;
+	type: DownlinkFeedType;
+	title: string;
+	/** downlinkId of the channel/show note tracked in the manifest. */
+	channelNoteDownlinkId: string;
+	/** Vault-relative folder holding this feed's item-level (episode/video) notes. */
+	episodeFolderPath: string;
+	settings: DownlinkFeedSettings;
+	lastRefreshedAt?: string;
+	lastRefreshError?: string;
+}
+
+/** Keyed by feedId. */
+export type DownlinkFeedRegistryData = Record<string, DownlinkFeed>;
+
+// A bounded, append-only log of what Downlink has done recently, for the dashboard's
+// activity stream. Newest first.
+
+export type DownlinkActivityEventType = 'feed-added' | 'items-added' | 'refresh-error';
+
+export interface DownlinkActivityEvent {
+	id: string;
+	/** ISO timestamp. */
+	timestamp: string;
+	feedId: string;
+	feedTitle: string;
+	type: DownlinkActivityEventType;
+	message: string;
+}
+
+/** Newest first. */
+export type DownlinkActivityLogData = DownlinkActivityEvent[];

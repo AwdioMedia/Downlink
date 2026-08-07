@@ -31,3 +31,147 @@
 	font-size: var(--font-ui-small);
 	color: var(--text-muted);
 }
+
+.downlink-folder-badge {
+	display: inline-flex;
+	align-items: center;
+	margin-left: var(--size-4-1);
+	color: var(--text-faint);
+	flex-shrink: 0;
+}
+
+.downlink-folder-badge svg {
+	width: var(--icon-xs);
+	height: var(--icon-xs);
+}
+
+/* Obsidian hides the tab icon for every plain note tab by default; Downlink notes opt back in. */
+.workspace-tab-header.downlink-note-tab .workspace-tab-header-inner-icon {
+	display: flex !important;
+}
+
+.downlink-dashboard-view {
+	padding: var(--size-4-4);
+	max-width: 960px;
+	margin: 0 auto;
+}
+
+.downlink-dashboard-header {
+	display: flex;
+	justify-content: center;
+	margin-bottom: var(--size-4-4);
+}
+
+.downlink-dashboard-logo {
+	width: 400px;
+	height: auto;
+}
+
+.downlink-dashboard-metrics {
+	display: flex;
+	gap: var(--size-4-3);
+	margin-bottom: var(--size-4-4);
+	flex-wrap: wrap;
+}
+
+.downlink-stat-tile {
+	background: var(--background-secondary);
+	border-radius: var(--radius-m);
+	padding: var(--size-4-3);
+	min-width: 140px;
+	flex: 1;
+}
+
+.downlink-stat-value {
+	font-size: var(--font-ui-larger);
+	font-weight: var(--font-bold);
+}
+
+.downlink-stat-label {
+	font-size: var(--font-ui-small);
+	color: var(--text-muted);
+}
+
+.downlink-dashboard-section {
+	margin-bottom: var(--size-4-6);
+}
+
+.downlink-add-feed-form {
+	display: flex;
+	gap: var(--size-4-2);
+	align-items: center;
+	flex-wrap: wrap;
+}
+
+.downlink-add-feed-form input[type='text'] {
+	flex: 1;
+	min-width: 240px;
+}
+
+.downlink-empty-state {
+	color: var(--text-muted);
+	font-size: var(--font-ui-small);
+}
+
+.downlink-feed-list,
+.downlink-activity-list {
+	display: flex;
+	flex-direction: column;
+	gap: var(--size-4-1);
+}
+
+.downlink-feed-row {
+	display: flex;
+	align-items: center;
+	gap: var(--size-4-2);
+	padding: var(--size-4-2);
+	border-radius: var(--radius-m);
+	background: var(--background-secondary);
+}
+
+.downlink-feed-row-icon {
+	color: var(--text-muted);
+	flex-shrink: 0;
+	display: inline-flex;
+}
+
+.downlink-feed-row-info {
+	flex: 1;
+	min-width: 0;
+}
+
+.downlink-feed-row-title {
+	font-weight: var(--font-medium);
+}
+
+.downlink-feed-row-meta {
+	font-size: var(--font-ui-small);
+	color: var(--text-muted);
+}
+
+.downlink-feed-row-error {
+	color: var(--text-error);
+}
+
+.downlink-feed-row-actions {
+	display: flex;
+	gap: var(--size-4-1);
+	flex-shrink: 0;
+}
+
+.downlink-activity-row {
+	display: flex;
+	gap: var(--size-4-2);
+	font-size: var(--font-ui-small);
+	padding: var(--size-4-1) 0;
+}
+
+.downlink-activity-time {
+	color: var(--text-faint);
+	flex-shrink: 0;
+	min-width: 80px;
+}
+
+.downlink-activity-message {
+	color: var(--text-normal);
+}

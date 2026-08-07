@@ -43,6 +43,11 @@ export class DownlinkManifestStore {
 		return downlinkId ? this.manifest[downlinkId] : undefined;
 	}
 
+	/** All entries ingested from a given feed (episodes/videos and the channel/show note itself). */
+	getByFeedUrl(feedUrl: string): DownlinkManifestEntry[] {
+		return Object.values(this.manifest).filter((entry) => entry.feedUrl === feedUrl);
+	}
+
 	async register(entry: DownlinkManifestEntry): Promise<void> {
 		this.manifest[entry.downlinkId] = entry;
 		this.pathIndex.set(entry.path, entry.downlinkId);

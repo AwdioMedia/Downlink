@@ -1,0 +1,9 @@
+// Fetches raw feed XML. Separated from the parsers (which stay pure/network-free) so that
+// add-feed.ts and refresh-feed.ts share one fetch path.
+
+import { requestUrl } from 'obsidian';
+
+export async function fetchFeedXml(feedUrl: string): Promise<string> {
+	const response = await requestUrl({ url: feedUrl });
+	return response.text;
+}

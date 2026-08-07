@@ -1,0 +1,71 @@
+// Tracks subscribed feeds, keyed by feedId, with a folder->feed index so a right-click on
+// a feed's episode folder can resolve back to the feed (see src/ui/feed-folder-menu.ts).
+// Mirrors the shape of DownlinkManifestStore (src/manifest.ts) for consistency.
+
+import DownlinkPlugin from '../main';
+import { DownlinkFeed, DownlinkFeedRegistryData } from '../types';
+
+export class DownlinkFeedRegistry {
+	private readonly feeds: DownlinkFeedRegistryData;
+	private readonly folderIndex = new Map<string, string>();
+
+	constructor(feeds: DownlinkFeedRegistryData, private readonly onChange: () => Promise<void>) {
+		this.feeds = feeds;
+		for (const feed of Object.values(this.feeds)) {
+			this.folderIndex.set(feed.episodeFolderPath, feed.feedId);
+		}
+	}
+
+	toJSON(): DownlinkFeedRegistryData {
+		return this.feeds;
+	}
+
+	get(feedId: string): DownlinkFeed | undefined {
+		return this.feeds[feedId];
+	}
+
+	getByFolderPath(path: string): DownlinkFeed | undefined {
+		const feedId = this.folderIndex.get(path);
+		return feedId ? this.feeds[feedId] : undefined;
+	}
+
+	async register(feed: DownlinkFeed): Promise<void> {
+		this.feeds[feed.feedId] = feed;
+		this.folderIndex.set(feed.episodeFolderPath, feed.feedId);
+		await this.onChange();
+	}
+
+	/** Persists changes to an already-registered feed (e.g. after refresh, settings edits). */
+	async update(feed: DownlinkFeed): Promise<void> {
+		const previous = this.feeds[feed.feedId];
+		if (previous && previous.episodeFolderPath !== feed.episodeFolderPath) {
+			this.folderIndex.delete(previous.episodeFolderPath);
+			this.folderIndex.set(feed.episodeFolderPath, feed.feedId);
+		}
+		this.feeds[feed.feedId] = feed;
+		await this.onChange();
+	}
+
+	/** Call from a `vault.on('rename', ...)` handler when the renamed file is a TFolder. */
+	async handleFolderRename(newPath: string, oldPath: string): Promise<void> {
+		const feedId = this.folderIndex.get(oldPath);
+		if (!feedId) return;
+
+		const feed = this.feeds[feedId];
+		if (!feed) return;
+
+		feed.episodeFolderPath = newPath;
+		this.folderIndex.delete(oldPath);
+		this.folderIndex.set(newPath, feedId);
+		await this.onChange();
+	}
+}
+
+/** Resolves the effective HLS preference: a feed-level override, falling back to the global default. */
+export function resolvePreferStandardVideoOverHls(plugin: DownlinkPlugin, feedId?: string): boolean {
+	if (feedId) {
+		const override = plugin.feedRegistry.get(feedId)?.settings.preferStandardVideoOverHls;
+		if (override !== undefined) return override;
+	}
+	return plugin.settings.preferStandardVideoOverHls;
+}

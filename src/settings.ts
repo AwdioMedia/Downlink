@@ -3,10 +3,13 @@ import DownlinkPlugin from './main';
 
 export interface DownlinkSettings {
 	preferStandardVideoOverHls: boolean;
+	/** Shared folder holding every channel/show-level note, keeping them out of episode folders. */
+	channelNotesFolder: string;
 }
 
 export const DEFAULT_SETTINGS: DownlinkSettings = {
 	preferStandardVideoOverHls: false,
+	channelNotesFolder: 'Downlink',
 };
 
 export class DownlinkSettingTab extends PluginSettingTab {

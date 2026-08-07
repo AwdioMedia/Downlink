@@ -3,6 +3,7 @@
 
 import { ItemView, Notice, WorkspaceLeaf } from 'obsidian';
 import DownlinkPlugin from '../main';
+import { resolvePreferStandardVideoOverHls } from '../feeds/feed-registry';
 import { PodcastEpisode } from '../types';
 import { selectPlaybackSource } from '../utils/enclosure-selection';
 import { MediaPlayer } from './media-player';
@@ -57,10 +58,13 @@ export class MediaPlayerView extends ItemView {
 		// Teardown is handled by the register() callback from onOpen().
 	}
 
-	/** Loads an episode into the player. Public API — the future ingestion pipeline calls this. */
-	loadEpisode(episode: PodcastEpisode): void {
+	/**
+	 * Loads an episode into the player. Public API — the future ingestion pipeline calls this.
+	 * Pass the owning feedId so a per-feed HLS override (see Feed settings) takes effect.
+	 */
+	loadEpisode(episode: PodcastEpisode, feedId?: string): void {
 		const source = selectPlaybackSource(episode, {
-			preferStandardVideoOverHls: this.plugin.settings.preferStandardVideoOverHls,
+			preferStandardVideoOverHls: resolvePreferStandardVideoOverHls(this.plugin, feedId),
 		});
 
 		if (!source) {
