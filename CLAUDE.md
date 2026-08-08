@@ -6,6 +6,11 @@ Downlink is a community plugin for the note taking app Obsidian. Downlink contin
 - Use DOMParser and XPath to parse XML from RSS feeds.
 - Users will supply their own secret API keys for YouTube and the Podcast Index. Users will keep keys in their Obsidian Keychains. You will use the secret keys to fetch metadata from YouTube and the Podcast Index. 
 
+# Note Content Safety
+- Never delete or overwrite a user's markdown body content, under any circumstances. Once a note exists, its body belongs to the user to edit, annotate, and extend — Downlink must never assume it can safely regenerate or resync it.
+- YAML frontmatter is fair game to update on refresh — it's structured metadata Downlink itself is tracking (mirroring the source feed's XML), not user prose.
+- Concretely: an episode/video note's body (e.g. the `# Show Notes` section written from the feed's `<description>` on ingestion) is written once, at creation, and never rewritten by a later refresh — even if the source feed's description changes upstream after publish. If a user wants an episode's note to pick up a fresh edit made at the source, they must delete the note themselves; `refreshFeed` then recreates it from scratch (see `src/feeds/refresh-feed.ts`'s missing-entry handling), which is safe precisely because there's no existing user content to lose at that point.
+
 # Customers & Use Cases
 Podcast Production Companies and YouTube Channel Managers:
 - Create local archives and libraries of already published content.

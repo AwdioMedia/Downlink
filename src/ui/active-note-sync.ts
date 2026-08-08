@@ -36,20 +36,18 @@ export function syncNoteToPlayer(plugin: DownlinkPlugin, file: TFile): void {
 
 	switch (entry.contentType) {
 		case 'podcast-episode': {
-			const feed = findFeedByUrl(plugin, entry.feedUrl);
+			const feed = plugin.feedRegistry.getByFeedUrl(entry.feedUrl);
 			view.loadEpisode(
 				{
 					title: String(fm.title ?? file.basename),
-					// Not stored in episode frontmatter, and unused by playback selection —
-					// only the manifest's downlink-id identifies the note, not this field.
-					guid: '',
+					guid: (fm.guid as string | undefined) ?? '',
 					enclosureUrl: fm['enclosure-url'] as string | undefined,
 					enclosureType: fm['enclosure-type'] as string | undefined,
 					imageUrl: fm['image-url'] as string | undefined,
-					alternateEnclosures: parseAlternateEnclosures(fm['alternate-enclosures']),
+					alternateEnclosures: parseAlternateEnclosures(fm),
 					transcripts: [],
 				},
-				{ feedId: feed?.feedId, channelImageUrl: feed ? getChannelFrontmatterField(plugin, feed, 'image-url') : undefined },
+				{ channelImageUrl: feed ? getChannelFrontmatterField(plugin, feed, 'image-url') : undefined},
 			);
 			break;
 		}
@@ -83,10 +81,6 @@ export function syncNoteToPlayer(plugin: DownlinkPlugin, file: TFile): void {
 	}
 }
 
-function findFeedByUrl(plugin: DownlinkPlugin, feedUrl: string): DownlinkFeed | undefined {
-	return Object.values(plugin.feedRegistry.toJSON()).find((feed) => feed.feedUrl === feedUrl);
-}
-
 function getChannelFrontmatterField(plugin: DownlinkPlugin, feed: DownlinkFeed, key: string): string | undefined {
 	const channelEntry = plugin.manifestStore.get(feed.channelNoteDownlinkId);
 	const channelFile = channelEntry ? plugin.app.vault.getAbstractFileByPath(channelEntry.path) : undefined;
@@ -96,13 +90,20 @@ function getChannelFrontmatterField(plugin: DownlinkPlugin, feed: DownlinkFeed, 
 	return typeof value === 'string' ? value : undefined;
 }
 
-function parseAlternateEnclosures(value: unknown): { type: string; sources: string[] }[] {
-	if (!Array.isArray(value)) return [];
-	return value
-		.filter((entry): entry is { type?: unknown; sources?: unknown } => typeof entry === 'object' && entry !== null)
-		.map((entry) => ({
-			type: typeof entry.type === 'string' ? entry.type : '',
-			sources: Array.isArray(entry.sources) ? entry.sources.filter((s): s is string => typeof s === 'string') : [],
-		}))
-		.filter((alt) => alt.type.length > 0);
+/** Reads the index-aligned alternate-enclosure-type/-url Lists back into structured pairs
+ *  (mirrors the flattening refresh-feed.ts does when writing them). */
+function parseAlternateEnclosures(fm: Record<string, unknown>): { type: string; sources: string[] }[] {
+	const types = fm['alternate-enclosure-type'];
+	const urls = fm['alternate-enclosure-url'];
+	if (!Array.isArray(types) || !Array.isArray(urls)) return [];
+
+	const result: { type: string; sources: string[] }[] = [];
+	for (let i = 0; i < types.length; i++) {
+		const type = types[i] as unknown;
+		const url = urls[i] as unknown;
+		if (typeof type === 'string' && typeof url === 'string' && type.length > 0 && url.length > 0) {
+			result.push({ type, sources: [url] });
+		}
+	}
+	return result;
 }

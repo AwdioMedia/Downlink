@@ -162,11 +162,6 @@ export type DownlinkManifest = Record<string, DownlinkManifestEntry>;
 
 export type DownlinkFeedType = 'podcast' | 'youtube';
 
-export interface DownlinkFeedSettings {
-	/** undefined = inherit DownlinkSettings.preferStandardVideoOverHls */
-	preferStandardVideoOverHls?: boolean;
-}
-
 export interface DownlinkFeed {
 	/** UUID, this feed's key in DownlinkFeedRegistryData. */
 	feedId: string;
@@ -177,7 +172,6 @@ export interface DownlinkFeed {
 	channelNoteDownlinkId: string;
 	/** Vault-relative folder holding this feed's item-level (episode/video) notes. */
 	episodeFolderPath: string;
-	settings: DownlinkFeedSettings;
 	lastRefreshedAt?: string;
 	lastRefreshError?: string;
 }
@@ -188,7 +182,7 @@ export type DownlinkFeedRegistryData = Record<string, DownlinkFeed>;
 // A bounded, append-only log of what Downlink has done recently, for the dashboard's
 // activity stream. Newest first.
 
-export type DownlinkActivityEventType = 'feed-added' | 'items-added' | 'refresh-error';
+export type DownlinkActivityEventType = 'feed-added' | 'items-added' | 'refresh-error' | 'feed-removed';
 
 export interface DownlinkActivityEvent {
 	id: string;

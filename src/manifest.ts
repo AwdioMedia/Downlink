@@ -48,6 +48,17 @@ export class DownlinkManifestStore {
 		return Object.values(this.manifest).filter((entry) => entry.feedUrl === feedUrl);
 	}
 
+	/** Stops tracking a single note — e.g. the channel note's own entry, once the user confirms
+	 *  Downlink should stop monitoring a feed whose channel note they deleted. Vault-agnostic:
+	 *  doesn't touch any file, just removes the manifest record. */
+	async unregister(downlinkId: string): Promise<void> {
+		const entry = this.manifest[downlinkId];
+		if (!entry) return;
+		delete this.manifest[downlinkId];
+		this.pathIndex.delete(entry.path);
+		await this.onChange();
+	}
+
 	async register(entry: DownlinkManifestEntry): Promise<void> {
 		this.manifest[entry.downlinkId] = entry;
 		this.pathIndex.set(entry.path, entry.downlinkId);

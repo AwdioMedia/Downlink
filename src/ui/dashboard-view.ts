@@ -3,7 +3,7 @@
 // here is read from the in-memory manifest/feed-registry/activity-log (backed by data.json),
 // never by scanning note YAML, so it stays cheap regardless of vault size.
 
-import { ItemView, Notice, TFile, WorkspaceLeaf, debounce, moment, setIcon } from 'obsidian';
+import { App, ItemView, Notice, TFile, WorkspaceLeaf, debounce, moment, setIcon } from 'obsidian';
 import DownlinkPlugin from '../main';
 import { addFeed } from '../feeds/add-feed';
 import { refreshFeed } from '../feeds/refresh-feed';
@@ -21,9 +21,21 @@ const FEED_URL_PLACEHOLDERS: Record<DownlinkFeedType, string> = {
 	youtube: 'Channel ID',
 };
 
+// `app.setting` (the Settings window controller) is an undocumented internal — not in
+// obsidian.d.ts — so it's typed loosely here and every call is optional-chained. If a future
+// Obsidian version renames/removes it, this silently no-ops rather than throwing; see
+// CLAUDE.md's "Obsidian internals gotchas" for the same pattern used by the tab-icon code.
+type AppWithSettings = App & {
+	setting?: {
+		open?: () => void;
+		openTabById?: (id: string) => void;
+	};
+};
+
 export class DownlinkDashboardView extends ItemView {
 	private newFeedUrl = '';
 	private newFeedType: DownlinkFeedType = 'podcast';
+	private isSyncingAll = false;
 
 	constructor(leaf: WorkspaceLeaf, private readonly plugin: DownlinkPlugin) {
 		super(leaf);
@@ -64,8 +76,25 @@ export class DownlinkDashboardView extends ItemView {
 		this.renderActivityStream(container);
 	}
 
+	/**
+	 * Feeds deduped by feedUrl, first-registered wins. addFeed() now rejects new duplicate
+	 * subscriptions at the source, but this guards the dashboard's display against any that
+	 * were already created before that fix (or any future data drift) — it doesn't remove the
+	 * underlying duplicate registry entries/notes/folders, only what gets rendered here.
+	 */
+	private getUniqueFeeds(): DownlinkFeed[] {
+		const seen = new Set<string>();
+		const unique: DownlinkFeed[] = [];
+		for (const feed of Object.values(this.plugin.feedRegistry.toJSON())) {
+			if (seen.has(feed.feedUrl)) continue;
+			seen.add(feed.feedUrl);
+			unique.push(feed);
+		}
+		return unique;
+	}
+
 	private renderMetrics(container: HTMLElement): void {
-		const feeds = Object.values(this.plugin.feedRegistry.toJSON());
+		const feeds = this.getUniqueFeeds();
 		const trackedItemCount = Object.values(this.plugin.manifestStore.toJSON()).filter((entry) =>
 			TRACKED_ITEM_TYPES.has(entry.contentType),
 		).length;
@@ -133,9 +162,21 @@ export class DownlinkDashboardView extends ItemView {
 
 	private renderFeedsList(container: HTMLElement): void {
 		const section = container.createDiv({ cls: 'downlink-dashboard-section' });
-		section.createEl('h3', { text: 'Feeds' });
+		const header = section.createDiv({ cls: 'downlink-section-header' });
+		header.createEl('h3', { text: 'Feeds' });
 
-		const feeds = Object.values(this.plugin.feedRegistry.toJSON());
+		const feeds = this.getUniqueFeeds();
+		if (feeds.length > 0) {
+			const syncButton = this.renderIconButton(header, 'refresh-cw', 'Refresh all feeds', () =>
+				void this.syncAllFeeds(feeds),
+			);
+			if (this.isSyncingAll) {
+				syncButton.disabled = true;
+				syncButton.addClass('downlink-syncing');
+			}
+		}
+		this.renderIconButton(header, 'settings', 'Downlink settings', () => this.openPluginSettings());
+
 		if (feeds.length === 0) {
 			section.createDiv({ cls: 'downlink-empty-state', text: 'No feeds yet — add one above.' });
 			return;
@@ -147,6 +188,30 @@ export class DownlinkDashboardView extends ItemView {
 		}
 	}
 
+	/** Sequential, not parallel — spreads load on the source servers and keeps the activity log
+	 *  readable, at the cost of taking longer for large feed lists. isSyncingAll (a class field,
+	 *  not local state) survives the re-renders each refreshFeed() triggers via 'data-changed',
+	 *  so the button stays disabled for the whole pass instead of re-enabling after feed 1. */
+	private async syncAllFeeds(feeds: DownlinkFeed[]): Promise<void> {
+		if (this.isSyncingAll) return;
+		this.isSyncingAll = true;
+		this.render();
+		try {
+			for (const feed of feeds) {
+				await refreshFeed(this.plugin, feed.feedId);
+			}
+		} finally {
+			this.isSyncingAll = false;
+			this.render();
+		}
+	}
+
+	private openPluginSettings(): void {
+		const appWithSettings = this.app as AppWithSettings;
+		appWithSettings.setting?.open?.();
+		appWithSettings.setting?.openTabById?.(this.plugin.manifest.id);
+	}
+
 	private renderFeedRow(list: HTMLElement, feed: DownlinkFeed): void {
 		const row = list.createDiv({ cls: 'downlink-feed-row' });
 
@@ -154,7 +219,7 @@ export class DownlinkDashboardView extends ItemView {
 		setIcon(icon, FEED_ICONS[feed.type]);
 
 		const info = row.createDiv({ cls: 'downlink-feed-row-info' });
-		info.createDiv({ cls: 'downlink-feed-row-title', text: feed.title });
+		this.renderChannelNoteLink(info, feed);
 
 		const itemCount = this.plugin.manifestStore
 			.getByFeedUrl(feed.feedUrl)
@@ -174,23 +239,41 @@ export class DownlinkDashboardView extends ItemView {
 		this.renderIconButton(actions, 'settings', 'Feed settings', () =>
 			new FeedSettingsModal(this.app, this.plugin, feed.feedId).open(),
 		);
-		this.renderIconButton(actions, 'file-text', 'Open channel note', () => void this.openChannelNote(feed));
 	}
 
-	private renderIconButton(container: HTMLElement, icon: string, label: string, onClick: () => void): void {
+	private renderIconButton(container: HTMLElement, icon: string, label: string, onClick: () => void): HTMLButtonElement {
 		const button = container.createEl('button', { cls: 'clickable-icon', attr: { 'aria-label': label } });
 		setIcon(button, icon);
 		button.addEventListener('click', onClick);
+		return button;
 	}
 
-	private async openChannelNote(feed: DownlinkFeed): Promise<void> {
+	private renderChannelNoteLink(info: HTMLElement, feed: DownlinkFeed): void {
 		const entry = this.plugin.manifestStore.get(feed.channelNoteDownlinkId);
 		const file = entry ? this.app.vault.getAbstractFileByPath(entry.path) : undefined;
 		if (!(file instanceof TFile)) {
-			new Notice('Downlink: channel note not found.');
+			info.createDiv({ cls: 'downlink-feed-row-title', text: feed.title });
 			return;
 		}
-		await this.app.workspace.getLeaf('tab').openFile(file);
+
+		const link = info.createEl('a', {
+			cls: 'internal-link downlink-feed-row-title',
+			text: feed.title,
+			href: file.path,
+		});
+		link.addEventListener('click', (evt) => {
+			evt.preventDefault();
+			void this.app.workspace.getLeaf('tab').openFile(file);
+		});
+		link.addEventListener('mouseover', (evt) => {
+			this.app.workspace.trigger('hover-link', {
+				event: evt,
+				source: 'downlink-dashboard',
+				hoverParent: this,
+				targetEl: link,
+				linktext: file.path,
+			});
+		});
 	}
 
 	private renderActivityStream(container: HTMLElement): void {

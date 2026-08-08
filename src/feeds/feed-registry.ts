@@ -2,7 +2,6 @@
 // a feed's episode folder can resolve back to the feed (see src/ui/feed-folder-menu.ts).
 // Mirrors the shape of DownlinkManifestStore (src/manifest.ts) for consistency.
 
-import DownlinkPlugin from '../main';
 import { DownlinkFeed, DownlinkFeedRegistryData } from '../types';
 
 export class DownlinkFeedRegistry {
@@ -27,6 +26,30 @@ export class DownlinkFeedRegistry {
 	getByFolderPath(path: string): DownlinkFeed | undefined {
 		const feedId = this.folderIndex.get(path);
 		return feedId ? this.feeds[feedId] : undefined;
+	}
+
+	/** Used to reject duplicate subscriptions in addFeed() before any vault writes happen. Not
+	 *  reliable for identifying *which* feed owns a specific channel note when duplicates share
+	 *  a feedUrl — use getByChannelNoteDownlinkId for that. */
+	getByFeedUrl(feedUrl: string): DownlinkFeed | undefined {
+		return Object.values(this.feeds).find((feed) => feed.feedUrl === feedUrl);
+	}
+
+	/** The one feed a given channel note actually belongs to — unlike getByFeedUrl, this stays
+	 *  correct even when duplicate feeds share the same feedUrl, since channelNoteDownlinkId is
+	 *  a 1:1 link to a specific note, not a shared URL string. */
+	getByChannelNoteDownlinkId(downlinkId: string): DownlinkFeed | undefined {
+		return Object.values(this.feeds).find((feed) => feed.channelNoteDownlinkId === downlinkId);
+	}
+
+	/** Stops monitoring a feed — e.g. once the user confirms Downlink should give up on a feed
+	 *  whose channel note they deleted. Doesn't touch the vault or the feed's episode notes. */
+	async unregister(feedId: string): Promise<void> {
+		const feed = this.feeds[feedId];
+		if (!feed) return;
+		delete this.feeds[feedId];
+		this.folderIndex.delete(feed.episodeFolderPath);
+		await this.onChange();
 	}
 
 	async register(feed: DownlinkFeed): Promise<void> {
@@ -59,13 +82,4 @@ export class DownlinkFeedRegistry {
 		this.folderIndex.set(newPath, feedId);
 		await this.onChange();
 	}
-}
-
-/** Resolves the effective HLS preference: a feed-level override, falling back to the global default. */
-export function resolvePreferStandardVideoOverHls(plugin: DownlinkPlugin, feedId?: string): boolean {
-	if (feedId) {
-		const override = plugin.feedRegistry.get(feedId)?.settings.preferStandardVideoOverHls;
-		if (override !== undefined) return override;
-	}
-	return plugin.settings.preferStandardVideoOverHls;
 }

@@ -4,7 +4,6 @@
 
 import { ItemView, Notice, WorkspaceLeaf } from 'obsidian';
 import DownlinkPlugin from '../main';
-import { resolvePreferStandardVideoOverHls } from '../feeds/feed-registry';
 import { PodcastEpisode } from '../types';
 import { selectPlaybackSource } from '../utils/enclosure-selection';
 import { MediaPlayer } from './media-player';
@@ -80,13 +79,12 @@ export class MediaPlayerView extends ItemView {
 	}
 
 	/**
-	 * Loads an episode into the player. Pass the owning feedId so a per-feed HLS override (see
-	 * Feed settings) takes effect, and channelImageUrl (the show's itunes:image) so art still
-	 * shows for episodes with no art of their own.
+	 * Loads an episode into the player. Pass channelImageUrl (the show's itunes:image) so art
+	 * still shows for episodes with no art of their own.
 	 */
-	loadEpisode(episode: PodcastEpisode, options?: { feedId?: string; channelImageUrl?: string }): void {
+	loadEpisode(episode: PodcastEpisode, options?: { channelImageUrl?: string }): void {
 		const source = selectPlaybackSource(episode, {
-			preferStandardVideoOverHls: resolvePreferStandardVideoOverHls(this.plugin, options?.feedId),
+			preferStandardVideoOverHls: this.plugin.settings.preferStandardVideoOverHls,
 		});
 
 		if (!source) {

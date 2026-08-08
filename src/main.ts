@@ -6,6 +6,7 @@ import { registerFeedFolderContextMenu } from './ui/feed-folder-menu';
 import { registerFolderBadges } from './ui/folder-badges';
 import { registerChannelNoteTabIcons } from './ui/channel-note-tab-icon';
 import { registerActiveNoteSync, syncNoteToPlayer } from './ui/active-note-sync';
+import { promptStopMonitoring, registerChannelNoteDeleteGuard } from './ui/channel-note-delete-guard';
 import { DownlinkActivityLogData, DownlinkFeedRegistryData, DownlinkManifest, PodcastEpisode } from './types';
 import { DEFAULT_SETTINGS, DownlinkSettings, DownlinkSettingTab } from './settings';
 import { DownlinkManifestStore } from './manifest';
@@ -80,6 +81,7 @@ export default class DownlinkPlugin extends Plugin {
 		registerFolderBadges(this);
 		registerChannelNoteTabIcons(this);
 		registerActiveNoteSync(this);
+		registerChannelNoteDeleteGuard(this);
 
 		// Repairs manifest entries against moves made while Obsidian was closed (external sync, OS-level moves).
 		this.app.workspace.onLayoutReady(() => {
@@ -170,11 +172,40 @@ export default class DownlinkPlugin extends Plugin {
 
 	private async repairManifest(): Promise<void> {
 		const { repaired, missing } = await this.manifestStore.reconcile();
-		if (repaired.length === 0 && missing.length === 0) {
+
+		// A missing channel note whose feed is still registered predates the delete guard (or
+		// was deleted while Obsidian was closed, so no 'delete' event ever fired for it) — route
+		// it through the same confirmation prompt rather than leaving it orphaned indefinitely.
+		for (const downlinkId of missing) {
+			const entry = this.manifestStore.get(downlinkId);
+			if (!entry) continue;
+			if (entry.contentType !== 'podcast-show' && entry.contentType !== 'youtube-channel') continue;
+
+			const feed = this.feedRegistry.getByChannelNoteDownlinkId(entry.downlinkId);
+			if (feed) promptStopMonitoring(this, feed, entry);
+		}
+
+		// A feed whose channelNoteDownlinkId doesn't resolve to any manifest entry at all is a
+		// step further gone than "missing" above — its tracking record isn't just pointing at a
+		// vanished file, it's gone entirely (e.g. left behind by the now-fixed bug where a
+		// duplicate feed's note got paired with the wrong feed via a shared feedUrl). Same prompt,
+		// just nothing left in the manifest to also unregister.
+		let orphanedFeedCount = 0;
+		for (const feed of Object.values(this.feedRegistry.toJSON())) {
+			if (this.manifestStore.get(feed.channelNoteDownlinkId)) continue;
+			promptStopMonitoring(this, feed, undefined);
+			orphanedFeedCount++;
+		}
+
+		if (repaired.length === 0 && missing.length === 0 && orphanedFeedCount === 0) {
 			new Notice('Downlink: all tracked notes are where expected.');
 			return;
 		}
-		new Notice(`Downlink: repaired ${repaired.length} moved note(s), ${missing.length} could not be found.`);
+		new Notice(
+			`Downlink: repaired ${repaired.length} moved note(s), ${missing.length} could not be found` +
+				(orphanedFeedCount > 0 ? `, ${orphanedFeedCount} orphaned feed(s) found` : '') +
+				'.',
+		);
 	}
 
 	private async activateDashboardView(): Promise<WorkspaceLeaf | null> {

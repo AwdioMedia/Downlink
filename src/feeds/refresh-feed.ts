@@ -5,11 +5,18 @@
 import { Notice, TFile } from 'obsidian';
 import DownlinkPlugin from '../main';
 import { assignDownlinkId } from '../manifest';
-import { DownlinkFeed, PodcastEpisode, PodcastFeedMetadata, YouTubeChannelMetadata, YouTubeVideo } from '../types';
+import {
+	DownlinkFeed,
+	DownlinkManifestEntry,
+	PodcastEpisode,
+	PodcastFeedMetadata,
+	YouTubeChannelMetadata,
+	YouTubeVideo,
+} from '../types';
 import { fetchFeedXml } from './fetch-feed';
 import { parsePodcastFeed } from './podcast-rss-parser';
 import { parseYouTubeFeed } from './youtube-feed-parser';
-import { sanitizeFileName, uniqueNotePath } from '../utils/vault-paths';
+import { ensureFolder, sanitizeFileName, uniqueNotePath } from '../utils/vault-paths';
 
 export async function refreshFeed(plugin: DownlinkPlugin, feedId: string): Promise<void> {
 	const feed = plugin.feedRegistry.get(feedId);
@@ -17,42 +24,70 @@ export async function refreshFeed(plugin: DownlinkPlugin, feedId: string): Promi
 
 	try {
 		const xml = await fetchFeedXml(feed.feedUrl);
-		const trackedSourceIds = new Set(
-			plugin.manifestStore
-				.getByFeedUrl(feed.feedUrl)
-				.filter((entry) => entry.contentType === 'podcast-episode' || entry.contentType === 'youtube-video')
-				.map((entry) => entry.sourceId),
+
+		const trackedEntries = plugin.manifestStore
+			.getByFeedUrl(feed.feedUrl)
+			.filter((entry) => entry.contentType === 'podcast-episode' || entry.contentType === 'youtube-video');
+
+		// A tracked item whose note was deleted (by the user, or lost some other way) is treated
+		// as no longer tracked — its stale manifest entry is dropped so the diff below re-creates
+		// it as if it were new, as long as it's still present in the live feed. This makes
+		// "refresh" restore manually deleted episode/video notes; there's currently no way to
+		// permanently drop a single item short of the feed itself removing it upstream.
+		const missingEntries = trackedEntries.filter(
+			(entry) => !(plugin.app.vault.getAbstractFileByPath(entry.path) instanceof TFile),
+		);
+		for (const entry of missingEntries) {
+			await plugin.manifestStore.unregister(entry.downlinkId);
+		}
+
+		const missingIds = new Set(missingEntries.map((entry) => entry.downlinkId));
+		const entryBySourceId = new Map(
+			trackedEntries.filter((entry) => !missingIds.has(entry.downlinkId)).map((entry) => [entry.sourceId, entry]),
 		);
 
-		let newItems: (PodcastEpisode | YouTubeVideo)[];
+		const isEpisode = feed.type === 'podcast';
+		let items: (PodcastEpisode | YouTubeVideo)[];
 		if (feed.type === 'podcast') {
 			const parsed = parsePodcastFeed(xml);
-			newItems = parsed.episodes.filter((episode) => !trackedSourceIds.has(episode.guid));
+			items = parsed.episodes;
 			await updateChannelNote(plugin, feed, parsed.podcast);
 		} else {
 			const parsed = parseYouTubeFeed(xml);
-			newItems = parsed.videos.filter((video) => !trackedSourceIds.has(video.videoId));
+			items = parsed.videos;
 			await updateYouTubeChannelNote(plugin, feed, parsed.channel);
 		}
 
-		for (const item of newItems) {
-			await createItemNote(plugin, feed, item);
+		// Every item gets its frontmatter re-synced on every refresh (a corrected <link>, an
+		// updated itunes:explicit flag, etc. stay current) — but only newly-seen items get a note
+		// body written. An existing note's body is never touched again after creation; see
+		// CLAUDE.md's Note Content Safety section for why.
+		let newItemCount = 0;
+		for (const item of items) {
+			const sourceId = isEpisode ? (item as PodcastEpisode).guid : (item as YouTubeVideo).videoId;
+			const existingEntry = entryBySourceId.get(sourceId);
+			if (existingEntry) {
+				await updateItemNoteFrontmatter(plugin, existingEntry, item, isEpisode);
+			} else {
+				await createItemNote(plugin, feed, item);
+				newItemCount++;
+			}
 		}
 
 		feed.lastRefreshedAt = new Date().toISOString();
 		feed.lastRefreshError = undefined;
 		await plugin.feedRegistry.update(feed);
 
-		if (newItems.length > 0) {
+		if (newItemCount > 0) {
 			await plugin.activityLog.record({
 				feedId: feed.feedId,
 				feedTitle: feed.title,
 				type: 'items-added',
-				message: `Added ${newItems.length} new item${newItems.length === 1 ? '' : 's'}`,
+				message: `Added ${newItemCount} new item${newItemCount === 1 ? '' : 's'}`,
 			});
 		}
 
-		new Notice(`Downlink: "${feed.title}" refreshed — added ${newItems.length} new item(s).`);
+		new Notice(`Downlink: "${feed.title}" refreshed — added ${newItemCount} new item(s).`);
 	} catch (error) {
 		feed.lastRefreshError = error instanceof Error ? error.message : String(error);
 		await plugin.feedRegistry.update(feed);
@@ -137,8 +172,20 @@ async function createItemNote(
 	const isEpisode = feed.type === 'podcast';
 	const sourceId = isEpisode ? (item as PodcastEpisode).guid : (item as YouTubeVideo).videoId;
 
+	// The episode folder can go missing the same way a channel note can (user deletes it, moves
+	// it, etc.) — recreate it rather than letting vault.create() below throw ENOENT.
+	await ensureFolder(vault, feed.episodeFolderPath);
+
 	const notePath = uniqueNotePath(vault, `${feed.episodeFolderPath}/${sanitizeFileName(item.title)}`);
-	const file = await vault.create(notePath, '');
+	// Description (podcast episodes only) becomes the note body up front, under its own H1, so
+	// it survives as body content rather than frontmatter — Obsidian renders embedded HTML
+	// natively, and the parser already unwraps CDATA down to that raw HTML string. Chapters and
+	// transcripts are deferred to their own pass; they'll get their own H1 sections the same way.
+	// Written once, here, at creation only — never touched again by updateItemNoteFrontmatter
+	// below, per CLAUDE.md's Note Content Safety section.
+	const episodeForBody = isEpisode ? (item as PodcastEpisode) : undefined;
+	const initialBody = episodeForBody?.description ? `# Show Notes\n\n${episodeForBody.description}\n` : '';
+	const file = await vault.create(notePath, initialBody);
 
 	await assignDownlinkId(plugin.app, plugin.manifestStore, file, {
 		contentType: isEpisode ? 'podcast-episode' : 'youtube-video',
@@ -146,30 +193,55 @@ async function createItemNote(
 		feedUrl: feed.feedUrl,
 	});
 
-	await plugin.app.fileManager.processFrontMatter(file, (fm: Record<string, unknown>) => {
-		fm.title = item.title;
+	await plugin.app.fileManager.processFrontMatter(file, (fm: Record<string, unknown>) => applyItemFrontmatter(fm, item, isEpisode));
+}
 
-		if (isEpisode) {
-			const episode = item as PodcastEpisode;
-			if (episode.pubDate) fm['pub-date'] = episode.pubDate;
-			if (episode.enclosureUrl) fm['enclosure-url'] = episode.enclosureUrl;
-			if (episode.enclosureType) fm['enclosure-type'] = episode.enclosureType;
-			if (episode.durationSeconds !== undefined) fm['duration-seconds'] = episode.durationSeconds;
-			if (episode.episodeNumber !== undefined) fm['episode-number'] = episode.episodeNumber;
-			if (episode.seasonNumber !== undefined) fm['season-number'] = episode.seasonNumber;
-			if (episode.imageUrl) fm['image-url'] = episode.imageUrl;
-			if (episode.alternateEnclosures.length > 0) {
-				fm['alternate-enclosures'] = episode.alternateEnclosures.map((alt) => ({
-					type: alt.type,
-					sources: alt.sources,
-				}));
-			}
-		} else {
-			const video = item as YouTubeVideo;
-			if (video.videoUrl) fm['video-url'] = video.videoUrl;
-			if (video.publishedAt) fm['published-at'] = video.publishedAt;
-			if (video.thumbnailUrl) fm['thumbnail-url'] = video.thumbnailUrl;
-			fm['is-short'] = video.isShort;
+/** Re-syncs an already-tracked item note's frontmatter on every refresh (a corrected <link>, an
+ *  updated itunes:explicit flag, etc. stay current after publish) — but never touches the note
+ *  body, which is the user's markdown to edit freely. See CLAUDE.md's Note Content Safety section. */
+async function updateItemNoteFrontmatter(
+	plugin: DownlinkPlugin,
+	entry: DownlinkManifestEntry,
+	item: PodcastEpisode | YouTubeVideo,
+	isEpisode: boolean,
+): Promise<void> {
+	const file = plugin.app.vault.getAbstractFileByPath(entry.path);
+	if (!(file instanceof TFile)) return;
+
+	await plugin.app.fileManager.processFrontMatter(file, (fm: Record<string, unknown>) => applyItemFrontmatter(fm, item, isEpisode));
+}
+
+function applyItemFrontmatter(fm: Record<string, unknown>, item: PodcastEpisode | YouTubeVideo, isEpisode: boolean): void {
+	fm.title = item.title;
+
+	if (isEpisode) {
+		const episode = item as PodcastEpisode;
+		fm.guid = episode.guid;
+		if (episode.link) fm.link = episode.link;
+		if (episode.pubDate) fm['pub-date'] = episode.pubDate;
+		if (episode.enclosureUrl) fm['enclosure-url'] = episode.enclosureUrl;
+		if (episode.enclosureType) fm['enclosure-type'] = episode.enclosureType;
+		if (episode.durationSeconds !== undefined) fm['duration-seconds'] = episode.durationSeconds;
+		if (episode.episodeNumber !== undefined) fm['episode-number'] = episode.episodeNumber;
+		if (episode.seasonNumber !== undefined) fm['season-number'] = episode.seasonNumber;
+		if (episode.episodeType) fm['episode-type'] = episode.episodeType;
+		if (episode.explicit !== undefined) fm.explicit = episode.explicit;
+		if (episode.imageUrl) fm['image-url'] = episode.imageUrl;
+		if (episode.alternateEnclosures.length > 0) {
+			// Index-aligned flat Lists — same reasoning as categories/funding on channel notes
+			// (Obsidian's property type inference doesn't understand arrays of objects). Only
+			// the first source URL per alternate is kept: that's the only one playback
+			// selection (enclosure-selection.ts) ever reads — the rest are redundant mirrors.
+			fm['alternate-enclosure-type'] = episode.alternateEnclosures.map((alt) => alt.type);
+			fm['alternate-enclosure-url'] = episode.alternateEnclosures.map((alt) => alt.sources[0] ?? '');
 		}
-	});
+		// Drop the old object-array shape this replaced, so already-refreshed notes don't keep a stale key.
+		delete fm['alternate-enclosures'];
+	} else {
+		const video = item as YouTubeVideo;
+		if (video.videoUrl) fm['video-url'] = video.videoUrl;
+		if (video.publishedAt) fm['published-at'] = video.publishedAt;
+		if (video.thumbnailUrl) fm['thumbnail-url'] = video.thumbnailUrl;
+		fm['is-short'] = video.isShort;
+	}
 }

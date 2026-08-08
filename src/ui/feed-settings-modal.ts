@@ -1,4 +1,4 @@
-import { App, Modal, Setting } from 'obsidian';
+import { App, Modal, Notice, Setting, setIcon } from 'obsidian';
 import DownlinkPlugin from '../main';
 import { refreshFeed } from '../feeds/refresh-feed';
 
@@ -15,40 +15,28 @@ export class FeedSettingsModal extends Modal {
 		}
 
 		const { contentEl } = this;
-		contentEl.createEl('h2', { text: feed.title });
+		const header = contentEl.createDiv({ cls: 'downlink-modal-header' });
+		header.createEl('h2', { text: feed.title });
 
-		new Setting(contentEl).setName('Feed URL').setDesc(feed.feedUrl);
+		const refreshButton = header.createEl('button', { cls: 'clickable-icon', attr: { 'aria-label': 'Refresh now' } });
+		setIcon(refreshButton, 'refresh-cw');
+		refreshButton.addEventListener('click', () => {
+			this.close();
+			void refreshFeed(this.plugin, feed.feedId);
+		});
 
 		new Setting(contentEl)
-			.setName('Prefer standard video over HLS')
-			.setDesc('Override the global default for this feed only.')
-			.addDropdown((dropdown) =>
-				dropdown
-					.addOption('inherit', 'Inherit global default')
-					.addOption('on', 'On')
-					.addOption('off', 'Off')
-					.setValue(
-						feed.settings.preferStandardVideoOverHls === undefined
-							? 'inherit'
-							: feed.settings.preferStandardVideoOverHls
-								? 'on'
-								: 'off',
-					)
-					.onChange(async (value) => {
-						feed.settings.preferStandardVideoOverHls = value === 'inherit' ? undefined : value === 'on';
-						await this.plugin.feedRegistry.update(feed);
+			.setName('Feed URL')
+			.setDesc(feed.feedUrl)
+			.addExtraButton((button) =>
+				button
+					.setIcon('copy')
+					.setTooltip('Copy feed URL')
+					.onClick(async () => {
+						await navigator.clipboard.writeText(feed.feedUrl);
+						new Notice('Downlink: feed URL copied to clipboard.');
 					}),
 			);
-
-		new Setting(contentEl).addButton((button) =>
-			button
-				.setButtonText('Refresh now')
-				.setCta()
-				.onClick(() => {
-					this.close();
-					void refreshFeed(this.plugin, feed.feedId);
-				}),
-		);
 	}
 
 	onClose(): void {

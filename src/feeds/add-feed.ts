@@ -14,6 +14,12 @@ import { createUniqueFolder, ensureFolder, sanitizeFileName, uniqueNotePath } fr
 
 export async function addFeed(plugin: DownlinkPlugin, rawFeedUrl: string, type: DownlinkFeedType): Promise<DownlinkFeed> {
 	const feedUrl = type === 'youtube' ? await resolveYouTubeFeedUrl(rawFeedUrl) : rawFeedUrl;
+
+	const existing = plugin.feedRegistry.getByFeedUrl(feedUrl);
+	if (existing) {
+		throw new Error(`Already subscribed to "${existing.title}".`);
+	}
+
 	const xml = await fetchFeedXml(feedUrl);
 	const title = type === 'podcast' ? parsePodcastFeed(xml).podcast.title : parseYouTubeFeed(xml).channel.title;
 
@@ -43,7 +49,6 @@ export async function addFeed(plugin: DownlinkPlugin, rawFeedUrl: string, type: 
 		title,
 		channelNoteDownlinkId,
 		episodeFolderPath,
-		settings: {},
 	};
 
 	await plugin.feedRegistry.register(feed);
