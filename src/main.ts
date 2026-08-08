@@ -12,6 +12,7 @@ import { DEFAULT_SETTINGS, DownlinkSettings, DownlinkSettingTab } from './settin
 import { DownlinkManifestStore } from './manifest';
 import { DownlinkFeedRegistry } from './feeds/feed-registry';
 import { DownlinkActivityLog } from './feeds/activity-log';
+import { refreshDueFeeds, SCHEDULER_TICK_MINUTES } from './feeds/refresh-scheduler';
 
 interface DownlinkData {
 	settings: DownlinkSettings;
@@ -83,10 +84,17 @@ export default class DownlinkPlugin extends Plugin {
 		registerActiveNoteSync(this);
 		registerChannelNoteDeleteGuard(this);
 
-		// Repairs manifest entries against moves made while Obsidian was closed (external sync, OS-level moves).
+		// Repairs manifest entries against moves made while Obsidian was closed (external sync, OS-level moves),
+		// then refreshes any feed that's due (covers "Obsidian just opened" — feeds refreshed recently are
+		// skipped, see refresh-scheduler.ts).
 		this.app.workspace.onLayoutReady(() => {
 			void this.manifestStore.reconcile();
+			void refreshDueFeeds(this);
 		});
+
+		// Recurring check for due feeds, so subscriptions stay current for as long as Obsidian stays open
+		// (not just at startup). registerInterval hands cleanup to the Plugin base class on unload.
+		this.registerInterval(window.setInterval(() => void refreshDueFeeds(this), SCHEDULER_TICK_MINUTES * 60 * 1000));
 
 		this.registerView(MEDIA_PLAYER_VIEW_TYPE, (leaf) => new MediaPlayerView(leaf, this));
 		this.registerView(DOWNLINK_DASHBOARD_VIEW_TYPE, (leaf) => new DownlinkDashboardView(leaf, this));

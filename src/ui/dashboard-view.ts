@@ -7,6 +7,7 @@ import { App, ItemView, Notice, TFile, WorkspaceLeaf, debounce, moment, setIcon 
 import DownlinkPlugin from '../main';
 import { addFeed } from '../feeds/add-feed';
 import { refreshFeed } from '../feeds/refresh-feed';
+import { getNextRefreshDueAt } from '../feeds/refresh-scheduler';
 import { FeedSettingsModal } from './feed-settings-modal';
 import { FEED_ICONS } from './folder-badges';
 import { DownlinkFeed, DownlinkFeedType } from '../types';
@@ -230,6 +231,12 @@ export class DownlinkDashboardView extends ItemView {
 		meta.createSpan({
 			text: feed.lastRefreshedAt ? ` · Refreshed ${moment(feed.lastRefreshedAt).fromNow()}` : ' · Never refreshed',
 		});
+
+		const nextDueAt = getNextRefreshDueAt(feed, this.plugin.settings.refreshIntervalMinutes);
+		meta.createSpan({
+			text: !nextDueAt || nextDueAt.getTime() <= Date.now() ? ' · Next refresh due now' : ` · Next refresh ${moment(nextDueAt).fromNow()}`,
+		});
+
 		if (feed.lastRefreshError) {
 			meta.createSpan({ cls: 'downlink-feed-row-error', text: ` · Error: ${feed.lastRefreshError}` });
 		}

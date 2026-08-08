@@ -174,6 +174,9 @@ export interface DownlinkFeed {
 	episodeFolderPath: string;
 	lastRefreshedAt?: string;
 	lastRefreshError?: string;
+	/** Minutes between automatic refreshes. Falls back to DownlinkSettings.refreshIntervalMinutes
+	 *  when unset — see src/feeds/refresh-scheduler.ts. */
+	refreshIntervalMinutes?: number;
 }
 
 /** Keyed by feedId. */

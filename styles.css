@@ -218,9 +218,14 @@
 	display: inline-block;
 }
 
-.downlink-feed-row-meta {
+.downlink-feed-row-meta,
+.downlink-modal-status {
 	font-size: var(--font-ui-small);
 	color: var(--text-muted);
+}
+
+.downlink-modal-status {
+	margin-bottom: var(--size-4-3);
 }
 
 .downlink-feed-row-error {

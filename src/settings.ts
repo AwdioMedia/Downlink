@@ -1,15 +1,19 @@
 import { App, PluginSettingTab, Setting } from 'obsidian';
 import DownlinkPlugin from './main';
+import { REFRESH_INTERVAL_OPTIONS } from './feeds/refresh-scheduler';
 
 export interface DownlinkSettings {
 	preferStandardVideoOverHls: boolean;
 	/** Shared folder holding every channel/show-level note, keeping them out of episode folders. */
 	channelNotesFolder: string;
+	/** Default minutes between automatic feed refreshes; individual feeds can override this. */
+	refreshIntervalMinutes: number;
 }
 
 export const DEFAULT_SETTINGS: DownlinkSettings = {
 	preferStandardVideoOverHls: false,
 	channelNotesFolder: 'Downlink',
+	refreshIntervalMinutes: 1440,
 };
 
 export class DownlinkSettingTab extends PluginSettingTab {
@@ -24,6 +28,24 @@ export class DownlinkSettingTab extends PluginSettingTab {
 		const { containerEl } = this;
 
 		containerEl.empty();
+
+		new Setting(containerEl).setName('Feeds').setHeading();
+
+		new Setting(containerEl)
+			.setName('Refresh interval')
+			.setDesc(
+				'How often Downlink automatically checks feeds for new episodes/videos, in addition to ' +
+					'checking on startup. Individual feeds can override this from their own settings.',
+			)
+			.addDropdown((dropdown) => {
+				for (const option of REFRESH_INTERVAL_OPTIONS) {
+					dropdown.addOption(String(option.value), option.label);
+				}
+				dropdown.setValue(String(this.plugin.settings.refreshIntervalMinutes)).onChange(async (value) => {
+					this.plugin.settings.refreshIntervalMinutes = Number(value);
+					await this.plugin.saveSettings();
+				});
+			});
 
 		new Setting(containerEl).setName('Advanced').setHeading();
 
