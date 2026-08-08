@@ -5,6 +5,7 @@ import { AddFeedModal } from './ui/add-feed-modal';
 import { registerFeedFolderContextMenu } from './ui/feed-folder-menu';
 import { registerFolderBadges } from './ui/folder-badges';
 import { registerChannelNoteTabIcons } from './ui/channel-note-tab-icon';
+import { registerActiveNoteSync, syncNoteToPlayer } from './ui/active-note-sync';
 import { DownlinkActivityLogData, DownlinkFeedRegistryData, DownlinkManifest, PodcastEpisode } from './types';
 import { DEFAULT_SETTINGS, DownlinkSettings, DownlinkSettingTab } from './settings';
 import { DownlinkManifestStore } from './manifest';
@@ -78,6 +79,7 @@ export default class DownlinkPlugin extends Plugin {
 		registerFeedFolderContextMenu(this);
 		registerFolderBadges(this);
 		registerChannelNoteTabIcons(this);
+		registerActiveNoteSync(this);
 
 		// Repairs manifest entries against moves made while Obsidian was closed (external sync, OS-level moves).
 		this.app.workspace.onLayoutReady(() => {
@@ -189,9 +191,14 @@ export default class DownlinkPlugin extends Plugin {
 	}
 
 	private async activateMediaPlayerView(): Promise<WorkspaceLeaf | null> {
+		// Captured before any reveal/focus changes below, so it reflects what the user was
+		// actually looking at when they asked for the player, not wherever focus lands after.
+		const activeFile = this.app.workspace.getActiveFile();
+
 		const [existingLeaf] = this.app.workspace.getLeavesOfType(MEDIA_PLAYER_VIEW_TYPE);
 		if (existingLeaf) {
 			await this.app.workspace.revealLeaf(existingLeaf);
+			if (activeFile) syncNoteToPlayer(this, activeFile);
 			return existingLeaf;
 		}
 
@@ -200,14 +207,15 @@ export default class DownlinkPlugin extends Plugin {
 
 		await leaf.setViewState({ type: MEDIA_PLAYER_VIEW_TYPE, active: true });
 		await this.app.workspace.revealLeaf(leaf);
+		if (activeFile) syncNoteToPlayer(this, activeFile);
 		return leaf;
 	}
 
-	private async loadTestEpisode(episode: PodcastEpisode): Promise<void> {
+	private async loadTestEpisode(episode: PodcastEpisode, channelImageUrl?: string): Promise<void> {
 		const leaf = await this.activateMediaPlayerView();
 		const view = leaf?.view;
 		if (view instanceof MediaPlayerView) {
-			view.loadEpisode(episode);
+			view.loadEpisode(episode, { channelImageUrl });
 		}
 	}
 }

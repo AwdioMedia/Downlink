@@ -32,8 +32,20 @@ export interface PodcastChapters {
 	type: string;
 }
 
+export interface PodcastCategory {
+	category: string;
+	/** A category can carry at most one subcategory per the itunes:category spec. */
+	subcategory?: string;
+}
+
 export interface PodcastFeedMetadata {
+	/** xmlns:* prefixes declared on the <rss> root, e.g. ["itunes", "podcast", "content", "atom"]. */
+	namespaces: string[];
+	/** atom:link[rel=self] href, falling back to the first atom:link — feed hosts change this on migrations/redirects. */
+	atomLink?: string;
 	title: string;
+	/** itunes:title — a display title specific to Apple Podcasts, distinct from <title>. */
+	itunesTitle?: string;
 	link?: string;
 	description?: string;
 	language?: string;
@@ -42,10 +54,26 @@ export interface PodcastFeedMetadata {
 	author?: string;
 	ownerName?: string;
 	ownerEmail?: string;
-	categories: string[];
+	categories: PodcastCategory[];
 	explicit?: boolean;
+	/** itunes:type — defaults to episodic per spec if absent. */
+	type?: 'episodic' | 'serial';
+	/** podcast:locked — whether the feed may be imported to another hosting platform. */
+	locked?: boolean;
 	/** podcast:guid — the podcast's globally unique identifier, distinct from item-level guids. */
 	guid?: string;
+	/** podcast:podping usesPodping — whether the publisher sends Podping update notifications for this feed. */
+	podping?: boolean;
+	/** itunes:new-feed-url — set by the publisher when the feed has migrated to a new URL. */
+	newFeedUrl?: string;
+	/** itunes:block — "Yes" hides the whole show from the Apple directory. */
+	block?: boolean;
+	/** itunes:complete — "Yes" signals no more episodes will ever be published. */
+	complete?: boolean;
+	/** The hosting provider/software that produced this feed. */
+	generator?: string;
+	/** itunes:applepodcastsverify, falling back to podcast:txt[purpose=applepodcastsverify]. */
+	applePodcastsVerify?: string;
 	funding: PodcastFunding[];
 	/** podcast:podroll — other podcasts this feed recommends. */
 	podroll: PodcastRemoteItem[];

@@ -2,10 +2,10 @@
 // new item. Frontmatter is written directly (no Templates core-plugin dependency — see
 // CLAUDE.md's Dependencies section for why).
 
-import { Notice } from 'obsidian';
+import { Notice, TFile } from 'obsidian';
 import DownlinkPlugin from '../main';
 import { assignDownlinkId } from '../manifest';
-import { DownlinkFeed, PodcastEpisode, YouTubeVideo } from '../types';
+import { DownlinkFeed, PodcastEpisode, PodcastFeedMetadata, YouTubeChannelMetadata, YouTubeVideo } from '../types';
 import { fetchFeedXml } from './fetch-feed';
 import { parsePodcastFeed } from './podcast-rss-parser';
 import { parseYouTubeFeed } from './youtube-feed-parser';
@@ -24,10 +24,16 @@ export async function refreshFeed(plugin: DownlinkPlugin, feedId: string): Promi
 				.map((entry) => entry.sourceId),
 		);
 
-		const newItems: (PodcastEpisode | YouTubeVideo)[] =
-			feed.type === 'podcast'
-				? parsePodcastFeed(xml).episodes.filter((episode) => !trackedSourceIds.has(episode.guid))
-				: parseYouTubeFeed(xml).videos.filter((video) => !trackedSourceIds.has(video.videoId));
+		let newItems: (PodcastEpisode | YouTubeVideo)[];
+		if (feed.type === 'podcast') {
+			const parsed = parsePodcastFeed(xml);
+			newItems = parsed.episodes.filter((episode) => !trackedSourceIds.has(episode.guid));
+			await updateChannelNote(plugin, feed, parsed.podcast);
+		} else {
+			const parsed = parseYouTubeFeed(xml);
+			newItems = parsed.videos.filter((video) => !trackedSourceIds.has(video.videoId));
+			await updateYouTubeChannelNote(plugin, feed, parsed.channel);
+		}
 
 		for (const item of newItems) {
 			await createItemNote(plugin, feed, item);
@@ -58,6 +64,68 @@ export async function refreshFeed(plugin: DownlinkPlugin, feedId: string): Promi
 		});
 		new Notice(`Downlink: failed to refresh "${feed.title}" — ${feed.lastRefreshError}`);
 	}
+}
+
+/** Re-synced on every refresh (not just at creation) since fields like `complete`, `block`, and
+ *  `new-feed-url` can change over a show's lifetime. */
+async function updateChannelNote(plugin: DownlinkPlugin, feed: DownlinkFeed, podcast: PodcastFeedMetadata): Promise<void> {
+	const channelEntry = plugin.manifestStore.get(feed.channelNoteDownlinkId);
+	const channelFile = channelEntry ? plugin.app.vault.getAbstractFileByPath(channelEntry.path) : undefined;
+	if (!(channelFile instanceof TFile)) return;
+
+	await plugin.app.fileManager.processFrontMatter(channelFile, (fm: Record<string, unknown>) => {
+		fm.title = podcast.title;
+		fm['feed-url'] = feed.feedUrl;
+		if (podcast.namespaces.length > 0) fm.namespaces = podcast.namespaces;
+		if (podcast.atomLink) fm['atom-link'] = podcast.atomLink;
+		if (podcast.itunesTitle) fm['itunes-title'] = podcast.itunesTitle;
+		if (podcast.link) fm.link = podcast.link;
+		if (podcast.description) fm.description = podcast.description;
+		if (podcast.language) fm.language = podcast.language;
+		if (podcast.copyright) fm.copyright = podcast.copyright;
+		if (podcast.imageUrl) fm['image-url'] = podcast.imageUrl;
+		if (podcast.author) fm.author = podcast.author;
+		if (podcast.ownerName) fm['owner-name'] = podcast.ownerName;
+		if (podcast.ownerEmail) fm['owner-email'] = podcast.ownerEmail;
+		if (podcast.categories.length > 0) {
+			// Flattened to "Category > Subcategory" strings: Obsidian's property type inference
+			// only understands flat Lists (strings), not arrays of objects. First entry is the
+			// primary category — the one Apple Podcasts uses for discovery.
+			fm.categories = podcast.categories.map((c) => (c.subcategory ? `${c.category} > ${c.subcategory}` : c.category));
+		}
+		if (podcast.explicit !== undefined) fm.explicit = podcast.explicit;
+		if (podcast.type) fm.type = podcast.type;
+		if (podcast.locked !== undefined) fm.locked = podcast.locked;
+		if (podcast.guid) fm['podcast-guid'] = podcast.guid;
+		if (podcast.podping !== undefined) fm.podping = podcast.podping;
+		if (podcast.newFeedUrl) fm['new-feed-url'] = podcast.newFeedUrl;
+		if (podcast.block !== undefined) fm.block = podcast.block;
+		if (podcast.complete !== undefined) fm.complete = podcast.complete;
+		if (podcast.generator) fm.generator = podcast.generator;
+		if (podcast.applePodcastsVerify) fm['apple-podcasts-verify'] = podcast.applePodcastsVerify;
+		if (podcast.funding.length > 0) {
+			// Index-aligned flat Lists — same reasoning as categories above.
+			fm['funding-url'] = podcast.funding.map((f) => f.url);
+			fm['funding-text'] = podcast.funding.map((f) => f.text ?? '');
+		}
+		// Drop the old object-array shape this replaced, so already-refreshed notes don't keep a stale key.
+		delete fm.funding;
+	});
+}
+
+/** Re-synced on every refresh, mirroring updateChannelNote. YouTube's public Atom feed exposes
+ *  far less than podcast RSS (no channel art or description at all), so this is deliberately thin. */
+async function updateYouTubeChannelNote(plugin: DownlinkPlugin, feed: DownlinkFeed, channel: YouTubeChannelMetadata): Promise<void> {
+	const channelEntry = plugin.manifestStore.get(feed.channelNoteDownlinkId);
+	const channelFile = channelEntry ? plugin.app.vault.getAbstractFileByPath(channelEntry.path) : undefined;
+	if (!(channelFile instanceof TFile)) return;
+
+	await plugin.app.fileManager.processFrontMatter(channelFile, (fm: Record<string, unknown>) => {
+		fm.title = channel.title;
+		fm['feed-url'] = feed.feedUrl;
+		if (channel.channelUrl) fm['channel-url'] = channel.channelUrl;
+		if (channel.publishedAt) fm['published-at'] = channel.publishedAt;
+	});
 }
 
 async function createItemNote(

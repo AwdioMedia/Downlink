@@ -30,6 +30,37 @@
 .downlink-player-meta {
 	font-size: var(--font-ui-small);
 	color: var(--text-muted);
+	display: flex;
+	flex-direction: column;
+	gap: var(--size-4-1);
+}
+
+.downlink-player-youtube-embed {
+	width: 100%;
+	aspect-ratio: 16 / 9;
+	border-radius: var(--radius-m);
+	border: none;
+}
+
+.downlink-player-meta-title {
+	font-size: var(--font-ui-medium);
+	font-weight: var(--font-weight-bold);
+	color: var(--text-normal);
+}
+
+.downlink-player-meta-row {
+	display: flex;
+	gap: var(--size-4-1);
+}
+
+.downlink-player-meta-label {
+	color: var(--text-faint);
+	flex-shrink: 0;
+}
+
+.downlink-player-meta-description {
+	color: var(--text-muted);
+	margin: 0;
 }
 
 .downlink-folder-badge {

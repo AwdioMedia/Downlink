@@ -4,6 +4,7 @@
 import {
 	ParsedPodcastFeed,
 	PodcastAlternateEnclosure,
+	PodcastCategory,
 	PodcastChapters,
 	PodcastEpisode,
 	PodcastFeedMetadata,
@@ -48,7 +49,10 @@ function parseChannel(doc: XMLDocument, channel: Node): PodcastFeedMetadata {
 	}
 
 	return {
+		namespaces: parseNamespaces(doc),
+		atomLink: queryText(doc, channel, "atom:link[@rel='self']/@href") ?? queryText(doc, channel, 'atom:link/@href'),
 		title,
+		itunesTitle: queryText(doc, channel, 'itunes:title'),
 		link: queryText(doc, channel, 'link'),
 		description: queryText(doc, channel, 'description'),
 		language: queryText(doc, channel, 'language'),
@@ -57,15 +61,48 @@ function parseChannel(doc: XMLDocument, channel: Node): PodcastFeedMetadata {
 		author: queryText(doc, channel, 'itunes:author'),
 		ownerName: queryText(doc, channel, 'itunes:owner/itunes:name'),
 		ownerEmail: queryText(doc, channel, 'itunes:owner/itunes:email'),
-		categories: queryNodes(doc, channel, 'itunes:category/@text')
-			.map((node) => node.textContent?.trim())
-			.filter((value): value is string => Boolean(value)),
+		categories: parseCategories(doc, channel),
 		explicit: parseExplicit(queryText(doc, channel, 'itunes:explicit')),
+		type: parseShowType(queryText(doc, channel, 'itunes:type')),
+		locked: parseExplicit(queryText(doc, channel, 'podcast:locked')),
 		guid: queryText(doc, channel, 'podcast:guid'),
+		podping: parseExplicit(queryText(doc, channel, 'podcast:podping/@usesPodping')),
+		newFeedUrl: queryText(doc, channel, 'itunes:new-feed-url'),
+		block: parseExplicit(queryText(doc, channel, 'itunes:block')),
+		complete: parseExplicit(queryText(doc, channel, 'itunes:complete')),
+		generator: queryText(doc, channel, 'generator'),
+		applePodcastsVerify:
+			queryText(doc, channel, 'itunes:applepodcastsverify') ??
+			queryText(doc, channel, "podcast:txt[@purpose='applepodcastsverify']"),
 		funding: parseFunding(doc, channel),
 		podroll: parseRemoteItems(doc, channel, 'podcast:podroll/podcast:remoteItem'),
 		alternateEnclosures: parseAlternateEnclosures(doc, channel),
 	};
+}
+
+/** Reads xmlns:* declarations off the <rss> root — presence of itunes/podcast signals feed capabilities. */
+function parseNamespaces(doc: XMLDocument): string[] {
+	const root = doc.documentElement;
+	const namespaces: string[] = [];
+	for (const attr of Array.from(root.attributes)) {
+		if (attr.name.startsWith('xmlns:')) namespaces.push(attr.name.slice('xmlns:'.length));
+	}
+	return namespaces;
+}
+
+function parseCategories(doc: XMLDocument, channel: Node): PodcastCategory[] {
+	return queryNodes(doc, channel, 'itunes:category')
+		.map((node): PodcastCategory | undefined => {
+			const category = queryText(doc, node, '@text');
+			if (!category) return undefined;
+			return { category, subcategory: queryText(doc, node, 'itunes:category/@text') };
+		})
+		.filter((value): value is PodcastCategory => value !== undefined);
+}
+
+function parseShowType(value: string | undefined): PodcastFeedMetadata['type'] {
+	const lower = value?.toLowerCase();
+	return lower === 'episodic' || lower === 'serial' ? lower : undefined;
 }
 
 function parseEpisode(doc: XMLDocument, item: Node): PodcastEpisode {
