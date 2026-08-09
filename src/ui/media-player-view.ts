@@ -6,6 +6,7 @@ import { ItemView, Notice, WorkspaceLeaf } from 'obsidian';
 import DownlinkPlugin from '../main';
 import { PodcastEpisode } from '../types';
 import { selectPlaybackSource } from '../utils/enclosure-selection';
+import { ImageLightboxModal } from './image-lightbox';
 import { MediaPlayer } from './media-player';
 
 export const MEDIA_PLAYER_VIEW_TYPE = 'downlink-media-player';
@@ -13,6 +14,14 @@ export const MEDIA_PLAYER_VIEW_TYPE = 'downlink-media-player';
 export interface YouTubeVideoDisplay {
 	videoId: string;
 	title: string;
+}
+
+/** One candidate image for the player's artwork area. `url` is optional so callers can pass the
+ *  full set of levels positionally and let renderArtwork() drop whatever a given episode lacks. */
+interface ArtworkCandidate {
+	url?: string;
+	/** Shown under the image when it renders as a thumbnail, and as its tooltip either way. */
+	label: string;
 }
 
 /** Fields for the non-playable channel/show info card. All optional besides title — populated
@@ -58,8 +67,8 @@ export class MediaPlayerView extends ItemView {
 		container.empty();
 		container.addClass('downlink-player-view');
 
-		// Cover/episode art placeholder. Chapter art is deferred: PodcastChapters only
-		// captures the chapters file URL today, not its fetched/parsed contents.
+		// Holds the artwork stack: the most specific image available renders large, with the
+		// broader levels beneath it as thumbnails (see renderArtwork).
 		this.artEl = container.createDiv({ cls: 'downlink-player-art' });
 
 		this.mediaHostEl = container.createDiv({ cls: 'downlink-player-media' });
@@ -79,10 +88,20 @@ export class MediaPlayerView extends ItemView {
 	}
 
 	/**
-	 * Loads an episode into the player. Pass channelImageUrl (the show's itunes:image) so art
-	 * still shows for episodes with no art of their own.
+	 * Loads an episode into the player.
+	 *
+	 * All three artwork levels are shown when present, broadest to most specific: channelImageUrl
+	 * (the show's itunes:image), the episode's own image, and the current chapter's image. Whatever
+	 * is missing is simply skipped, so an episode with no art of its own still shows the show cover.
+	 *
+	 * chapterImageUrl has no producer yet — PodcastChapters currently captures only the chapters
+	 * file's URL, not its fetched/parsed contents — so it stays undefined until podcast:chapters
+	 * support lands.
 	 */
-	loadEpisode(episode: PodcastEpisode, options?: { channelImageUrl?: string }): void {
+	loadEpisode(
+		episode: PodcastEpisode,
+		options?: { channelImageUrl?: string; chapterImageUrl?: string },
+	): void {
 		const source = selectPlaybackSource(episode, {
 			preferStandardVideoOverHls: this.plugin.settings.preferStandardVideoOverHls,
 		});
@@ -110,10 +129,14 @@ export class MediaPlayerView extends ItemView {
 
 		this.mediaPlayer.load(source, mp4Fallback);
 
-		const artUrl = episode.imageUrl ?? options?.channelImageUrl;
-		if (artUrl) {
-			this.artEl.createEl('img', { attr: { src: artUrl, alt: episode.title } });
-		}
+		this.renderArtwork(
+			[
+				{ url: options?.channelImageUrl, label: 'Cover' },
+				{ url: episode.imageUrl, label: 'Episode' },
+				{ url: options?.chapterImageUrl, label: 'Chapter' },
+			],
+			episode.title,
+		);
 
 		this.metaEl.setText(episode.title);
 	}
@@ -140,9 +163,7 @@ export class MediaPlayerView extends ItemView {
 	showChannelInfo(info: ChannelInfoDisplay): void {
 		this.resetView();
 
-		if (info.imageUrl) {
-			this.artEl.createEl('img', { attr: { src: info.imageUrl, alt: info.title } });
-		}
+		this.renderArtwork([{ url: info.imageUrl, label: 'Cover' }], info.title);
 
 		this.metaEl.createDiv({ text: info.title, cls: 'downlink-player-meta-title' });
 		if (info.description) this.metaEl.createEl('p', { text: info.description, cls: 'downlink-player-meta-description' });
@@ -152,6 +173,53 @@ export class MediaPlayerView extends ItemView {
 		if (info.type) this.renderMetaRow('Type', info.type);
 		if (info.link) this.renderMetaRow('Link', info.link);
 		if (info.publishedAt) this.renderMetaRow('Published', info.publishedAt);
+	}
+
+	/**
+	 * Renders the artwork stack into artEl. Candidates are passed broadest → most specific; the
+	 * most specific one that actually has a URL becomes the large primary image, and the remaining
+	 * (broader) ones render as labelled thumbnails beneath it. Every image is click-to-zoom into
+	 * the lightbox. Renders nothing at all when no candidate has a URL, which lets the
+	 * `.downlink-player-art:empty` CSS rule collapse the whole area (e.g. for YouTube videos).
+	 */
+	private renderArtwork(candidates: ArtworkCandidate[], alt: string): void {
+		// Dropping duplicates keeps an episode that simply reuses the show's cover from rendering
+		// the same image twice. Walking most-specific-first means the survivor of a duplicate pair
+		// is the more specific level, so it's the one that gets promoted to primary below.
+		const seenUrls = new Set<string>();
+		const artwork: { url: string; label: string }[] = [];
+		for (const { url, label } of [...candidates].reverse()) {
+			if (!url || seenUrls.has(url)) continue;
+			seenUrls.add(url);
+			artwork.unshift({ url, label });
+		}
+
+		// Leaves `artwork` holding just the broader levels, in order, to render as thumbnails.
+		const primary = artwork.pop();
+		if (!primary) return;
+
+		this.createArtImage(this.artEl, primary, alt, 'downlink-player-art-primary');
+		if (artwork.length === 0) return;
+
+		const thumbsEl = this.artEl.createDiv({ cls: 'downlink-player-art-thumbs' });
+		for (const art of artwork) {
+			const thumbEl = thumbsEl.createDiv({ cls: 'downlink-player-art-thumb' });
+			this.createArtImage(thumbEl, art, alt);
+			thumbEl.createSpan({ cls: 'downlink-player-art-thumb-label', text: art.label });
+		}
+	}
+
+	private createArtImage(
+		parentEl: HTMLElement,
+		art: { url: string; label: string },
+		alt: string,
+		cls?: string,
+	): void {
+		const img = parentEl.createEl('img', {
+			cls,
+			attr: { src: art.url, alt: `${art.label}: ${alt}`, title: art.label },
+		});
+		img.addEventListener('click', () => new ImageLightboxModal(this.app, art.url, alt).open());
 	}
 
 	private renderMetaRow(label: string, value: string): void {

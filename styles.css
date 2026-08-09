@@ -3,27 +3,173 @@
 	flex-direction: column;
 	gap: var(--size-4-2);
 	padding: var(--size-4-2);
+	height: 100%;
+	min-height: 0;
+	/* Safety net only. The artwork below gives up space so everything else fits, so this should
+	 * essentially never engage — but a pane dragged shorter than the controls themselves has to
+	 * scroll rather than clip them outright. */
+	overflow-y: auto;
+	container-type: size;
 }
 
+/* Artwork stack: the most specific image available (chapter > episode > cover) renders large,
+ * with the broader levels beneath it as thumbnails.
+ *
+ * Artwork is the only part of the panel that gives up space — it's sized off the pane's height
+ * (see .downlink-player-art-primary), shrinking toward a floor so the transport controls and
+ * title below are never clipped. It is never hidden, however short the pane gets. */
 .downlink-player-art {
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	gap: var(--size-4-2);
+	flex-shrink: 0;
+}
+
+/* No art to show (YouTube videos never render one; episodes/channels without art leave it
+ * unpopulated) — collapse instead of reserving an empty square, which was showing up as dead
+ * space above the video/audio player. resetView() empties this element before every render,
+ * so :empty reliably reflects "nothing to show" across all three render paths. */
+.downlink-player-art:empty {
+	display: none;
+}
+
+/* Width is derived from the pane's own height (container query units) rather than left to
+ * flex-shrink. Shrinking a flex item only shrinks its main size — in this column layout that's
+ * the height — while the cross size (width) stays as already resolved, so a squeezed image kept
+ * its full width, lost its square, and object-fit: cover cropped it into a letterbox strip.
+ * Driving width off the leftover height keeps aspect-ratio intact at every pane size.
+ *
+ * The subtracted reserve is the height everything else needs (controls, title, gaps, padding),
+ * and max() keeps a floor so the artwork never dwindles to nothing. */
+.downlink-player-art-primary {
+	width: min(100%, 360px, max(120px, calc(100cqh - 110px)));
 	aspect-ratio: 1 / 1;
+	object-fit: cover;
 	background: var(--background-secondary);
 	border-radius: var(--radius-m);
-	overflow: hidden;
+	cursor: zoom-in;
 }
 
-.downlink-player-art img {
-	width: 100%;
-	height: 100%;
+/* Thumbnail strip present — reserve its height too, so the primary shrinks enough to fit both. */
+.downlink-player-art:has(.downlink-player-art-thumbs) .downlink-player-art-primary {
+	width: min(100%, 360px, max(120px, calc(100cqh - 200px)));
+}
+
+.downlink-player-art-thumbs {
+	display: flex;
+	flex-wrap: wrap;
+	justify-content: center;
+	gap: var(--size-4-3);
+	flex-shrink: 0;
+}
+
+.downlink-player-art-thumb {
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	gap: var(--size-4-1);
+}
+
+.downlink-player-art-thumb img {
+	width: 64px;
+	height: 64px;
 	object-fit: cover;
+	background: var(--background-secondary);
+	border-radius: var(--radius-s);
+	cursor: zoom-in;
 }
 
+.downlink-player-art-thumb-label {
+	font-size: var(--font-ui-smaller);
+	color: var(--text-faint);
+}
+
+/* Note: artwork is deliberately never hidden at small pane sizes. It shrinks toward its floor,
+ * and once even that no longer fits, the panel scrolls (.downlink-player-view's overflow-y)
+ * rather than dropping the art — showing the artwork always takes priority over avoiding a
+ * scrollbar. */
+
+/* Extra specificity (and !important on the sizing-critical props) is needed to beat
+ * Obsidian core's .modal rule, which otherwise fixes the dialog to a 560px width and sets
+ * overflow: auto — the source of the double scrollbars. The image itself is already sized
+ * in JS to fit the viewport (see image-lightbox.ts), so the dialog just needs to hug it
+ * exactly; overflow is suppressed entirely since there's nothing left that should scroll. */
+.modal.downlink-lightbox-modal {
+	background: transparent;
+	box-shadow: none;
+	padding: 0;
+	width: fit-content !important;
+	height: fit-content !important;
+	max-width: none;
+	max-height: none;
+	overflow: hidden !important;
+}
+
+.modal.downlink-lightbox-modal .modal-content {
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	padding: 0;
+	overflow: hidden !important;
+	width: fit-content;
+	height: fit-content;
+}
+
+/* Core's .modal-header stays in flex flow (with margin-bottom) even with an empty title,
+ * which was the source of the black bar above the image — and the close button is redundant
+ * anyway since the image itself is the click-to-close target (cursor: zoom-out). */
+.modal.downlink-lightbox-modal .modal-header,
+.modal.downlink-lightbox-modal .modal-close-button {
+	display: none;
+}
+
+.downlink-lightbox-image {
+	display: block;
+	/* Defensive backstop for the brief window before image-lightbox.ts's load handler sets
+	 * an explicit clamped pixel size (e.g. a cached image painting before JS runs). */
+	max-width: 90vw;
+	max-height: 90vh;
+	object-fit: contain;
+	border-radius: var(--radius-m);
+	cursor: zoom-out;
+}
+
+/* Sticky so the player stays in view while scrolling past meta below it, rather than scrolling
+ * off with the rest of the panel. The background keeps scrolled content from showing through
+ * while it's pinned.
+ *
+ * It must be --background-secondary, not --background-primary: Obsidian only paints .view-content
+ * with --background-primary under .workspace-split.mod-root (the main editor area) and leaves it
+ * transparent in the sidebars, where the pane instead shows --background-secondary. Using the
+ * primary color here painted a lighter rectangle over the sidebar, which was visible through the
+ * native audio widget's rounded corners. */
+.downlink-player-media {
+	position: sticky;
+	top: 0;
+	z-index: 1;
+	background-color: var(--background-secondary);
+	/* Never give up height — a cramped pane shrinks the artwork above instead of clipping the
+	 * playhead/transport controls. */
+	flex-shrink: 0;
+}
+
+/* Fixed aspect ratio, unlike the art square above — video shouldn't shrink just because a
+ * sibling pane is crowding this one vertically; it should stay a consistent, predictable size
+ * and let the panel scroll instead. */
+/* display: block on both media elements matters: <audio>/<video> are inline replaced elements by
+ * default, so they sit on the text baseline and the line box reserves descender space underneath.
+ * That strip shows this container's background and reads as a stray dark bar below the transport
+ * controls. Going block removes the line box entirely. */
 .downlink-player-media video {
-	width: 100%;
+	display: block;
+	width: min(100%, 720px);
+	margin: 0 auto;
 	border-radius: var(--radius-m);
 }
 
 .downlink-player-media audio {
+	display: block;
 	width: 100%;
 }
 
@@ -33,13 +179,18 @@
 	display: flex;
 	flex-direction: column;
 	gap: var(--size-4-1);
+	/* Same reasoning as .downlink-player-media: the episode title stays legible and the artwork
+	 * absorbs the squeeze instead. */
+	flex-shrink: 0;
 }
 
 .downlink-player-youtube-embed {
-	width: 100%;
+	width: min(100%, 720px);
 	aspect-ratio: 16 / 9;
 	border-radius: var(--radius-m);
 	border: none;
+	display: block;
+	margin: 0 auto;
 }
 
 .downlink-player-meta-title {

@@ -84,20 +84,29 @@ export default class DownlinkPlugin extends Plugin {
 		registerActiveNoteSync(this);
 		registerChannelNoteDeleteGuard(this);
 
+		// MUST come before the onLayoutReady() block below. When the workspace layout is already
+		// ready — i.e. the plugin is enabled or reloaded mid-session, rather than loaded at app
+		// startup — Obsidian runs an onLayoutReady callback synchronously and immediately, right
+		// where it's registered. Registering views after that point meant initMediaPlayerLeaf()
+		// ran while 'downlink-media-player' was still unknown to the view registry, so Obsidian
+		// had no creator to build the view with and left the leaf as a blank 'empty' one (a new
+		// stray "New tab" in the sidebar per reload). At cold start the callback is queued
+		// instead of run inline, which is why this only ever broke on reload.
+		this.registerView(MEDIA_PLAYER_VIEW_TYPE, (leaf) => new MediaPlayerView(leaf, this));
+		this.registerView(DOWNLINK_DASHBOARD_VIEW_TYPE, (leaf) => new DownlinkDashboardView(leaf, this));
+
 		// Repairs manifest entries against moves made while Obsidian was closed (external sync, OS-level moves),
 		// then refreshes any feed that's due (covers "Obsidian just opened" — feeds refreshed recently are
 		// skipped, see refresh-scheduler.ts).
 		this.app.workspace.onLayoutReady(() => {
 			void this.manifestStore.reconcile();
 			void refreshDueFeeds(this);
+			void this.initMediaPlayerLeaf();
 		});
 
 		// Recurring check for due feeds, so subscriptions stay current for as long as Obsidian stays open
 		// (not just at startup). registerInterval hands cleanup to the Plugin base class on unload.
 		this.registerInterval(window.setInterval(() => void refreshDueFeeds(this), SCHEDULER_TICK_MINUTES * 60 * 1000));
-
-		this.registerView(MEDIA_PLAYER_VIEW_TYPE, (leaf) => new MediaPlayerView(leaf, this));
-		this.registerView(DOWNLINK_DASHBOARD_VIEW_TYPE, (leaf) => new DownlinkDashboardView(leaf, this));
 
 		this.addRibbonIcon('satellite-dish', 'Open Downlink dashboard', () => {
 			void this.activateDashboardView();
@@ -151,6 +160,16 @@ export default class DownlinkPlugin extends Plugin {
 		this.addSettingTab(new DownlinkSettingTab(this.app, this));
 	}
 
+	// Deliberately does not detach our leaves here. Obsidian backfills a sidebar tab group with
+	// its own native blank "Empty" pane whenever detaching leaves it with zero tabs — since
+	// onunload() fires identically on every reload (not just a real user-initiated disable),
+	// detaching here was spawning one of those native blank panes per reload, and — being a
+	// genuine Obsidian-native leaf, not tagged with our view type — nothing afterward could find
+	// or clean it up. Obsidian's own core plugins (Properties, Backlinks) follow the same
+	// find-or-create-on-layout-ready pattern via ensureSideLeaf and likewise never detach on
+	// ordinary unload, only from a user-initiated-disable hook that isn't available to community
+	// plugins — so leaving the leaf in place and reusing it via ensureSideLeaf next load is the
+	// correct behavior, not a leak.
 	onunload() {}
 
 	async loadPluginData(): Promise<DownlinkData> {
@@ -234,20 +253,85 @@ export default class DownlinkPlugin extends Plugin {
 		// actually looking at when they asked for the player, not wherever focus lands after.
 		const activeFile = this.app.workspace.getActiveFile();
 
-		const [existingLeaf] = this.app.workspace.getLeavesOfType(MEDIA_PLAYER_VIEW_TYPE);
-		if (existingLeaf) {
-			await this.app.workspace.revealLeaf(existingLeaf);
-			if (activeFile) syncNoteToPlayer(this, activeFile);
-			return existingLeaf;
-		}
+		// ensureSideLeaf finds-or-creates (unlike getRightLeaf, which always creates a fresh
+		// leaf — using that unconditionally on every reload/startup was minting a new sidebar
+		// tab each time, orphaning the previous one as a blank "new tab" icon once its view
+		// detached on unload).
+		const leaf = await this.app.workspace.ensureSideLeaf(MEDIA_PLAYER_VIEW_TYPE, 'right', {
+			active: true,
+			reveal: true,
+		});
 
-		const leaf = this.app.workspace.getRightLeaf(false);
-		if (!leaf) return null;
-
-		await leaf.setViewState({ type: MEDIA_PLAYER_VIEW_TYPE, active: true });
-		await this.app.workspace.revealLeaf(leaf);
 		if (activeFile) syncNoteToPlayer(this, activeFile);
 		return leaf;
+	}
+
+	/**
+	 * Makes sure a media player leaf exists in the right sidebar, without revealing/focusing it —
+	 * called on every startup (onLayoutReady) so the player is always available for active-note-sync
+	 * to populate and for a user to switch to, without needing to run "Open media player" every
+	 * session. A no-op once a leaf already exists (e.g. Obsidian's own layout restore already
+	 * brought one back, or this already ran earlier this session) — see activateMediaPlayerView's
+	 * comment above for why ensureSideLeaf specifically, not getRightLeaf, matters here.
+	 *
+	 * With both active and reveal false, Obsidian's own ensureSideLeaf implementation skips ever
+	 * calling loadIfDeferred() on the leaf it finds-or-creates, so force that here.
+	 */
+	private async ensureMediaPlayerLeaf(): Promise<WorkspaceLeaf | null> {
+		const leaf = await this.app.workspace.ensureSideLeaf(MEDIA_PLAYER_VIEW_TYPE, 'right', {
+			active: false,
+			reveal: false,
+		});
+
+		await leaf.loadIfDeferred();
+
+		// Self-heal: ensureSideLeaf can hand back a leaf that never became our view. Obsidian
+		// rebuilds every leaf of a given type whenever that type is registered or unregistered,
+		// and that rebuild is asynchronous and unawaited — it swaps the leaf to an empty view
+		// first, then restores the real one. A leaf caught mid-rebuild reports "empty", which
+		// both hides it from ensureSideLeaf's getLeavesOfType() lookup and defeats its internal
+		// type check, so the state has to be (re)applied explicitly.
+		if (leaf.view.getViewType() !== MEDIA_PLAYER_VIEW_TYPE) {
+			await leaf.setViewState({ type: MEDIA_PLAYER_VIEW_TYPE, active: false });
+		}
+
+		// Still not ours: this leaf is a dead blank pane, and ensureSideLeaf only ever returns
+		// either an existing leaf of our type or one it just created — so this is one we created.
+		// Detach it rather than leaving it behind as a stray "New tab" in the sidebar, which is
+		// the exact symptom this whole path exists to avoid.
+		if (leaf.view.getViewType() !== MEDIA_PLAYER_VIEW_TYPE) {
+			leaf.detach();
+			throw new Error(
+				`media player leaf ended up showing "${leaf.view.getViewType()}" instead of "${MEDIA_PLAYER_VIEW_TYPE}"`,
+			);
+		}
+
+		return leaf;
+	}
+
+	/**
+	 * ensureMediaPlayerLeaf() alone leaves a freshly-created (or freshly-restored) leaf empty:
+	 * the view's loaded episode/channel is in-memory only, never persisted, and active-note-sync
+	 * only syncs in response to a 'file-open' event — which doesn't fire here, since whatever
+	 * note was already active when Obsidian launched opened before this leaf existed to receive
+	 * it. So on startup specifically, sync explicitly to whatever's already active.
+	 *
+	 * Wrapped in try/catch because this is invoked as `void this.initMediaPlayerLeaf()` from
+	 * onLayoutReady — an unhandled rejection there is silently swallowed (never surfaced to the
+	 * console in a way that's easy to notice), which previously let leaf-creation failures go
+	 * completely undiagnosed. Surface it loudly instead: a failure here is exactly the kind of
+	 * thing that leaves a leaf half-created (e.g. Obsidian backfilling a blank pane) with no
+	 * trace of why.
+	 */
+	private async initMediaPlayerLeaf(): Promise<void> {
+		try {
+			await this.ensureMediaPlayerLeaf();
+			const activeFile = this.app.workspace.getActiveFile();
+			if (activeFile) syncNoteToPlayer(this, activeFile);
+		} catch (err) {
+			console.error('[Downlink] Failed to initialize the media player leaf on startup:', err);
+			new Notice('Downlink: failed to set up the media player. See console for details.');
+		}
 	}
 
 	private async loadTestEpisode(episode: PodcastEpisode, channelImageUrl?: string): Promise<void> {
