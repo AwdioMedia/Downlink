@@ -40,7 +40,7 @@ function parseChannel(doc: XMLDocument, feed: Node): YouTubeChannelMetadata {
 		title,
 		channelUrl,
 		feedUrl: queryText(doc, feed, 'atom:link[@rel="self"]/@href'),
-		publishedAt: parsePubDate(queryText(doc, feed, 'atom:published')),
+		createdAt: parsePubDate(queryText(doc, feed, 'atom:published')),
 	};
 }
 

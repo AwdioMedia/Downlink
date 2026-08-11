@@ -16,6 +16,7 @@ import {
 import { fetchFeedXml } from './fetch-feed';
 import { parsePodcastFeed } from './podcast-rss-parser';
 import { parseYouTubeFeed } from './youtube-feed-parser';
+import { fetchYouTubeChannelMetadata, requireYouTubeApiKey } from './youtube-api';
 import { ensureFolder, sanitizeFileName, uniqueNotePath } from '../utils/vault-paths';
 
 export async function refreshFeed(plugin: DownlinkPlugin, feedId: string): Promise<void> {
@@ -53,9 +54,14 @@ export async function refreshFeed(plugin: DownlinkPlugin, feedId: string): Promi
 			items = parsed.episodes;
 			await updateChannelNote(plugin, feed, parsed.podcast);
 		} else {
+			// The Atom feed is only the polling signal here — it's what cheaply answers "are there
+			// new videos?" (and it's the sole source of the per-video entries). Everything written
+			// to the channel note comes from the Data API, which is why a key is mandatory: see
+			// CLAUDE.md and src/feeds/youtube-api.ts.
+			const apiKey = requireYouTubeApiKey(plugin.app, plugin.settings.youtubeApiKeySecretId);
 			const parsed = parseYouTubeFeed(xml);
 			items = parsed.videos;
-			await updateYouTubeChannelNote(plugin, feed, parsed.channel);
+			await updateYouTubeChannelNote(plugin, feed, await fetchYouTubeChannelMetadata(apiKey, parsed.channel));
 		}
 
 		// Every item gets its frontmatter re-synced on every refresh (a corrected <link>, an
@@ -67,7 +73,7 @@ export async function refreshFeed(plugin: DownlinkPlugin, feedId: string): Promi
 			const sourceId = isEpisode ? (item as PodcastEpisode).guid : (item as YouTubeVideo).videoId;
 			const existingEntry = entryBySourceId.get(sourceId);
 			if (existingEntry) {
-				await updateItemNoteFrontmatter(plugin, existingEntry, item, isEpisode);
+				await updateItemNoteFrontmatter(plugin, feed, existingEntry, item, isEpisode);
 			} else {
 				await createItemNote(plugin, feed, item);
 				newItemCount++;
@@ -148,8 +154,9 @@ async function updateChannelNote(plugin: DownlinkPlugin, feed: DownlinkFeed, pod
 	});
 }
 
-/** Re-synced on every refresh, mirroring updateChannelNote. YouTube's public Atom feed exposes
- *  far less than podcast RSS (no channel art or description at all), so this is deliberately thin. */
+/** Re-synced on every refresh, mirroring updateChannelNote. Everything past the feed URL comes
+ *  from the Data API (the Atom feed carries none of it) — see fetchYouTubeChannelMetadata. Counts
+ *  in particular are the reason this can't be a create-once write: they change constantly. */
 async function updateYouTubeChannelNote(plugin: DownlinkPlugin, feed: DownlinkFeed, channel: YouTubeChannelMetadata): Promise<void> {
 	const channelEntry = plugin.manifestStore.get(feed.channelNoteDownlinkId);
 	const channelFile = channelEntry ? plugin.app.vault.getAbstractFileByPath(channelEntry.path) : undefined;
@@ -159,8 +166,36 @@ async function updateYouTubeChannelNote(plugin: DownlinkPlugin, feed: DownlinkFe
 		fm.title = channel.title;
 		fm['feed-url'] = feed.feedUrl;
 		if (channel.channelUrl) fm['channel-url'] = channel.channelUrl;
-		if (channel.publishedAt) fm['published-at'] = channel.publishedAt;
+		if (channel.channelId) fm['channel-id'] = channel.channelId;
+		if (channel.handle) fm.handle = channel.handle;
+		if (channel.description) fm.description = channel.description;
+		if (channel.country) fm.country = channel.country;
+		// `image-url`, the same key podcast shows use for their cover art, so one Bases column
+		// renders artwork across every channel-level note regardless of feed type.
+		if (channel.imageUrl) fm['image-url'] = channel.imageUrl;
+		if (channel.bannerUrl) fm['banner-url'] = channel.bannerUrl;
+		// `created`, not `published`: this is when the channel itself was made (YouTube's UI calls
+		// it "Joined"), which is a different fact from an item's release date. Sharing one key
+		// would put both meanings in a single Bases column.
+		if (channel.createdAt) {
+			fm.created = channel.createdAt;
+			// Superseded key names, dropped so already-ingested notes don't keep stale duplicates.
+			delete fm['published-at'];
+			delete fm.published;
+		}
+		// Set-or-delete, unlike the write-if-present fields above: a channel that starts hiding its
+		// subscriber count stops reporting one at all, and leaving the last number behind would
+		// strand a stale figure in frontmatter looking current.
+		setOrDelete(fm, 'subscriber-count', channel.subscriberCount);
+		setOrDelete(fm, 'video-count', channel.videoCount);
+		setOrDelete(fm, 'view-count', channel.viewCount);
+		setOrDelete(fm, 'subscriber-count-hidden', channel.subscriberCountHidden);
 	});
+}
+
+function setOrDelete(fm: Record<string, unknown>, key: string, value: unknown): void {
+	if (value === undefined) delete fm[key];
+	else fm[key] = value;
 }
 
 async function createItemNote(
@@ -193,7 +228,10 @@ async function createItemNote(
 		feedUrl: feed.feedUrl,
 	});
 
-	await plugin.app.fileManager.processFrontMatter(file, (fm: Record<string, unknown>) => applyItemFrontmatter(fm, item, isEpisode));
+	const channelLink = channelNoteLink(plugin, feed, file.path);
+	await plugin.app.fileManager.processFrontMatter(file, (fm: Record<string, unknown>) =>
+		applyItemFrontmatter(fm, item, isEpisode, channelLink),
+	);
 }
 
 /** Re-syncs an already-tracked item note's frontmatter on every refresh (a corrected <link>, an
@@ -201,6 +239,7 @@ async function createItemNote(
  *  body, which is the user's markdown to edit freely. See CLAUDE.md's Note Content Safety section. */
 async function updateItemNoteFrontmatter(
 	plugin: DownlinkPlugin,
+	feed: DownlinkFeed,
 	entry: DownlinkManifestEntry,
 	item: PodcastEpisode | YouTubeVideo,
 	isEpisode: boolean,
@@ -208,17 +247,59 @@ async function updateItemNoteFrontmatter(
 	const file = plugin.app.vault.getAbstractFileByPath(entry.path);
 	if (!(file instanceof TFile)) return;
 
-	await plugin.app.fileManager.processFrontMatter(file, (fm: Record<string, unknown>) => applyItemFrontmatter(fm, item, isEpisode));
+	const channelLink = channelNoteLink(plugin, feed, file.path);
+	await plugin.app.fileManager.processFrontMatter(file, (fm: Record<string, unknown>) =>
+		applyItemFrontmatter(fm, item, isEpisode, channelLink),
+	);
 }
 
-function applyItemFrontmatter(fm: Record<string, unknown>, item: PodcastEpisode | YouTubeVideo, isEpisode: boolean): void {
+/**
+ * Builds the wikilink an item note stores to point back at its channel-level note. Folders alone
+ * can't carry that relationship — a user can move an episode/video note anywhere in the vault —
+ * so it lives in the item's own frontmatter, where Obsidian also keeps it correct across renames
+ * of the channel note.
+ *
+ * `fileToLinktext` picks the shortest form that still resolves: the bare basename when it's unique
+ * in the vault, the full path when another note shares that name. Returns undefined when the
+ * channel note can't be resolved (deleted, or its manifest entry is gone), so a refresh leaves any
+ * existing link alone rather than replacing it with a broken one.
+ */
+function channelNoteLink(plugin: DownlinkPlugin, feed: DownlinkFeed, itemNotePath: string): string | undefined {
+	const channelEntry = plugin.manifestStore.get(feed.channelNoteDownlinkId);
+	const channelFile = channelEntry ? plugin.app.vault.getAbstractFileByPath(channelEntry.path) : undefined;
+	if (!(channelFile instanceof TFile)) return undefined;
+
+	return `[[${plugin.app.metadataCache.fileToLinktext(channelFile, itemNotePath, true)}]]`;
+}
+
+function applyItemFrontmatter(
+	fm: Record<string, unknown>,
+	item: PodcastEpisode | YouTubeVideo,
+	isEpisode: boolean,
+	channelLink: string | undefined,
+): void {
 	fm.title = item.title;
+	if (channelLink) {
+		// Named for what the link points at in each medium's own vocabulary — `podcast` on an
+		// episode, `channel` on a video — so a Bases column reads naturally instead of showing a
+		// generic key. Only rewritten when the channel note actually resolved, so the delete below
+		// can't strip a note's only link to its parent.
+		fm[isEpisode ? 'podcast' : 'channel'] = channelLink;
+		// Drop the old shared key this replaced, so already-refreshed notes don't keep a stale copy.
+		delete fm['channel-note'];
+	}
 
 	if (isEpisode) {
 		const episode = item as PodcastEpisode;
 		fm.guid = episode.guid;
 		if (episode.link) fm.link = episode.link;
-		if (episode.pubDate) fm['pub-date'] = episode.pubDate;
+		// One key name across every feed type (podcast `pub-date` / YouTube `published-at` both
+		// became `published`), so a single Bases view can sort mixed episodes and videos by date.
+		if (episode.pubDate) {
+			fm.published = episode.pubDate;
+			// Superseded key name, dropped so already-ingested notes don't keep a stale duplicate.
+			delete fm['pub-date'];
+		}
 		if (episode.enclosureUrl) fm['enclosure-url'] = episode.enclosureUrl;
 		if (episode.enclosureType) fm['enclosure-type'] = episode.enclosureType;
 		if (episode.durationSeconds !== undefined) fm['duration-seconds'] = episode.durationSeconds;
@@ -240,7 +321,11 @@ function applyItemFrontmatter(fm: Record<string, unknown>, item: PodcastEpisode 
 	} else {
 		const video = item as YouTubeVideo;
 		if (video.videoUrl) fm['video-url'] = video.videoUrl;
-		if (video.publishedAt) fm['published-at'] = video.publishedAt;
+		if (video.publishedAt) {
+			fm.published = video.publishedAt;
+			// Superseded key name, dropped so already-ingested notes don't keep a stale duplicate.
+			delete fm['published-at'];
+		}
 		if (video.thumbnailUrl) fm['thumbnail-url'] = video.thumbnailUrl;
 		fm['is-short'] = video.isShort;
 	}

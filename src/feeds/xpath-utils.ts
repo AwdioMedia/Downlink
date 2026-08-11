@@ -58,8 +58,27 @@ export function parseDurationSeconds(value: string | undefined): number | undefi
 	return parts.reduce((total, part) => total * 60 + part, 0);
 }
 
+/**
+ * Normalizes a feed timestamp (RFC 822 `<pubDate>`, Atom `<published>`, ...) to the one shape
+ * Obsidian auto-detects as the "Date & time" property type: `YYYY-MM-DDTHH:mm`, exactly.
+ *
+ * That precision isn't a stylistic choice — Obsidian infers a property's type from its value with
+ * `/^\d{4}-[01]\d-[0-3]\dT[0-2]\d:[0-5]\d$/`, so trailing seconds, milliseconds, or a `Z` (i.e.
+ * anything `Date.toISOString()` produces) fall through to plain Text, and a Text property can't be
+ * sorted, filtered, or grouped as a date in Bases. Verified against the installed Obsidian build's
+ * `obsidian.asar`; re-verify if date properties stop being detected after an Obsidian update.
+ * Sub-minute precision is the cost, and it's one feed timestamps rarely carry meaning in.
+ *
+ * The wall clock kept is UTC. Obsidian datetimes have no time zone, so a value has to commit to
+ * one: normalizing to the machine's local zone instead would make the same episode's frontmatter
+ * differ between a user's synced devices, and rewrite every note whenever they travel.
+ *
+ * Unparseable values are passed through untouched rather than dropped — a malformed date is still
+ * data the user may want to see, it just stays a Text property.
+ */
 export function parsePubDate(value: string | undefined): string | undefined {
 	if (value === undefined) return undefined;
 	const parsed = new Date(value);
-	return Number.isNaN(parsed.getTime()) ? value : parsed.toISOString();
+	if (Number.isNaN(parsed.getTime())) return value;
+	return parsed.toISOString().slice(0, 16);
 }

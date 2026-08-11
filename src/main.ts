@@ -174,8 +174,17 @@ export default class DownlinkPlugin extends Plugin {
 
 	async loadPluginData(): Promise<DownlinkData> {
 		const stored = (await this.loadData()) as Partial<DownlinkData> | null;
+		const settings: DownlinkSettings = Object.assign({}, DEFAULT_SETTINGS, stored?.settings);
+
+		// The YouTube key briefly lived in settings as plaintext before moving to Obsidian's
+		// keychain. Object.assign carries unknown keys straight through, so it would otherwise sit
+		// in data.json — a synced, unencrypted file — indefinitely. Dropped rather than migrated:
+		// writing to a user's keychain unprompted isn't Downlink's call, and re-linking is one
+		// click in Settings → Downlink → YouTube.
+		delete (settings as unknown as Record<string, unknown>).youtubeApiKey;
+
 		return {
-			settings: Object.assign({}, DEFAULT_SETTINGS, stored?.settings),
+			settings,
 			manifest: stored?.manifest ?? {},
 			feeds: stored?.feeds ?? {},
 			activity: stored?.activity ?? [],

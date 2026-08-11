@@ -106,7 +106,8 @@ Create databases
 > Yes. We parse: Alternate Enclosure, Chapters, Transcript, Funding, GUID, Podping, Podroll, and Remote Item.
 
 **Why do I need to provide my own YouTube API key?**
-> YouTube's RSS feeds are limited to only the 15 most recent videos. If you would like to ingest more, you'll need an API key.
+> A YouTube Data API v3 key is required to add or refresh any YouTube channel. YouTube's public RSS feed carries almost nothing — a title, a channel URL, and the 15 most recent videos — with no avatar, handle, description, country, or subscriber/video/view counts. Downlink reads all of that from the Data API, and keeps using the RSS feed as the cheap signal for when new videos appear.
+> Your key is stored in Obsidian's own encrypted keychain (**Settings → Keychain**), not by Downlink. Downlink's settings pane only links to it, so the key never lands in a plugin config file or syncs with your vault.
 > Refer to https://docs.downlink.io for setup help.
 
 **Why do I need to provide my own Podcast Index API key?**

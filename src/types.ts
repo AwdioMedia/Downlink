@@ -85,7 +85,8 @@ export interface PodcastEpisode {
 	guid: string;
 	guidIsPermalink?: boolean;
 	link?: string;
-	/** ISO 8601 timestamp when the RSS pubDate could be parsed, otherwise the raw feed value. */
+	/** UTC `YYYY-MM-DDTHH:mm` when the RSS pubDate could be parsed, otherwise the raw feed value —
+	 *  see parsePubDate() for why that exact shape. */
 	pubDate?: string;
 	description?: string;
 	enclosureUrl?: string;
@@ -115,8 +116,30 @@ export interface YouTubeChannelMetadata {
 	title: string;
 	channelUrl?: string;
 	feedUrl?: string;
-	/** ISO 8601 timestamp when the feed's <published> could be parsed, otherwise the raw feed value. */
-	publishedAt?: string;
+	/** When the channel was created ("Joined" in YouTube's UI), from the Atom feed's root-level
+	 *  <published>. UTC `YYYY-MM-DDTHH:mm` when parseable, otherwise the raw feed value — see
+	 *  parsePubDate() for why that exact shape. */
+	createdAt?: string;
+	// Everything below comes from the YouTube Data API (channels.list), not the Atom feed — the
+	// public feed exposes none of it. See src/feeds/youtube-api.ts.
+	/** The channel's handle including the leading "@", e.g. "@YouTubeCreators". */
+	handle?: string;
+	description?: string;
+	/** ISO 3166-1 alpha-2 country code the channel is registered in, e.g. "US". */
+	country?: string;
+	/** Channel avatar, largest square YouTube publishes (800px when available). */
+	imageUrl?: string;
+	/** Channel banner (the wide header on a YouTube channel page), sized for display. Absent for
+	 *  the many channels that never uploaded one. */
+	bannerUrl?: string;
+	/** Omitted when the channel hides its subscriber count — see subscriberCountHidden. */
+	subscriberCount?: number;
+	/** True only when the channel has chosen to hide its subscriber count; otherwise undefined.
+	 *  YouTube still reports "0" subscribers for those channels, so the count is dropped instead. */
+	subscriberCountHidden?: boolean;
+	videoCount?: number;
+	/** Lifetime views across the whole channel. */
+	viewCount?: number;
 }
 
 export interface YouTubeVideo {

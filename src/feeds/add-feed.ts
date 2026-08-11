@@ -10,10 +10,16 @@ import { parsePodcastFeed } from './podcast-rss-parser';
 import { parseYouTubeFeed } from './youtube-feed-parser';
 import { refreshFeed } from './refresh-feed';
 import { resolveYouTubeFeedUrl } from './resolve-youtube-feed-url';
+import { fetchYouTubeChannelMetadata, requireYouTubeApiKey } from './youtube-api';
 import { createUniqueFolder, ensureFolder, sanitizeFileName, uniqueNotePath } from '../utils/vault-paths';
 
 export async function addFeed(plugin: DownlinkPlugin, rawFeedUrl: string, type: DownlinkFeedType): Promise<DownlinkFeed> {
-	const feedUrl = type === 'youtube' ? await resolveYouTubeFeedUrl(rawFeedUrl) : rawFeedUrl;
+	// Checked before anything is created: a YouTube feed with no key can't be ingested at all, and
+	// failing here leaves no half-made note/folder/registry entry behind for the user to clean up.
+	const youtubeApiKey =
+		type === 'youtube' ? requireYouTubeApiKey(plugin.app, plugin.settings.youtubeApiKeySecretId) : undefined;
+
+	const feedUrl = youtubeApiKey ? await resolveYouTubeFeedUrl(rawFeedUrl, youtubeApiKey) : rawFeedUrl;
 
 	const existing = plugin.feedRegistry.getByFeedUrl(feedUrl);
 	if (existing) {
@@ -21,7 +27,12 @@ export async function addFeed(plugin: DownlinkPlugin, rawFeedUrl: string, type: 
 	}
 
 	const xml = await fetchFeedXml(feedUrl);
-	const title = type === 'podcast' ? parsePodcastFeed(xml).podcast.title : parseYouTubeFeed(xml).channel.title;
+	// The YouTube branch calls the API here rather than trusting the feed's <title>, so a bad or
+	// unauthorized key surfaces now — while this is still a cancellable "add feed" action — instead
+	// of first appearing as a refresh error on an already-registered feed.
+	const title = youtubeApiKey
+		? (await fetchYouTubeChannelMetadata(youtubeApiKey, parseYouTubeFeed(xml).channel)).title
+		: parsePodcastFeed(xml).podcast.title;
 
 	const { vault } = plugin.app;
 	await ensureFolder(vault, plugin.settings.channelNotesFolder);
