@@ -7,6 +7,7 @@ import { CachedMetadata, TFile } from 'obsidian';
 import DownlinkPlugin from '../main';
 import { DownlinkFeed } from '../types';
 import { MediaPlayerView, MEDIA_PLAYER_VIEW_TYPE, PlayerMetaRow } from './media-player-view';
+import { formatDuration } from '../utils/duration';
 
 export function registerActiveNoteSync(plugin: DownlinkPlugin): void {
 	plugin.registerEvent(
@@ -51,16 +52,30 @@ export function syncNoteToPlayer(plugin: DownlinkPlugin, file: TFile): void {
 				{
 					channelImageUrl: feed ? getChannelFrontmatterField(plugin, feed, 'image-url') : undefined,
 					rows: episodeRows(fm, file.path),
-					showNotes: { markdown: readShowNotes(plugin, file, cache), sourcePath: file.path },
+					notes: {
+						markdown: readBodySection(plugin, file, cache, SHOW_NOTES_HEADING),
+						sourcePath: file.path,
+						label: 'Show notes',
+					},
 				},
 			);
 			break;
 		}
 		case 'youtube-video': {
-			view.loadYouTubeVideo({
-				videoId: entry.sourceId,
-				title: String(fm.title ?? file.basename),
-			});
+			view.loadYouTubeVideo(
+				{
+					videoId: entry.sourceId,
+					title: String(fm.title ?? file.basename),
+				},
+				{
+					rows: youTubeVideoRows(fm, file.path),
+					notes: {
+						markdown: readBodySection(plugin, file, cache, DESCRIPTION_HEADING),
+						sourcePath: file.path,
+						label: 'Description',
+					},
+				},
+			);
 			break;
 		}
 		case 'podcast-show': {
@@ -105,6 +120,7 @@ function episodeRows(fm: Record<string, unknown>, sourcePath: string): PlayerMet
 	if (podcast) rows.push(podcast);
 
 	pushRow(rows, 'Published', formatDate(fm.published));
+	pushRow(rows, 'Length', durationText(fm));
 	pushRow(rows, 'Season', formatNumber(fm['season-number']));
 	pushRow(rows, 'Episode', formatNumber(fm['episode-number']));
 	// Feeds carry itunes:episodeType lowercase ("full", "trailer", "bonus"); frontmatter keeps it
@@ -115,8 +131,47 @@ function episodeRows(fm: Record<string, unknown>, sourcePath: string): PlayerMet
 	return rows;
 }
 
-/** The H1 whose section holds the feed description, written by refresh-feed.ts at note creation. */
+/**
+ * The YouTube video player's detail rows, in display order: the channel it belongs to, when it
+ * published, and how long it runs.
+ *
+ * Per-video view and like counts are deliberately not here. They change constantly, so keeping them
+ * current would mean re-reading and rewriting every tracked note on every refresh — the channel
+ * note's totals carry that story instead. Length comes from the Data API, so it appears only after
+ * a refresh has run with a key linked, and never for a live or upcoming broadcast.
+ */
+function youTubeVideoRows(fm: Record<string, unknown>, sourcePath: string): PlayerMetaRow[] {
+	const rows: PlayerMetaRow[] = [];
+
+	// refresh-feed.ts writes `channel` as a wikilink to the channel note — the video's counterpart to
+	// an episode's `podcast` key, named for its own medium so a Bases column reads naturally.
+	const channel = wikilinkRow('Channel', fm.channel, sourcePath);
+	if (channel) rows.push(channel);
+
+	pushRow(rows, 'Published', formatDate(fm.published));
+	pushRow(rows, 'Length', durationText(fm));
+
+	return rows;
+}
+
+/**
+ * The readable runtime. Prefers the `duration` string refresh-feed writes, falling back to
+ * formatting `duration-seconds` for notes ingested before that key existed — the fallback is what
+ * keeps a video that has aged out of the feed's window (and so will never be re-synced) from losing
+ * its length row.
+ */
+function durationText(fm: Record<string, unknown>): string | undefined {
+	const stored = text(fm.duration);
+	if (stored) return stored;
+
+	const seconds = fm['duration-seconds'];
+	return typeof seconds === 'number' ? formatDuration(seconds) : undefined;
+}
+
+/** The H1s whose sections hold the source description, written by refresh-feed.ts at note creation.
+ *  Each medium names it in its own vocabulary, so the reader is told which one to look for. */
 const SHOW_NOTES_HEADING = 'show notes';
+const DESCRIPTION_HEADING = 'description';
 
 /**
  * Reads just the `# Show Notes` section out of an episode note's body.
@@ -133,20 +188,21 @@ const SHOW_NOTES_HEADING = 'show notes';
  * Returns undefined when there's no such section: an episode whose feed carried no description never
  * got one, and a user is free to rename or delete the heading afterwards.
  */
-async function readShowNotes(
+async function readBodySection(
 	plugin: DownlinkPlugin,
 	file: TFile,
 	cache: CachedMetadata | null,
+	headingName: string,
 ): Promise<string | undefined> {
 	const headings = cache?.headings;
 	if (!headings) return undefined;
 
-	const showNotes = headings.find(
-		(heading) => heading.level === 1 && heading.heading.trim().toLowerCase() === SHOW_NOTES_HEADING,
+	const section = headings.find(
+		(heading) => heading.level === 1 && heading.heading.trim().toLowerCase() === headingName,
 	);
-	if (!showNotes) return undefined;
+	if (!section) return undefined;
 
-	const start = showNotes.position.end.offset;
+	const start = section.position.end.offset;
 	// The first H1 after it closes the section — chapters and transcripts get their own, and a
 	// heading the user added is just as much a boundary.
 	const end = headings.find(
@@ -156,9 +212,9 @@ async function readShowNotes(
 	const content = await plugin.app.vault.cachedRead(file);
 	// The offsets come from a cache that could in principle predate an edit to the file. slice()
 	// clamps out-of-range indices itself, and the trim turns a bad slice into an empty section —
-	// which reads as "no show notes" — rather than a mangled render.
-	const section = content.slice(start, end).trim();
-	return section.length > 0 ? section : undefined;
+	// which reads as "no section" — rather than a mangled render.
+	const body = content.slice(start, end).trim();
+	return body.length > 0 ? body : undefined;
 }
 
 /**

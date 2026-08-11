@@ -27,6 +27,12 @@ const THUMBNAIL_PREFERENCE = ['high', 'medium', 'default'];
  */
 const BANNER_WIDTH = 2560;
 
+/** Maximum items any of these list endpoints returns in one request. */
+const VIDEO_BATCH_SIZE = 50;
+
+/** Runaway guard on paginated walks — see listAllPages. */
+const PAGE_LIMIT = 200;
+
 export class YouTubeApiError extends Error {}
 
 /** Shape of the subset of channels.list we read. Every field is optional: the API omits whole
@@ -54,6 +60,96 @@ interface ApiChannelItem {
 			bannerExternalUrl?: string;
 		};
 	};
+}
+
+/** Shape of the subset of videos.list we read. */
+interface ApiVideoItem {
+	id?: string;
+	snippet?: {
+		tags?: string[];
+		/** Numeric ID; resolved to a name via videoCategories.list — see fetchVideoCategories. */
+		categoryId?: string;
+	};
+	contentDetails?: {
+		/** ISO 8601 duration, e.g. "PT4M13S". */
+		duration?: string;
+		/** "hd" or "sd". */
+		definition?: string;
+		/** Stringified boolean, not a real one — the API returns "true"/"false" here. */
+		caption?: string;
+		/** "rectangular" or "360". */
+		projection?: string;
+	};
+	status?: {
+		/** "youtube" (standard licence) or "creativeCommon". */
+		license?: string;
+		privacyStatus?: string;
+		madeForKids?: boolean;
+	};
+	/** Present only for streams and premieres. */
+	liveStreamingDetails?: {
+		actualStartTime?: string;
+		actualEndTime?: string;
+	};
+}
+
+/** Shape of the subset of playlists.list we read. */
+interface ApiPlaylistItem {
+	id?: string;
+	snippet?: {
+		title?: string;
+		description?: string;
+		publishedAt?: string;
+		thumbnails?: Record<string, { url?: string } | undefined>;
+	};
+	contentDetails?: {
+		/** The playlist's true length, including videos not ingested into the vault. */
+		itemCount?: number;
+	};
+}
+
+/** Shape of the subset of playlistItems.list we read. */
+interface ApiPlaylistEntry {
+	contentDetails?: {
+		videoId?: string;
+	};
+}
+
+/**
+ * Per-video facts sourced from the Data API rather than the Atom feed.
+ *
+ * Captured once, when a video's note is created, and never re-requested — see
+ * fetchYouTubeVideoDetails. Duration and the live timestamps are genuinely immutable; the rest
+ * (tags, privacy, licence) a creator *can* change later, and those edits won't be picked up. That's
+ * the deliberate trade for not rewriting every note in the vault on every refresh.
+ */
+export interface YouTubeVideoDetails {
+	durationSeconds?: number;
+	tags?: string[];
+	categoryId?: string;
+	/** "hd" or "sd". */
+	definition?: string;
+	/** Whether the video has any caption track. The track contents need OAuth, so this is as far as
+	 *  an API key alone reaches. */
+	hasCaptions?: boolean;
+	/** Only set for 360° video; ordinary rectangular video leaves it undefined rather than noise. */
+	projection?: string;
+	license?: string;
+	privacyStatus?: string;
+	madeForKids?: boolean;
+	liveStartedAt?: string;
+	liveEndedAt?: string;
+}
+
+/** A playlist owned by the channel being tracked. */
+export interface YouTubePlaylist {
+	playlistId: string;
+	title: string;
+	description?: string;
+	publishedAt?: string;
+	imageUrl?: string;
+	/** The playlist's own total, which counts videos that aren't in the vault. */
+	itemCount?: number;
 }
 
 /**
@@ -132,6 +228,120 @@ export async function fetchYouTubeChannelMetadata(
 }
 
 /**
+ * Looks up video runtimes in seconds, keyed by video ID. The Atom feed carries no duration at all,
+ * so this is the only source for it.
+ *
+ * Deliberately limited to duration: it's the one per-video fact that never changes after publish,
+ * which is what makes it cheap to collect. Per-video view and like counts move constantly and would
+ * mean re-reading and rewriting every tracked note on every refresh — see CLAUDE.md.
+ *
+ * Requests are batched at 50 IDs (the endpoint's maximum), so a channel's whole back catalogue costs
+ * ceil(N/50) units. IDs YouTube doesn't return — deleted or newly private videos, which can still be
+ * listed in a cached feed — are simply absent from the map, as are live and upcoming broadcasts,
+ * which have no final runtime yet.
+ */
+export async function fetchYouTubeVideoDetails(
+	apiKey: string,
+	videoIds: string[],
+): Promise<Map<string, YouTubeVideoDetails>> {
+	const details = new Map<string, YouTubeVideoDetails>();
+
+	for (let i = 0; i < videoIds.length; i += VIDEO_BATCH_SIZE) {
+		const batch = videoIds.slice(i, i + VIDEO_BATCH_SIZE);
+		// Every part beyond the first is free — quota is per call, not per part — so this asks for
+		// everything a video note records in the one request it was going to make anyway.
+		const items = await listResource<ApiVideoItem>(
+			apiKey,
+			'videos',
+			['snippet', 'contentDetails', 'status', 'liveStreamingDetails'],
+			{ id: batch.join(',') },
+		);
+
+		for (const item of items) {
+			if (!item.id) continue;
+			const { snippet, contentDetails, status, liveStreamingDetails } = item;
+			details.set(item.id, {
+				durationSeconds: parseIsoDuration(contentDetails?.duration),
+				tags: snippet?.tags && snippet.tags.length > 0 ? snippet.tags : undefined,
+				categoryId: snippet?.categoryId,
+				definition: contentDetails?.definition,
+				// The API sends this one as the string "true"/"false", unlike the real booleans in status.
+				hasCaptions: contentDetails?.caption === undefined ? undefined : contentDetails.caption === 'true',
+				// Recorded only when it's noteworthy: "rectangular" on every ordinary video would be a
+				// frontmatter key that never varies.
+				projection: contentDetails?.projection === 'rectangular' ? undefined : contentDetails?.projection,
+				license: status?.license,
+				privacyStatus: status?.privacyStatus,
+				madeForKids: status?.madeForKids,
+				liveStartedAt: parsePubDate(liveStreamingDetails?.actualStartTime),
+				liveEndedAt: parsePubDate(liveStreamingDetails?.actualEndTime),
+			});
+		}
+	}
+
+	return details;
+}
+
+/**
+ * Maps YouTube's numeric video category IDs to their names ("28" → "Science & Technology"), so notes
+ * can record something a human reads instead of an opaque number.
+ *
+ * Pinned to the US region rather than the channel's own country: the ID set is effectively global,
+ * but the *names* are localized per region, and letting them vary by feed would put "Wissenschaft &
+ * Technik" and "Science & Technology" in the same Bases column.
+ */
+export async function fetchVideoCategories(apiKey: string): Promise<Map<string, string>> {
+	const items = await listResource<{ id?: string; snippet?: { title?: string } }>(
+		apiKey,
+		'videoCategories',
+		['snippet'],
+		{ regionCode: 'US' },
+	);
+
+	const categories = new Map<string, string>();
+	for (const item of items) {
+		if (item.id && item.snippet?.title) categories.set(item.id, item.snippet.title);
+	}
+	return categories;
+}
+
+/**
+ * Lists the playlists a channel publishes. Only the channel's own — the API has **no reverse
+ * lookup** from a video to the playlists containing it, so third-party playlists a video appears in
+ * are simply not discoverable at any price.
+ */
+export async function fetchChannelPlaylists(apiKey: string, channelId: string): Promise<YouTubePlaylist[]> {
+	const items = await listAllPages<ApiPlaylistItem>(apiKey, 'playlists', ['snippet', 'contentDetails'], {
+		channelId,
+	});
+
+	const playlists: YouTubePlaylist[] = [];
+	for (const item of items) {
+		if (!item.id || !item.snippet?.title) continue;
+		playlists.push({
+			playlistId: item.id,
+			title: item.snippet.title,
+			description: item.snippet.description,
+			publishedAt: parsePubDate(item.snippet.publishedAt),
+			imageUrl: pickThumbnail(item.snippet.thumbnails),
+			itemCount: item.contentDetails?.itemCount,
+		});
+	}
+	return playlists;
+}
+
+/** The video IDs in a playlist, in playlist order. Paginated at 50 per call, 1 unit each. */
+export async function fetchPlaylistVideoIds(apiKey: string, playlistId: string): Promise<string[]> {
+	const items = await listAllPages<ApiPlaylistEntry>(apiKey, 'playlistItems', ['contentDetails'], {
+		playlistId,
+	});
+
+	return items
+		.map((item) => item.contentDetails?.videoId)
+		.filter((videoId): videoId is string => typeof videoId === 'string');
+}
+
+/**
  * Resolves a channel handle ("@name") or a legacy username to its UC... channel ID. Returns
  * undefined when YouTube knows of no such channel, so callers can fall back to another strategy
  * rather than treating it as a hard failure (see resolve-youtube-feed-url.ts).
@@ -147,11 +357,54 @@ export async function lookupChannelId(
 	return item?.id;
 }
 
-async function listChannels(
+function listChannels(
 	apiKey: string,
 	parts: string[],
 	selector: Record<string, string>,
 ): Promise<ApiChannelItem[]> {
+	return listResource<ApiChannelItem>(apiKey, 'channels', parts, selector);
+}
+
+/**
+ * Walks every page of a paginated list endpoint. Pages are capped at 50 items, and PAGE_LIMIT stops
+ * a runaway loop from spending the whole daily quota if a nextPageToken ever fails to terminate —
+ * 200 pages is 10,000 playlist entries, far past anything a real channel publishes.
+ */
+async function listAllPages<T>(
+	apiKey: string,
+	resource: string,
+	parts: string[],
+	selector: Record<string, string>,
+): Promise<T[]> {
+	const all: T[] = [];
+	let pageToken: string | undefined;
+
+	for (let page = 0; page < PAGE_LIMIT; page++) {
+		const params = { ...selector, maxResults: String(VIDEO_BATCH_SIZE), ...(pageToken ? { pageToken } : {}) };
+		const { items, nextPageToken } = await listPage<T>(apiKey, resource, parts, params);
+		all.push(...items);
+		if (!nextPageToken) break;
+		pageToken = nextPageToken;
+	}
+
+	return all;
+}
+
+async function listResource<T>(
+	apiKey: string,
+	resource: string,
+	parts: string[],
+	selector: Record<string, string>,
+): Promise<T[]> {
+	return (await listPage<T>(apiKey, resource, parts, selector)).items;
+}
+
+async function listPage<T>(
+	apiKey: string,
+	resource: string,
+	parts: string[],
+	selector: Record<string, string>,
+): Promise<{ items: T[]; nextPageToken?: string }> {
 	const params = new URLSearchParams({ part: parts.join(','), ...selector, key: apiKey });
 
 	let response;
@@ -159,7 +412,7 @@ async function listChannels(
 		// throw: false so a 4xx comes back as a response to inspect — Google puts the actionable
 		// reason (bad key, quota exhausted, API not enabled) in the error body, which requestUrl's
 		// default throwing behavior discards.
-		response = await requestUrl({ url: `${API_BASE}/channels?${params.toString()}`, throw: false });
+		response = await requestUrl({ url: `${API_BASE}/${resource}?${params.toString()}`, throw: false });
 	} catch (error) {
 		throw new YouTubeApiError(
 			`Couldn't reach the YouTube Data API: ${error instanceof Error ? error.message : String(error)}`,
@@ -173,7 +426,11 @@ async function listChannels(
 	}
 
 	const items = body?.items;
-	return Array.isArray(items) ? (items as ApiChannelItem[]) : [];
+	const nextPageToken = body?.nextPageToken;
+	return {
+		items: Array.isArray(items) ? (items as T[]) : [],
+		nextPageToken: typeof nextPageToken === 'string' ? nextPageToken : undefined,
+	};
 }
 
 /** Turns Google's error envelope into a message that says what the user should actually do. */
@@ -227,6 +484,28 @@ function sizeBannerUrl(bannerExternalUrl: string | undefined): string | undefine
 	if (!bannerExternalUrl) return undefined;
 	if (bannerExternalUrl.includes('=')) return bannerExternalUrl;
 	return `${bannerExternalUrl}=w${BANNER_WIDTH}`;
+}
+
+/**
+ * Converts an ISO 8601 duration ("PT4M13S", "PT1H2M3S") to seconds.
+ *
+ * Only the day/hour/minute/second components are handled — those are all YouTube emits for a video
+ * length, and the year/month parts of the wider ISO grammar have no fixed duration to convert
+ * anyway. Returns undefined for a zero-length result, which is what a live or upcoming broadcast
+ * reports ("P0D"): a "00:00:00" length row would read as a failed parse rather than a stream that
+ * hasn't finished.
+ */
+function parseIsoDuration(duration: string | undefined): number | undefined {
+	if (!duration) return undefined;
+
+	const match = /^P(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+(?:\.\d+)?)S)?)?$/.exec(duration);
+	if (!match) return undefined;
+
+	const [, days, hours, minutes, seconds] = match;
+	const total =
+		Number(days ?? 0) * 86400 + Number(hours ?? 0) * 3600 + Number(minutes ?? 0) * 60 + Number(seconds ?? 0);
+
+	return total > 0 ? Math.round(total) : undefined;
 }
 
 /** Counts arrive as strings (they can exceed 2^53 in aggregate across the API surface). */

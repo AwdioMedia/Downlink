@@ -155,6 +155,27 @@ export interface YouTubeVideo {
 	viewCount?: number;
 	starRatingAverage?: number;
 	starRatingCount?: number;
+	/**
+	 * Runtime in seconds, from the Data API (videos.list) — the Atom feed carries no duration at all.
+	 * Absent for a live or upcoming broadcast, which has no final length yet, and absent on refresh
+	 * for any video whose note already records one: duration never changes after publish, so it's
+	 * fetched once rather than re-requested every cycle.
+	 */
+	durationSeconds?: number;
+	// The rest of the Data API's per-video facts, captured once at note creation alongside the
+	// duration. See YouTubeVideoDetails in src/feeds/youtube-api.ts for which of these a creator can
+	// still change afterwards (and therefore won't stay current).
+	tags?: string[];
+	/** Resolved category name, e.g. "Science & Technology" — not YouTube's numeric ID. */
+	category?: string;
+	definition?: string;
+	hasCaptions?: boolean;
+	projection?: string;
+	license?: string;
+	privacyStatus?: string;
+	madeForKids?: boolean;
+	liveStartedAt?: string;
+	liveEndedAt?: string;
 }
 
 export interface ParsedYouTubeFeed {
@@ -164,7 +185,12 @@ export interface ParsedYouTubeFeed {
 
 // Downlink's own tracking of notes it has created, independent of the RSS/Atom source formats above.
 
-export type DownlinkContentType = 'podcast-episode' | 'youtube-video' | 'podcast-show' | 'youtube-channel';
+export type DownlinkContentType =
+	| 'podcast-episode'
+	| 'youtube-video'
+	| 'podcast-show'
+	| 'youtube-channel'
+	| 'youtube-playlist';
 
 export interface DownlinkManifestEntry {
 	/** UUID written into the note's `downlink-id` frontmatter field; the entry's key in DownlinkManifest. */

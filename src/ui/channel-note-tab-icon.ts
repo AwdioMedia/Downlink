@@ -29,6 +29,9 @@ const CONTENT_TYPE_ICONS: Record<DownlinkContentType, string> = {
 	'podcast-episode': FEED_ICONS.podcast,
 	'youtube-channel': FEED_ICONS.youtube,
 	'youtube-video': FEED_ICONS.youtube,
+	// Distinct from the plain YouTube mark: a playlist note is a collection, not a video, and the tab
+	// strip is where that difference is least obvious from the title alone.
+	'youtube-playlist': 'list-video',
 };
 
 const NOTE_TAB_CLASS = 'downlink-note-tab';

@@ -151,7 +151,7 @@ export class MediaPlayerView extends ItemView {
 			channelImageUrl?: string;
 			chapterImageUrl?: string;
 			rows?: PlayerMetaRow[];
-			showNotes?: { markdown: Promise<string | undefined>; sourcePath: string };
+			notes?: { markdown: Promise<string | undefined>; sourcePath: string; label: string };
 		},
 	): void {
 		const source = selectPlaybackSource(episode, {
@@ -193,22 +193,46 @@ export class MediaPlayerView extends ItemView {
 		this.metaEl.createDiv({ text: episode.title, cls: 'downlink-player-meta-title' });
 		for (const row of options?.rows ?? []) this.renderMetaRow(row);
 
-		if (options?.showNotes) {
-			const { markdown, sourcePath } = options.showNotes;
-			// Captured before awaiting: resetView() bumps the generation on every load, so a read that
-			// lands after the user has already navigated on is dropped instead of appending an old
-			// episode's notes under the new one's title.
-			const generation = this.renderGeneration;
-			void markdown.then((md) => {
-				if (generation !== this.renderGeneration || !md) return;
-				void this.renderShowNotes(md, sourcePath);
-			});
-		}
+		this.renderNotesWhenReady(options?.notes);
 	}
 
-	/** Embeds YouTube's own iframe player — the public feed exposes only a videoId, no direct
-	 *  media file, so there's no route through MediaPlayer/hls.js for YouTube content. */
-	loadYouTubeVideo(video: YouTubeVideoDisplay): void {
+	/**
+	 * Appends a body section once its read lands, dropping it if the user navigated on first.
+	 *
+	 * The read is a promise because a note's body has to come off disk, unlike its frontmatter.
+	 * Everything else renders synchronously and this lands whenever it lands — the player must never
+	 * wait on file I/O to become playable.
+	 */
+	private renderNotesWhenReady(
+		notes: { markdown: Promise<string | undefined>; sourcePath: string; label: string } | undefined,
+	): void {
+		if (!notes) return;
+
+		const { markdown, sourcePath, label } = notes;
+		// Captured before awaiting: resetView() bumps the generation on every load, so a read that
+		// lands after the user has already moved on is dropped instead of appending an old item's
+		// notes under the new one's title.
+		const generation = this.renderGeneration;
+		void markdown.then((md) => {
+			if (generation !== this.renderGeneration || !md) return;
+			void this.renderNotes(md, sourcePath, label);
+		});
+	}
+
+	/**
+	 * Embeds YouTube's own iframe player — the public feed exposes only a videoId, no direct media
+	 * file, so there's no route through MediaPlayer/hls.js for YouTube content.
+	 *
+	 * `rows` follows the same contract as the episode and channel cards: the caller decides which
+	 * facts appear and in what order (see active-note-sync's youTubeVideoRows).
+	 */
+	loadYouTubeVideo(
+		video: YouTubeVideoDisplay,
+		options?: {
+			rows?: PlayerMetaRow[];
+			notes?: { markdown: Promise<string | undefined>; sourcePath: string; label: string };
+		},
+	): void {
 		this.resetView();
 
 		this.mediaHostEl.createEl('iframe', {
@@ -221,7 +245,13 @@ export class MediaPlayerView extends ItemView {
 			},
 		});
 
-		this.metaEl.setText(video.title);
+		// A styled title element rather than setText on the container: the plain text node this
+		// replaced couldn't carry the title styling the other two cards use, and left nothing for the
+		// detail rows below it to sit against.
+		this.metaEl.createDiv({ text: video.title, cls: 'downlink-player-meta-title' });
+		for (const row of options?.rows ?? []) this.renderMetaRow(row);
+
+		this.renderNotesWhenReady(options?.notes);
 	}
 
 	/** Non-playable info card for a podcast-show or youtube-channel note. */
@@ -255,21 +285,21 @@ export class MediaPlayerView extends ItemView {
 	}
 
 	/**
-	 * Appends the episode's show-notes section, rendered through Obsidian's own markdown pipeline so
-	 * it reads exactly as it does in the note. That pipeline is doing real work here: a feed
-	 * description arrives as raw HTML (refresh-feed.ts writes it into the body verbatim), and the
-	 * user may have since added markdown of their own — MarkdownRenderer handles both, where
-	 * assigning text content would print the tags and innerHTML would hand untrusted feed markup a
-	 * direct route into the DOM.
+	 * Appends a body section — an episode's show notes, a video's description — rendered through
+	 * Obsidian's own markdown pipeline so it reads exactly as it does in the note. That pipeline is
+	 * doing real work here: a podcast description arrives as raw HTML (refresh-feed.ts writes it into
+	 * the body verbatim), a YouTube one as plain text, and the user may have since added markdown of
+	 * their own — MarkdownRenderer handles all three, where assigning text content would print the
+	 * tags and innerHTML would hand untrusted feed markup a direct route into the DOM.
 	 *
 	 * Collapsed by default and toggled open, per the properties panel: a full set of show notes runs
 	 * to link lists and credits, long enough to bury the artwork and detail rows above it.
 	 */
-	private async renderShowNotes(markdown: string, sourcePath: string): Promise<void> {
+	private async renderNotes(markdown: string, sourcePath: string, label: string): Promise<void> {
 		const generation = this.renderGeneration;
 
 		const section = this.notesEl.createDiv({ cls: 'downlink-player-show-notes is-collapsed' });
-		section.createDiv({ cls: 'downlink-player-show-notes-label', text: 'Show notes' });
+		section.createDiv({ cls: 'downlink-player-show-notes-label', text: label });
 
 		// `markdown-rendered` earns the output the vault's own reading-view typography, so notes look
 		// the same here as in the note itself.
