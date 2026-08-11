@@ -59,6 +59,17 @@ export class DownlinkManifestStore {
 		await this.onChange();
 	}
 
+	/**
+	 * Persists changes made in place to entries handed out by get/getByFeedUrl, which are live
+	 * references into the manifest rather than copies.
+	 *
+	 * Exists so a caller mutating many entries in one pass (description drift across a whole feed's
+	 * items, say) writes data.json once at the end instead of once per entry.
+	 */
+	async save(): Promise<void> {
+		await this.onChange();
+	}
+
 	async register(entry: DownlinkManifestEntry): Promise<void> {
 		this.manifest[entry.downlinkId] = entry;
 		this.pathIndex.set(entry.path, entry.downlinkId);

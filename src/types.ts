@@ -165,10 +165,13 @@ export interface YouTubeVideo {
 	// The rest of the Data API's per-video facts, captured once at note creation alongside the
 	// duration. See YouTubeVideoDetails in src/feeds/youtube-api.ts for which of these a creator can
 	// still change afterwards (and therefore won't stay current).
-	tags?: string[];
+	/**
+	 * YouTube's per-video keywords. **Not ingested** — carried only to migrate them back out of the
+	 * reserved `tags` key an earlier build wrote them into. See CLAUDE.md's Tags section.
+	 */
+	keywords?: string[];
 	/** Resolved category name, e.g. "Science & Technology" — not YouTube's numeric ID. */
 	category?: string;
-	definition?: string;
 	hasCaptions?: boolean;
 	projection?: string;
 	license?: string;
@@ -201,6 +204,25 @@ export interface DownlinkManifestEntry {
 	/** The RSS/Atom-native identifier (episode guid, YouTube videoId) this note was ingested from. */
 	sourceId: string;
 	feedUrl: string;
+	/**
+	 * Which generation of the Data API field set this note's frontmatter was written from — see
+	 * VIDEO_DETAILS_VERSION. Bumping that constant re-enriches every tracked video once, which is how
+	 * fields added (or corrected) after a note was ingested reach it. Kept off the note because it's
+	 * bookkeeping, not metadata anyone would want in a Bases column.
+	 */
+	detailsVersion?: number;
+	// Description drift tracking — see src/feeds/description-sync.ts. Kept here rather than in
+	// frontmatter because it's Downlink's own bookkeeping, and a pair of hashes in the properties
+	// panel would be noise.
+	/** Hash of the description the note *body* holds. Only moves when the body does: at creation, or
+	 *  when the user applies a pending update. */
+	descriptionHash?: string;
+	/** Hash of the description the *source* last published. Moves whenever the creator edits it.
+	 *  Divergence from descriptionHash is exactly "this note has a pending update". */
+	sourceDescriptionHash?: string;
+	/** `YYYY-MM-DD` for every observed change, oldest first. The note's frontmatter surfaces only the
+	 *  count and the latest; the full cadence lives here. */
+	descriptionChanges?: string[];
 }
 
 /** Keyed by downlinkId. */

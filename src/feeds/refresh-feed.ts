@@ -25,6 +25,12 @@ import {
 	requireYouTubeApiKey,
 } from './youtube-api';
 import { formatDuration } from '../utils/duration';
+import {
+	DESCRIPTION_HEADING,
+	descriptionSection,
+	escapeYouTubeDescription,
+	trackDescriptionDrift,
+} from './description-sync';
 import { ensureFolder, sanitizeFileName, uniqueNotePath } from '../utils/vault-paths';
 
 export async function refreshFeed(plugin: DownlinkPlugin, feedId: string): Promise<void> {
@@ -100,6 +106,9 @@ export async function refreshFeed(plugin: DownlinkPlugin, feedId: string): Promi
 				newItemCount++;
 			}
 		}
+
+		// One write for every description-drift change the loop recorded on manifest entries.
+		await plugin.manifestStore.save();
 
 		// After the loop: playlist notes link to video notes, and the ones created this cycle only
 		// exist as of now.
@@ -199,7 +208,7 @@ async function withVideoDetails(
 		const entry = entryBySourceId.get(video.videoId);
 		// No entry means the note is about to be created, so nothing can have recorded details yet.
 		if (!entry) return true;
-		return trackedNoteFrontmatter(plugin, entry)?.['duration-seconds'] === undefined;
+		return entry.detailsVersion !== VIDEO_DETAILS_VERSION;
 	});
 	if (missing.length === 0) return videos;
 
@@ -214,12 +223,15 @@ async function withVideoDetails(
 	return videos.map((video) => {
 		const detail = details.get(video.videoId);
 		if (!detail) return video;
+		// Stamped here rather than after the write: the frontmatter pass below is what consumes these
+		// values, and it runs unconditionally for every item the loop touches. The caller persists.
+		const entry = entryBySourceId.get(video.videoId);
+		if (entry) entry.detailsVersion = VIDEO_DETAILS_VERSION;
 		return {
 			...video,
 			durationSeconds: detail.durationSeconds,
-			tags: detail.tags,
+			keywords: detail.keywords,
 			category: detail.categoryId ? categories.get(detail.categoryId) : undefined,
-			definition: detail.definition,
 			hasCaptions: detail.hasCaptions,
 			projection: detail.projection,
 			license: detail.license,
@@ -285,7 +297,9 @@ async function syncPlaylists(
 				// Description under its own H1, matching video notes. Written once, at creation.
 				file = await vault.create(
 					notePath,
-					playlist.description ? `# Description\n\n${escapeYouTubeDescription(playlist.description)}\n` : '',
+					playlist.description
+						? `# ${DESCRIPTION_HEADING}\n\n${escapeYouTubeDescription(playlist.description)}\n`
+						: '',
 				);
 				await assignDownlinkId(plugin.app, plugin.manifestStore, file, {
 					contentType: 'youtube-playlist',
@@ -334,15 +348,6 @@ function wikilinkTo(plugin: DownlinkPlugin, targetPath: string, sourcePath: stri
 	const target = plugin.app.vault.getAbstractFileByPath(targetPath);
 	if (!(target instanceof TFile)) return undefined;
 	return `[[${plugin.app.metadataCache.fileToLinktext(target, sourcePath, true)}]]`;
-}
-
-function trackedNoteFrontmatter(
-	plugin: DownlinkPlugin,
-	entry: DownlinkManifestEntry,
-): Record<string, unknown> | undefined {
-	const file = plugin.app.vault.getAbstractFileByPath(entry.path);
-	if (!(file instanceof TFile)) return undefined;
-	return plugin.app.metadataCache.getFileCache(file)?.frontmatter;
 }
 
 /** Writes the sortable seconds and the readable timecode together, so the two can't drift apart. */
@@ -404,10 +409,48 @@ async function updateYouTubeChannelNote(plugin: DownlinkPlugin, feed: DownlinkFe
 	});
 }
 
+/**
+ * Removes YouTube's keywords from a note's reserved `tags` key, where an earlier version of Downlink
+ * wrongly wrote them.
+ *
+ * Only the keywords the API just returned are removed, by value — anything else in `tags` is the
+ * user's own and survives. That's why this runs off the live keyword list rather than clearing the
+ * key outright: a note can hold both, and only one side of it is Downlink's to take back.
+ */
+function pruneKeywordsFromTags(fm: Record<string, unknown>, keywords: string[]): void {
+	const existing = fm.tags;
+	if (!Array.isArray(existing)) return;
+
+	const owned = new Set(keywords.map((keyword) => keyword.toLowerCase()));
+	const kept = existing.filter((tag) => typeof tag !== 'string' || !owned.has(tag.toLowerCase()));
+	if (kept.length === existing.length) return;
+
+	if (kept.length > 0) fm.tags = kept;
+	else delete fm.tags;
+}
+
 function setOrDelete(fm: Record<string, unknown>, key: string, value: unknown): void {
 	if (value === undefined) delete fm[key];
 	else fm[key] = value;
 }
+
+/**
+ * Generation of the videos.list field set a note's frontmatter was written from. Recorded per note
+ * on its manifest entry; any note behind it is re-enriched once, on the next refresh.
+ *
+ * **Bump this whenever the fields written from videos.list change** — added, removed, or renamed.
+ * That's the whole point of it: without a version, a note enriched by an older build is invisible to
+ * every later improvement, because every gate based on "does key X exist" is satisfied by the keys
+ * the old build already wrote.
+ *
+ * 1 — duration, keywords (as the reserved `tags` key), category, definition, captions, projection,
+ *     licence, privacy, made-for-kids, live timestamps.
+ * 2 — keywords moved off `tags` to `keywords`, and pruned back out of `tags` where v1 put them.
+ * 3 — keywords and definition dropped entirely. Keywords are hidden SEO metadata no viewer sees and
+ *     nothing here reads; definition is "hd" on essentially every modern video, so it was a column
+ *     that never varied. Both are removed from notes that already carry them.
+ */
+const VIDEO_DETAILS_VERSION = 3;
 
 /** `YYYY-MM-DD — value`, the shape every history entry is written in. */
 const HISTORY_ENTRY_PATTERN = /^\d{4}-\d{2}-\d{2} — (.*)$/s;
@@ -463,47 +506,6 @@ function dateOnly(value: unknown): string | undefined {
 	return raw ? /^\d{4}-\d{2}-\d{2}/.exec(raw)?.[0] : undefined;
 }
 
-/**
- * Builds a new item note's body: the source description under its own H1 — `# Show Notes` for a
- * podcast episode, `# Description` for a YouTube video, each named in its medium's own vocabulary.
- *
- * The two arrive in different formats, which is why they're not interchangeable. A podcast
- * `<description>` is HTML (the parser already unwrapped its CDATA), and Obsidian renders embedded
- * HTML natively, so it passes through untouched. A YouTube description is plain text, which Obsidian
- * will instead read as Markdown — see escapeYouTubeDescription.
- */
-function itemNoteBody(item: PodcastEpisode | YouTubeVideo, isEpisode: boolean): string {
-	if (isEpisode) {
-		const description = (item as PodcastEpisode).description;
-		return description ? `# Show Notes\n\n${description}\n` : '';
-	}
-
-	const description = (item as YouTubeVideo).description;
-	return description ? `# Description\n\n${escapeYouTubeDescription(description)}\n` : '';
-}
-
-/**
- * Neutralizes a leading `#` on any line of a YouTube description.
- *
- * YouTube descriptions are plain text, so Obsidian reads them as Markdown, and a `#` at the start of
- * a line means something there that it didn't mean at the source. Two concrete problems, not just
- * cosmetic ones:
- *
- * - `# ` opens an H1, which would split the `# Description` section in two. The player reads that
- *   section by slicing from its heading to the next H1 (see active-note-sync's readBodySection), so
- *   a heading inside the text would silently truncate the description it's part of.
- * - `#hashtag`, which creators put in descriptions constantly, becomes a real Obsidian tag. Those
- *   land in the vault's global tag namespace, so a few hundred ingested videos would bury the user's
- *   own tags under `#shorts`, `#ad` and whatever else the channel writes.
- *
- * Only the leading `#` is escaped. The rest of the text is left exactly as published — `*`, `_` and
- * `[` can technically be read as Markdown too, but those degrade to slightly-off emphasis rather
- * than to a broken section or a polluted tag pane, and escaping them would litter the user's body
- * text with backslashes for a much smaller gain.
- */
-function escapeYouTubeDescription(description: string): string {
-	return description.replace(/^(\s*)#/gm, '$1\\#');
-}
 
 async function createItemNote(
 	plugin: DownlinkPlugin,
@@ -524,13 +526,22 @@ async function createItemNote(
 	// own pass; they'll get their own H1 sections the same way. Written once, here, at creation only
 	// — never touched again by updateItemNoteFrontmatter below, per CLAUDE.md's Note Content Safety
 	// section.
-	const file = await vault.create(notePath, itemNoteBody(item, isEpisode));
+	const file = await vault.create(notePath, descriptionSection(item, isEpisode));
 
-	await assignDownlinkId(plugin.app, plugin.manifestStore, file, {
+	const downlinkId = await assignDownlinkId(plugin.app, plugin.manifestStore, file, {
 		contentType: isEpisode ? 'podcast-episode' : 'youtube-video',
 		sourceId,
 		feedUrl: feed.feedUrl,
 	});
+
+	// Seeds both hashes to what was just written, so the note starts out matching its source and
+	// only reports drift once the creator actually edits the description.
+	const entry = plugin.manifestStore.get(downlinkId);
+	if (entry) {
+		trackDescriptionDrift(entry, item, isEpisode);
+		if (!isEpisode) entry.detailsVersion = VIDEO_DETAILS_VERSION;
+		await plugin.manifestStore.save();
+	}
 
 	const channelLink = channelNoteLink(plugin, feed, file.path);
 	await plugin.app.fileManager.processFrontMatter(file, (fm: Record<string, unknown>) =>
@@ -551,10 +562,19 @@ async function updateItemNoteFrontmatter(
 	const file = plugin.app.vault.getAbstractFileByPath(entry.path);
 	if (!(file instanceof TFile)) return;
 
+	// Mutates the entry; the caller persists the whole feed's worth in one write.
+	const changes = trackDescriptionDrift(entry, item, isEpisode);
+
 	const channelLink = channelNoteLink(plugin, feed, file.path);
-	await plugin.app.fileManager.processFrontMatter(file, (fm: Record<string, unknown>) =>
-		applyItemFrontmatter(fm, item, isEpisode, channelLink),
-	);
+	await plugin.app.fileManager.processFrontMatter(file, (fm: Record<string, unknown>) => {
+		applyItemFrontmatter(fm, item, isEpisode, channelLink);
+		// Surfaced in frontmatter so a Bases view can find reworked items; the full list of dates
+		// stays in the manifest rather than adding a growing list to every note.
+		if (changes.length > 0) {
+			fm['description-changes'] = changes.length;
+			fm['description-last-changed'] = changes[changes.length - 1];
+		}
+	});
 }
 
 /**
@@ -643,9 +663,20 @@ function applyItemFrontmatter(
 		// already have them (see withVideoDetails), so clearing on absence would wipe the values off
 		// every note it had already collected.
 		writeDuration(fm, video.durationSeconds);
-		if (video.tags) fm.tags = video.tags;
+		// Migration, gated on this refresh having actually re-fetched details — `has-captions` is the
+		// one field the API returns for every video without exception, so it marks a real enrichment
+		// pass. Without that gate these deletes would run on every refresh and would remove a
+		// `keywords` property a user had added themselves.
+		if (video.hasCaptions !== undefined) {
+			// Both dropped in v3: keywords are hidden SEO metadata nothing here reads, and definition
+			// never varies from "hd". Safe to delete outright — only Downlink ever wrote them.
+			delete fm.definition;
+			delete fm.keywords;
+			// v1 put the keywords in Obsidian's reserved `tags` key. Removed by value, so anything the
+			// user tagged the note with themselves survives.
+			if (video.keywords) pruneKeywordsFromTags(fm, video.keywords);
+		}
 		if (video.category) fm.category = video.category;
-		if (video.definition) fm.definition = video.definition;
 		if (video.hasCaptions !== undefined) fm['has-captions'] = video.hasCaptions;
 		if (video.projection) fm.projection = video.projection;
 		if (video.license) fm.license = video.license;

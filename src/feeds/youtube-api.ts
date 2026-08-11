@@ -73,8 +73,6 @@ interface ApiVideoItem {
 	contentDetails?: {
 		/** ISO 8601 duration, e.g. "PT4M13S". */
 		duration?: string;
-		/** "hd" or "sd". */
-		definition?: string;
 		/** Stringified boolean, not a real one — the API returns "true"/"false" here. */
 		caption?: string;
 		/** "rectangular" or "360". */
@@ -125,10 +123,14 @@ interface ApiPlaylistEntry {
  */
 export interface YouTubeVideoDetails {
 	durationSeconds?: number;
-	tags?: string[];
+	/**
+	 * YouTube's per-video keywords. **Never written to a note** — Downlink doesn't ingest these (see
+	 * CLAUDE.md's Tags section). They're carried only so the migration in applyItemFrontmatter can
+	 * remove, by value, the ones an earlier build wrote into the reserved `tags` key. Once vaults
+	 * have migrated, this and the `snippet` part it needs can go.
+	 */
+	keywords?: string[];
 	categoryId?: string;
-	/** "hd" or "sd". */
-	definition?: string;
 	/** Whether the video has any caption track. The track contents need OAuth, so this is as far as
 	 *  an API key alone reaches. */
 	hasCaptions?: boolean;
@@ -262,9 +264,8 @@ export async function fetchYouTubeVideoDetails(
 			const { snippet, contentDetails, status, liveStreamingDetails } = item;
 			details.set(item.id, {
 				durationSeconds: parseIsoDuration(contentDetails?.duration),
-				tags: snippet?.tags && snippet.tags.length > 0 ? snippet.tags : undefined,
+				keywords: snippet?.tags && snippet.tags.length > 0 ? snippet.tags : undefined,
 				categoryId: snippet?.categoryId,
-				definition: contentDetails?.definition,
 				// The API sends this one as the string "true"/"false", unlike the real booleans in status.
 				hasCaptions: contentDetails?.caption === undefined ? undefined : contentDetails.caption === 'true',
 				// Recorded only when it's noteworthy: "rectangular" on every ordinary video would be a

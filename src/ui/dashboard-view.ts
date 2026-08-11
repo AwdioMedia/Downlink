@@ -7,6 +7,7 @@ import { App, ItemView, Notice, TFile, WorkspaceLeaf, debounce, moment, setIcon 
 import DownlinkPlugin from '../main';
 import { addFeed } from '../feeds/add-feed';
 import { refreshFeed } from '../feeds/refresh-feed';
+import { applyDescriptionUpdates, pendingDescriptionUpdates } from '../feeds/description-sync';
 import { getNextRefreshDueAt } from '../feeds/refresh-scheduler';
 import { FeedSettingsModal } from './feed-settings-modal';
 import { FEED_ICONS } from './folder-badges';
@@ -242,10 +243,47 @@ export class DownlinkDashboardView extends ItemView {
 		}
 
 		const actions = row.createDiv({ cls: 'downlink-feed-row-actions' });
+		this.renderDescriptionUpdateButton(actions, feed);
 		this.renderIconButton(actions, 'refresh-cw', 'Refresh feed', () => void refreshFeed(this.plugin, feed.feedId));
 		this.renderIconButton(actions, 'settings', 'Feed settings', () =>
 			new FeedSettingsModal(this.app, this.plugin, feed.feedId).open(),
 		);
+	}
+
+	/**
+	 * Offers to pull in descriptions the source has rewritten since these notes were created.
+	 *
+	 * Rendered only when there's something pending, so it reads as a notification rather than a
+	 * permanent control — a refresh detects the drift, and this is what makes that detection
+	 * actionable. Rewriting the body is a deliberate click and never a side effect of refreshing:
+	 * that section of a note is the user's to keep or replace (see CLAUDE.md's Note Content Safety),
+	 * and this is where they say which.
+	 */
+	private renderDescriptionUpdateButton(container: HTMLElement, feed: DownlinkFeed): void {
+		const pending = pendingDescriptionUpdates(this.plugin, feed).length;
+		if (pending === 0) return;
+
+		// Each medium's own word for the same section, matching the H1 it will rewrite.
+		const noun = feed.type === 'podcast' ? 'show notes' : 'description';
+		const label = `Update ${pending === 1 ? noun : `${noun}s`} (${pending})`;
+
+		const button = container.createEl('button', {
+			cls: 'downlink-feed-row-update',
+			text: label,
+			attr: { 'aria-label': `${label} — replaces the ${noun} section from the source` },
+		});
+
+		button.addEventListener('click', () => {
+			button.disabled = true;
+			void applyDescriptionUpdates(this.plugin, feed.feedId).then((updated) => {
+				new Notice(
+					updated > 0
+						? `Downlink: updated ${updated} ${updated === 1 ? noun : `${noun}s`}.`
+						: `Downlink: nothing to update — those items may have aged out of the feed.`,
+				);
+				this.render();
+			});
+		});
 	}
 
 	private renderIconButton(container: HTMLElement, icon: string, label: string, onClick: () => void): HTMLButtonElement {
