@@ -1,6 +1,6 @@
-// Registers a new feed: creates its channel-level note (in the shared channel-notes folder)
-// and its episode folder (vault root), registers it in the feed registry, then pulls in the
-// initial batch of items via refreshFeed.
+// Registers a new feed: creates its folder (vault root) with the channel-level note inside it as
+// `index.md`, registers it in the feed registry, then pulls in the initial batch of items via
+// refreshFeed.
 
 import DownlinkPlugin from '../main';
 import { assignDownlinkId } from '../manifest';
@@ -11,9 +11,27 @@ import { parseYouTubeFeed } from './youtube-feed-parser';
 import { refreshFeed } from './refresh-feed';
 import { resolveYouTubeFeedUrl } from './resolve-youtube-feed-url';
 import { fetchYouTubeChannelMetadata, requireYouTubeApiKey } from './youtube-api';
-import { createUniqueFolder, ensureFolder, sanitizeFileName, uniqueNotePath } from '../utils/vault-paths';
+import { ensureAlias, ensureFolderNoteCssClass, FOLDER_NOTE_BASENAME } from './folder-note';
+import { resolveNetworkFolder } from './podcast-network';
+import { createUniqueFolder, ensureFolder, sanitizeFileName } from '../utils/vault-paths';
 
-export async function addFeed(plugin: DownlinkPlugin, rawFeedUrl: string, type: DownlinkFeedType): Promise<DownlinkFeed> {
+export interface AddFeedOptions {
+	/**
+	 * Podcast network folder to nest this show's folder under — a path for one that already exists,
+	 * or a name the user just typed. Empty/absent means independent, which is the default.
+	 * Ignored for YouTube feeds, which organize by channel. See src/feeds/podcast-network.ts.
+	 */
+	network?: string;
+	/** Whether `network` came from the user's keyboard rather than the list of existing ones. */
+	networkIsNew?: boolean;
+}
+
+export async function addFeed(
+	plugin: DownlinkPlugin,
+	rawFeedUrl: string,
+	type: DownlinkFeedType,
+	options: AddFeedOptions = {},
+): Promise<DownlinkFeed> {
 	// Checked before anything is created: a YouTube feed with no key can't be ingested at all, and
 	// failing here leaves no half-made note/folder/registry entry behind for the user to clean up.
 	const youtubeApiKey =
@@ -35,10 +53,22 @@ export async function addFeed(plugin: DownlinkPlugin, rawFeedUrl: string, type: 
 		: parsePodcastFeed(xml).podcast.title;
 
 	const { vault } = plugin.app;
-	await ensureFolder(vault, plugin.settings.channelNotesFolder);
 
-	const channelNotePath = uniqueNotePath(vault, `${plugin.settings.channelNotesFolder}/${sanitizeFileName(title)}`);
-	const channelNoteFile = await vault.create(channelNotePath, '');
+	// A podcast can belong to a network, which is nothing more than the folder its show folder sits
+	// in — so it has to exist before the show folder is created inside it. YouTube feeds skip this:
+	// they organize by channel, and a channel is already the top of its own tree.
+	const networkFolder = type === 'podcast' ? resolveNetworkFolder(options.network, options.networkIsNew ?? false) : '';
+	if (networkFolder) await ensureFolder(vault, networkFolder);
+
+	// The folder comes first, because the channel note now lives in it: the feed's folder *is* the
+	// channel, and its note is the hub the folder opens (see src/feeds/folder-note.ts).
+	const folderName = sanitizeFileName(title);
+	const episodeFolderPath = await createUniqueFolder(
+		vault,
+		networkFolder ? `${networkFolder}/${folderName}` : folderName,
+	);
+
+	const channelNoteFile = await vault.create(`${episodeFolderPath}/${FOLDER_NOTE_BASENAME}.md`, '');
 
 	const channelNoteDownlinkId = await assignDownlinkId(plugin.app, plugin.manifestStore, channelNoteFile, {
 		contentType: type === 'podcast' ? 'podcast-show' : 'youtube-channel',
@@ -49,9 +79,11 @@ export async function addFeed(plugin: DownlinkPlugin, rawFeedUrl: string, type: 
 	await plugin.app.fileManager.processFrontMatter(channelNoteFile, (fm: Record<string, unknown>) => {
 		fm.title = title;
 		fm['feed-url'] = feedUrl;
+		// `network` is deliberately not written here: it's a link to the network's own note, which the
+		// refresh below creates. Writing a bare name first would put two shapes in one property.
+		ensureFolderNoteCssClass(fm);
+		ensureAlias(fm, title);
 	});
-
-	const episodeFolderPath = await createUniqueFolder(vault, sanitizeFileName(title));
 
 	const feed: DownlinkFeed = {
 		feedId: crypto.randomUUID(),

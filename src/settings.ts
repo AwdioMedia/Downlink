@@ -4,8 +4,6 @@ import { REFRESH_INTERVAL_OPTIONS } from './feeds/refresh-scheduler';
 
 export interface DownlinkSettings {
 	preferStandardVideoOverHls: boolean;
-	/** Shared folder holding every channel/show-level note, keeping them out of episode folders. */
-	channelNotesFolder: string;
 	/** Default minutes between automatic feed refreshes; individual feeds can override this. */
 	refreshIntervalMinutes: number;
 	/**
@@ -19,7 +17,6 @@ export interface DownlinkSettings {
 
 export const DEFAULT_SETTINGS: DownlinkSettings = {
 	preferStandardVideoOverHls: false,
-	channelNotesFolder: 'Downlink',
 	refreshIntervalMinutes: 1440,
 	youtubeApiKeySecretId: '',
 };

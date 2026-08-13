@@ -1,7 +1,9 @@
 // Gives every Downlink-tracked note (channel-level and item-level) a feed-type tab icon —
 // rss for podcast notes, tv-minimal-play for YouTube notes — regardless of what the file
-// explorer shows for it (channel notes are badged there too, see folder-badges.ts; item-level
-// notes are deliberately left unbadged in the explorer, tab-only).
+// explorer shows for it (channel notes are badged there too, see file-explorer.ts; item-level
+// notes are deliberately left unbadged in the explorer, tab-only). The tab's *title* is handled
+// separately, in src/ui/folder-note-title.ts — a folder note is named `index.md`, so its label
+// comes from getDisplayText() rather than its filename.
 //
 // Getting the icon *content* right wasn't the hard part — Obsidian ships a global rule that
 // hides the icon element outright for every plain note tab:
@@ -22,16 +24,20 @@
 import { MarkdownView, WorkspaceLeaf, setIcon } from 'obsidian';
 import DownlinkPlugin from '../main';
 import { DownlinkContentType } from '../types';
-import { FEED_ICONS } from './folder-badges';
+import { FEED_ICONS } from './file-explorer';
 
 const CONTENT_TYPE_ICONS: Record<DownlinkContentType, string> = {
 	'podcast-show': FEED_ICONS.podcast,
 	'podcast-episode': FEED_ICONS.podcast,
+	// A publisher of shows, not a feed — matching the explorer badge in src/ui/file-explorer.ts.
+	'podcast-network': 'network',
 	'youtube-channel': FEED_ICONS.youtube,
 	'youtube-video': FEED_ICONS.youtube,
-	// Distinct from the plain YouTube mark: a playlist note is a collection, not a video, and the tab
-	// strip is where that difference is least obvious from the title alone.
+	// Distinct from the plain YouTube mark: these are collections, not videos, and the tab strip is
+	// where that difference is least obvious from the title alone. Both a single playlist and the
+	// channel's playlists hub carry it — the tab title tells them apart.
 	'youtube-playlist': 'list-video',
+	'youtube-playlists': 'list-video',
 };
 
 const NOTE_TAB_CLASS = 'downlink-note-tab';

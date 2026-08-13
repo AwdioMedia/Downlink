@@ -1,4 +1,4 @@
-.downlink-player-view {
+.downlink-preview-view {
 	display: flex;
 	flex-direction: column;
 	gap: var(--size-4-2);
@@ -12,17 +12,17 @@
 	/* The pane is the query container for everything below. `size` (rather than inline-size) is what
 	 * makes 100cqh available to the artwork sizing; the name keeps the width query on the details band
 	 * unambiguous about which ancestor it measures. */
-	container: downlink-player / size;
+	container: downlink-preview / size;
 }
 
 /* The primary artwork — the most specific image available (chapter > episode > cover). Sits below
  * the sticky player and scrolls under it; the broader levels render as thumbnails in the details
- * band below (.downlink-player-details).
+ * band below (.downlink-preview-details).
  *
  * Artwork is the only part of the panel that gives up space — it's sized off the pane's height
- * (see .downlink-player-art-primary), shrinking toward a floor so the transport controls above
+ * (see .downlink-preview-art-primary), shrinking toward a floor so the transport controls above
  * and details below are never clipped. It is never hidden, however short the pane gets. */
-.downlink-player-art {
+.downlink-preview-art {
 	display: flex;
 	flex-direction: column;
 	align-items: center;
@@ -34,7 +34,7 @@
  * unpopulated) — collapse instead of reserving an empty square, which was showing up as dead
  * space between the player and the title. resetView() empties this element before every render,
  * so :empty reliably reflects "nothing to show" across all three render paths. */
-.downlink-player-art:empty {
+.downlink-preview-art:empty {
 	display: none;
 }
 
@@ -47,7 +47,7 @@
  * The subtracted reserve is the height everything else in the pane needs: the transport controls,
  * the details band (title plus its rows), and the gaps and padding between them. max() keeps a floor
  * so the artwork never dwindles to an icon. */
-.downlink-player-art-primary {
+.downlink-preview-art-primary {
 	width: min(100%, 360px, max(150px, calc(100cqh - 200px)));
 	aspect-ratio: 1 / 1;
 	object-fit: cover;
@@ -56,37 +56,37 @@
 	cursor: zoom-in;
 }
 
-/* YouTube renders channel avatars as circles, and its 800px avatar is delivered as a square with
- * the round crop left to the client — so a square here reads as the wrong image, not a stylistic
- * variation. Scoped to the container class the view adds for channel avatars only; podcast cover
- * art and episode/chapter images stay square. */
-.downlink-player-art-avatar .downlink-player-art-primary {
-	border-radius: 50%;
+/* A playlist's cover is one of its videos' thumbnails, so it's 16:9. Overriding the square only for
+ * the primary image: at thumbnail size a 64x36 strip beside a 64px avatar reads as a mistake, and
+ * cropping is the lesser evil there. */
+.downlink-preview-art-primary.downlink-preview-art-wide {
+	aspect-ratio: 16 / 9;
 }
 
 /* The details band: artwork thumbnails in a narrow left column, the title and detail rows filling
  * the width beside them. align-items: flex-start keeps the thumbnails pinned to the top of the band
  * so they line up with the title rather than centering against a taller stack of rows. */
-.downlink-player-details {
+.downlink-preview-details {
 	display: flex;
 	align-items: flex-start;
 	gap: var(--size-4-3);
 	flex-shrink: 0;
 }
 
-/* No broader artwork levels to show (a single-image channel card, a YouTube video, an episode whose
- * art is its show's) — collapse so the band's gap doesn't indent the details for nothing. */
-.downlink-player-details-thumbs:empty {
+/* No thumbnails to show (a single-image channel card, an episode whose art is its show's, a YouTube
+ * video whose channel note has no avatar yet) — collapse so the band's gap doesn't indent the
+ * details for nothing. */
+.downlink-preview-details-thumbs:empty {
 	display: none;
 }
 
-.downlink-player-details-thumbs {
+.downlink-preview-details-thumbs {
 	flex-shrink: 0;
 }
 
 /* Stacked, not in a row: this strip is now a column of the details band, and a second thumbnail
  * should extend it downward rather than eat width the detail rows are using. */
-.downlink-player-art-thumbs {
+.downlink-preview-art-thumbs {
 	display: flex;
 	flex-direction: column;
 	align-items: center;
@@ -104,29 +104,29 @@
  * The threshold is where ~200px of readable column (roughly the widest label + value pair, and a
  * title in two lines) stops fitting alongside those 76px plus the pane's padding. Obsidian's default
  * sidebar sits just under it, so the stacked form is what most users see until they widen the pane. */
-@container downlink-player (max-width: 320px) {
+@container downlink-preview (max-width: 320px) {
 	/* stretch overrides the band's flex-start: in column direction that would size each child to its
 	 * own content width, so rows would wrap against a ragged edge instead of the pane. */
-	.downlink-player-details {
+	.downlink-preview-details {
 		flex-direction: column;
 		align-items: stretch;
 	}
 
 	/* On its own line there's width to spare, so a second thumbnail sits beside the first rather than
 	 * pushing the details down another 84px. */
-	.downlink-player-art-thumbs {
+	.downlink-preview-art-thumbs {
 		flex-direction: row;
 	}
 }
 
-.downlink-player-art-thumb {
+.downlink-preview-art-thumb {
 	display: flex;
 	flex-direction: column;
 	align-items: center;
 	gap: var(--size-4-1);
 }
 
-.downlink-player-art-thumb img {
+.downlink-preview-art-thumb img {
 	width: 64px;
 	height: 64px;
 	object-fit: cover;
@@ -135,13 +135,25 @@
 	cursor: zoom-in;
 }
 
-.downlink-player-art-thumb-label {
+/* YouTube renders channel avatars as circles, and its 800px avatar is delivered as a square with the
+ * round crop left to the client — so a square here reads as the wrong image, not a stylistic
+ * variation. Podcast cover art and episode/chapter images stay square.
+ *
+ * On the image itself rather than a container, so an avatar keeps its circle wherever it lands: the
+ * primary image on a channel card, a thumbnail beside the details on a video or playlist card. That
+ * makes it a peer of the thumbnail rule directly above at equal specificity, which is why it has to
+ * sit after it — moved earlier (up beside the primary artwork rules) the square corners win. */
+img.downlink-preview-art-round {
+	border-radius: 50%;
+}
+
+.downlink-preview-art-thumb-label {
 	font-size: var(--font-ui-smaller);
 	color: var(--text-faint);
 }
 
 /* Note: artwork is deliberately never hidden at small pane sizes. It shrinks toward its floor,
- * and once even that no longer fits, the panel scrolls (.downlink-player-view's overflow-y)
+ * and once even that no longer fits, the panel scrolls (.downlink-preview-view's overflow-y)
  * rather than dropping the art — showing the artwork always takes priority over avoiding a
  * scrollbar. */
 
@@ -195,8 +207,8 @@
  * meta below have been scrolled. The artwork and title scroll underneath it; the background keeps
  * that scrolled content from showing through while it's pinned, and z-index keeps it on top.
  *
- * This depends on the media host being the FIRST child of .downlink-player-view (see
- * media-player-view.ts's onOpen) — sticky only holds an element within its own place in the flow,
+ * This depends on the media host being the FIRST child of .downlink-preview-view (see
+ * preview-view.ts's onOpen) — sticky only holds an element within its own place in the flow,
  * so any sibling created before it would sit above the pinned player and push it below the fold
  * at scroll-top, which is exactly the disappearing-controls bug this replaced.
  *
@@ -205,7 +217,7 @@
  * and leaves it transparent in the sidebars, where the pane instead shows --background-secondary.
  * Using the primary color here painted a lighter rectangle over the sidebar, which was visible
  * through the native audio widget's rounded corners. */
-.downlink-player-media {
+.downlink-preview-media {
 	position: sticky;
 	top: 0;
 	z-index: 1;
@@ -218,7 +230,7 @@
 /* No player in this mode (the channel/show info card is non-playable) — collapse so the flex gap
  * it would otherwise contribute doesn't push the artwork down. resetView() empties this element
  * before every render, so :empty tracks all three render paths. */
-.downlink-player-media:empty {
+.downlink-preview-media:empty {
 	display: none;
 }
 
@@ -229,14 +241,14 @@
  * default, so they sit on the text baseline and the line box reserves descender space underneath.
  * That strip shows this container's background and reads as a stray dark bar below the transport
  * controls. Going block removes the line box entirely. */
-.downlink-player-media video {
+.downlink-preview-media video {
 	display: block;
 	width: min(100%, 720px);
 	margin: 0 auto;
 	border-radius: var(--radius-m);
 }
 
-.downlink-player-media audio {
+.downlink-preview-media audio {
 	display: block;
 	width: 100%;
 }
@@ -245,7 +257,7 @@
  * use, and min-width: 0 lets it actually shrink — a flex item's automatic minimum size is its
  * content, so without it a long title or URL value would push the band wider than the pane and
  * scroll the whole panel sideways. */
-.downlink-player-meta {
+.downlink-preview-meta {
 	font-size: var(--font-ui-small);
 	color: var(--text-muted);
 	display: flex;
@@ -256,11 +268,11 @@
 }
 
 /* Full-pane-width band below the details, so prose isn't narrowed by the thumbnail column. */
-.downlink-player-notes {
+.downlink-preview-notes {
 	flex-shrink: 0;
 }
 
-.downlink-player-youtube-embed {
+.downlink-preview-youtube-embed {
 	width: min(100%, 720px);
 	aspect-ratio: 16 / 9;
 	border-radius: var(--radius-m);
@@ -269,19 +281,19 @@
 	margin: 0 auto;
 }
 
-.downlink-player-meta-title {
+.downlink-preview-meta-title {
 	font-size: var(--font-ui-medium);
 	font-weight: var(--font-weight-bold);
 	color: var(--text-normal);
 }
 
 /* The YouTube @handle, directly under the channel name. */
-.downlink-player-meta-subtitle {
+.downlink-preview-meta-subtitle {
 	color: var(--text-muted);
 	font-size: var(--font-ui-small);
 }
 
-a.downlink-player-meta-subtitle {
+a.downlink-preview-meta-subtitle {
 	color: var(--text-accent);
 	text-decoration: none;
 	/* Anchors are inline, so in this column flex container the box would stretch the full pane
@@ -289,16 +301,16 @@ a.downlink-player-meta-subtitle {
 	align-self: flex-start;
 }
 
-a.downlink-player-meta-subtitle:hover {
+a.downlink-preview-meta-subtitle:hover {
 	text-decoration: underline;
 }
 
-.downlink-player-meta-row {
+.downlink-preview-meta-row {
 	display: flex;
 	gap: var(--size-4-1);
 }
 
-.downlink-player-meta-label {
+.downlink-preview-meta-label {
 	color: var(--text-faint);
 	flex-shrink: 0;
 }
@@ -306,7 +318,7 @@ a.downlink-player-meta-subtitle:hover {
 /* min-width: 0 is what actually lets the value wrap: a flex item's automatic minimum size is its
  * content, so without this an unbreakable string (a UC… channel ID is 24 characters with no break
  * opportunity) forces the row wider than the pane and the whole panel scrolls sideways. */
-.downlink-player-meta-value {
+.downlink-preview-meta-value {
 	color: var(--text-normal);
 	min-width: 0;
 	overflow-wrap: anywhere;
@@ -315,19 +327,19 @@ a.downlink-player-meta-subtitle:hover {
 /* Linked values (an episode's Podcast row points at the show note). Needed even though the anchor
  * carries core's .internal-link class: this stylesheet loads after app.css, so at equal specificity
  * the plain-value color above would win and the link would render as ordinary text. */
-a.downlink-player-meta-value {
+a.downlink-preview-meta-value {
 	color: var(--text-accent);
 	text-decoration: none;
 }
 
-a.downlink-player-meta-value:hover {
+a.downlink-preview-meta-value:hover {
 	text-decoration: underline;
 }
 
-/* Clamped by default, toggled open by the click handler in media-player-view.ts. line-clamp needs
+/* Clamped by default, toggled open by the click handler in preview-view.ts. line-clamp needs
  * display: -webkit-box, which would otherwise override the block layout — that's fine here since
  * the description is a single text run with no children to lay out. */
-.downlink-player-meta-description {
+.downlink-preview-meta-description {
 	color: var(--text-muted);
 	margin: 0;
 	white-space: pre-wrap;
@@ -338,18 +350,60 @@ a.downlink-player-meta-value:hover {
 	overflow: hidden;
 }
 
-.downlink-player-meta-description.is-expanded {
+.downlink-preview-meta-description.is-expanded {
 	display: block;
 	overflow: visible;
 }
 
+/* Call-to-action buttons under the detail rows — a show's <podcast:funding> targets. Wraps because
+ * a feed may list several and their labels are the publisher's own free-form text, which can run
+ * long in a sidebar-width pane. */
+.downlink-preview-actions {
+	display: flex;
+	flex-wrap: wrap;
+	gap: var(--size-4-2);
+	margin-top: var(--size-4-2);
+}
+
+/* An anchor wearing Obsidian's CTA button styling (see renderActions for why it isn't a <button>).
+ * The color/text-decoration resets are deliberate: this stylesheet loads after app.css, but core
+ * still styles bare anchors, and without them the label renders accent-colored and underlined on
+ * top of the accent fill. */
+.downlink-preview-action {
+	display: inline-flex;
+	align-items: center;
+	gap: var(--size-4-1);
+	padding: var(--size-4-1) var(--size-4-3);
+	border-radius: var(--button-radius);
+	background-color: var(--interactive-accent);
+	color: var(--text-on-accent);
+	font-size: var(--font-ui-small);
+	font-weight: var(--font-medium);
+	text-decoration: none;
+	cursor: pointer;
+}
+
+.downlink-preview-action:hover {
+	background-color: var(--interactive-accent-hover);
+	color: var(--text-on-accent);
+	text-decoration: none;
+}
+
+/* setIcon sizes its svg from these variables rather than font-size, so scaling the glyph to the
+ * button's small label means setting them here. */
+.downlink-preview-action-icon {
+	display: flex;
+	--icon-size: var(--icon-s);
+	--icon-stroke: var(--icon-s-stroke-width);
+}
+
 /* An episode's show-notes section: the `# Show Notes` body of the note, run through
- * MarkdownRenderer (see media-player-view.ts's renderShowNotes).
+ * MarkdownRenderer (see preview-view.ts's renderShowNotes).
  *
  * Collapsed with max-height rather than the -webkit-line-clamp used for channel descriptions above:
  * line-clamp only works on a single text run, and rendered notes are a tree of block children
  * (paragraphs, link lists, credits, sometimes an image), which it clamps unreliably or not at all. */
-.downlink-player-show-notes {
+.downlink-preview-show-notes {
 	display: flex;
 	flex-direction: column;
 	gap: var(--size-4-1);
@@ -359,7 +413,7 @@ a.downlink-player-meta-value:hover {
 	padding-top: var(--size-4-2);
 }
 
-.downlink-player-show-notes-label {
+.downlink-preview-show-notes-label {
 	color: var(--text-faint);
 	font-size: var(--font-ui-smaller);
 	text-transform: uppercase;
@@ -368,7 +422,7 @@ a.downlink-player-meta-value:hover {
 
 /* The vault's reading-view typography arrives with the `markdown-rendered` class the view adds, at
  * editor font size — too large for a sidebar column, hence the override. */
-.downlink-player-show-notes-body {
+.downlink-preview-show-notes-body {
 	color: var(--text-muted);
 	font-size: var(--font-ui-small);
 	line-height: var(--line-height-tight);
@@ -377,7 +431,7 @@ a.downlink-player-meta-value:hover {
 	overflow-wrap: anywhere;
 }
 
-.downlink-player-show-notes.is-collapsed .downlink-player-show-notes-body {
+.downlink-preview-show-notes.is-collapsed .downlink-preview-show-notes-body {
 	max-height: 8em;
 	overflow: hidden;
 	/* Fades the clipped edge instead of guillotining a line mid-height, which is what signals there's
@@ -390,16 +444,16 @@ a.downlink-player-meta-value:hover {
 
 /* Rendered markdown brings its own vertical rhythm, sized for a full-width note. Tightening the
  * first and last child keeps the section from opening with a blank gap under its label. */
-.downlink-player-show-notes-body > :first-child {
+.downlink-preview-show-notes-body > :first-child {
 	margin-top: 0;
 }
 
-.downlink-player-show-notes-body > :last-child {
+.downlink-preview-show-notes-body > :last-child {
 	margin-bottom: 0;
 }
 
 /* Show notes routinely carry episode art or a sponsor banner at original resolution. */
-.downlink-player-show-notes-body img {
+.downlink-preview-show-notes-body img {
 	max-width: 100%;
 	height: auto;
 	border-radius: var(--radius-s);
@@ -407,7 +461,7 @@ a.downlink-player-meta-value:hover {
 
 /* A link-styled control rather than a button-styled one: it sits inside a block of prose, and
  * Obsidian's default button chrome would read as the section's primary action. */
-.downlink-player-show-notes-toggle {
+.downlink-preview-show-notes-toggle {
 	align-self: flex-start;
 	background: none;
 	border: none;
@@ -418,7 +472,7 @@ a.downlink-player-meta-value:hover {
 	cursor: pointer;
 }
 
-.downlink-player-show-notes-toggle:hover {
+.downlink-preview-show-notes-toggle:hover {
 	background: none;
 	text-decoration: underline;
 }
@@ -457,6 +511,14 @@ a.downlink-player-meta-value:hover {
 .downlink-folder-badge svg {
 	width: var(--icon-xs);
 	height: var(--icon-xs);
+}
+
+/* A feed's channel note lives in the feed's folder as index.md, and the folder itself opens it
+ * (see src/ui/file-explorer.ts) — so listing the file inside that same folder would be the one
+ * thing twice, with the duplicate named "index". The whole row is hidden rather than just its
+ * title, which would leave an empty sliver in the listing. */
+.nav-file.downlink-folder-note-hidden {
+	display: none;
 }
 
 /* Obsidian hides the tab icon for every plain note tab by default; Downlink notes opt back in. */
@@ -562,6 +624,55 @@ a.downlink-player-meta-value:hover {
 .downlink-add-feed-form input[type='text'] {
 	flex: 1;
 	min-width: 240px;
+}
+
+/* The podcast-network choice on the add-feed surfaces (see src/ui/network-picker.ts). Laid out as a
+ * column so the network dropdown and the "new network" field appear under the checkbox that reveals
+ * them, rather than stretching the row they're in. */
+.downlink-network-picker {
+	display: flex;
+	flex-direction: column;
+	align-items: flex-start;
+	gap: var(--size-4-2);
+}
+
+/* In the modal, the row stacks so the control gets the dialog's full width; Obsidian's default
+ * setting layout would otherwise squeeze a dropdown and a text field into the right-hand column. */
+.downlink-network-setting {
+	display: block;
+}
+
+.downlink-network-setting .setting-item-control {
+	justify-content: flex-start;
+	margin-top: var(--size-4-2);
+}
+
+/* In the dashboard's inline form the controls sit on one line under the URL row — there's full
+ * section width available there, unlike the modal's narrow right-hand control column. */
+.downlink-network-picker.is-compact {
+	flex-direction: row;
+	align-items: center;
+	flex-wrap: wrap;
+	margin-top: var(--size-4-2);
+}
+
+/* Whole label is the hit target, not just the box. */
+.downlink-network-toggle {
+	display: inline-flex;
+	align-items: center;
+	gap: var(--size-4-2);
+	cursor: pointer;
+	font-size: var(--font-ui-small);
+}
+
+.downlink-network-name {
+	min-width: 200px;
+}
+
+/* Feed type is a per-feed answer, and networks are a podcast idea — the row is kept in the DOM so
+ * the modal doesn't reflow as the type changes, but takes no space while a YouTube feed is selected. */
+.downlink-hidden {
+	display: none !important;
 }
 
 .downlink-empty-state {

@@ -35,6 +35,15 @@ export class DownlinkFeedRegistry {
 		return Object.values(this.feeds).find((feed) => feed.feedUrl === feedUrl);
 	}
 
+	/** The feed whose folder holds `path`, at any depth — the feed folder itself, a playlist folder
+	 *  under it, or an item note inside either. Unlike getByFeedUrl this can't be confused by
+	 *  duplicate registrations sharing a URL, since folders are unique per feed. */
+	getFeedContaining(path: string): DownlinkFeed | undefined {
+		return Object.values(this.feeds).find(
+			(feed) => path === feed.episodeFolderPath || path.startsWith(`${feed.episodeFolderPath}/`),
+		);
+	}
+
 	/** The one feed a given channel note actually belongs to — unlike getByFeedUrl, this stays
 	 *  correct even when duplicate feeds share the same feedUrl, since channelNoteDownlinkId is
 	 *  a 1:1 link to a specific note, not a shared URL string. */

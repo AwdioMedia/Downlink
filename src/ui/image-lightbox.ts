@@ -1,4 +1,4 @@
-// Click-to-zoom viewer for artwork in the media player sidebar. Mirrors the "click a thumbnail
+// Click-to-zoom viewer for artwork in the Preview sidebar. Mirrors the "click a thumbnail
 // to see it large" pattern from Google/Apple Photos: the image is scaled to fit the viewport
 // (not shown at literal 1:1 pixel size, which would be too small for typical podcast art or
 // overflow the screen for a high-res one), centered over a dimmed backdrop.

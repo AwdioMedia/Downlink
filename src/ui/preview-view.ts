@@ -1,15 +1,22 @@
-// Sidebar view for Downlink-tracked notes. Podcast/YouTube episodes get a real player
-// (HLS/mp4 via MediaPlayer, or a YouTube iframe embed); podcast-show/youtube-channel notes
-// get a non-playable info card. active-note-sync.ts drives which mode is shown.
+// The Preview sidebar: what a Downlink-tracked note looks like at its source. Podcast/YouTube
+// episodes get a real player (HLS/mp4 via MediaPlayer, or a YouTube iframe embed); shows, channels,
+// and playlists get a non-playable info card. active-note-sync.ts drives which mode is shown.
+//
+// Named for what it does rather than for playback: the roadmap's feed types run to newsletters,
+// press releases and journals, and a Federal Register entry has nothing to play.
 
-import { Component, ItemView, Keymap, MarkdownRenderer, Notice, WorkspaceLeaf } from 'obsidian';
+import { Component, ItemView, Keymap, MarkdownRenderer, Notice, WorkspaceLeaf, setIcon } from 'obsidian';
 import DownlinkPlugin from '../main';
 import { PodcastEpisode } from '../types';
 import { selectPlaybackSource } from '../utils/enclosure-selection';
 import { ImageLightboxModal } from './image-lightbox';
 import { MediaPlayer } from './media-player';
 
-export const MEDIA_PLAYER_VIEW_TYPE = 'downlink-media-player';
+export const PREVIEW_VIEW_TYPE = 'downlink-preview';
+
+/** What this view's type id was before the rename, so a workspace saved by an older build doesn't
+ *  restore a leaf Obsidian can no longer build — see main.ts's closeLegacyPlayerLeaves. */
+export const LEGACY_MEDIA_PLAYER_VIEW_TYPE = 'downlink-media-player';
 
 export interface YouTubeVideoDisplay {
 	videoId: string;
@@ -18,15 +25,25 @@ export interface YouTubeVideoDisplay {
 
 /** One candidate image for the player's artwork area. `url` is optional so callers can pass the
  *  full set of levels positionally and let renderArtwork() drop whatever a given episode lacks. */
-interface ArtworkCandidate {
+export interface ArtworkCandidate {
 	url?: string;
 	/** Shown under the image when it renders as a thumbnail, and as its tooltip either way. */
 	label: string;
+	/**
+	 * How the image is cropped. Square is the default because most of what Downlink shows is square
+	 * (podcast covers, episode art). The exceptions are the source's doing, not a style choice:
+	 * YouTube delivers channel avatars as squares with the circle left to the client, so an uncropped
+	 * one reads as the wrong image, and a playlist's cover is a video thumbnail, so squaring it cuts
+	 * the sides off the frame.
+	 */
+	shape?: 'round' | 'wide';
 }
 
-/** One label/value line in the panel's detail list, used by both the episode player and the
- *  non-playable channel/show card. */
-export interface PlayerMetaRow {
+/** A candidate that survived renderArtwork's "does it actually have a URL" pass. */
+type ResolvedArtwork = ArtworkCandidate & { url: string };
+
+/** One label/value line in the panel's detail list, used by the players and the info card alike. */
+export interface PreviewMetaRow {
 	label: string;
 	value: string;
 	/** Renders the value as a clickable internal vault link instead of plain text. `target` is the
@@ -36,27 +53,48 @@ export interface PlayerMetaRow {
 }
 
 /**
- * Fields for the non-playable channel/show info card, in render order: image, title, subtitle,
- * description, then `rows`.
- *
- * Which details appear — and in what order — is the caller's call, not this view's: a podcast show
- * and a YouTube channel expose different facts and want them ranked differently. active-note-sync
- * builds `rows` from each note's frontmatter, so adding a field there needs no change here.
+ * A call-to-action link rendered below the detail rows, styled as a button. The card's only current
+ * use is a podcast's `<podcast:funding>` targets, but nothing here is funding-specific — like
+ * `rows`, what appears is the caller's call.
  */
-export interface ChannelInfoDisplay {
+export interface PreviewActionLink {
+	label: string;
+	/** Where the button goes. Callers are responsible for it being a real http(s) URL — this is
+	 *  publisher-supplied text, and the view puts it straight into an href. */
+	url: string;
+	/** Lucide icon id, rendered ahead of the label. */
+	icon: string;
+}
+
+/**
+ * Fields for the non-playable info card, in render order: artwork, title, subtitle, description,
+ * `rows`, `actions`, then `notes`.
+ *
+ * Used by every note that isn't playable — a podcast show, a YouTube channel, the channel's
+ * playlists hub, and an individual playlist. Which details appear, and in what order, is the
+ * caller's call rather than this view's: each of those exposes different facts and ranks them
+ * differently. active-note-sync builds `rows` from each note's frontmatter, so adding a field there
+ * needs no change here.
+ */
+export interface PreviewCardDisplay {
 	title: string;
-	imageUrl?: string;
-	/** Round-crops the image and labels it "Avatar" — YouTube channel avatars are circular. */
-	avatar?: boolean;
+	/** Broadest → most specific, exactly as loadEpisode's levels: the most specific one with a URL
+	 *  becomes the large image and the rest become labelled thumbnails (see renderArtwork). A
+	 *  playlist uses both levels — its cover, over the avatar of the channel that owns it. */
+	artwork?: ArtworkCandidate[];
 	/** Rendered directly under the title, above the description (YouTube's @handle). */
 	subtitle?: string;
 	/** Makes the subtitle a link to this URL (the channel's own page). Ignored without a subtitle. */
 	subtitleUrl?: string;
+	/** Prose held in the note's *frontmatter* (a show's or channel's `description`). A description
+	 *  that lives in the note body goes through `notes` instead, so it renders as markdown. */
 	description?: string;
-	rows?: PlayerMetaRow[];
+	rows?: PreviewMetaRow[];
+	actions?: PreviewActionLink[];
+	notes?: { markdown: Promise<string | undefined>; sourcePath: string; label: string };
 }
 
-export class MediaPlayerView extends ItemView {
+export class PreviewView extends ItemView {
 	private mediaPlayer?: MediaPlayer;
 	private artEl!: HTMLElement;
 	private mediaHostEl!: HTMLElement;
@@ -77,42 +115,42 @@ export class MediaPlayerView extends ItemView {
 	}
 
 	getViewType(): string {
-		return MEDIA_PLAYER_VIEW_TYPE;
+		return PREVIEW_VIEW_TYPE;
 	}
 
 	getDisplayText(): string {
-		return 'Downlink player';
+		return 'Downlink preview';
 	}
 
 	getIcon(): string {
-		return 'play-circle';
+		return 'view';
 	}
 
 	async onOpen(): Promise<void> {
 		const container = this.contentEl;
 		container.empty();
-		container.addClass('downlink-player-view');
+		container.addClass('downlink-preview-view');
 
 		// Media host comes first in the flow deliberately: it's sticky-pinned to the top of the pane
-		// (see .downlink-player-media in styles.css) so the transport controls stay reachable however
+		// (see .downlink-preview-media in styles.css) so the transport controls stay reachable however
 		// short the pane gets. Sticky can only hold an element within its own place in the flow, so
 		// anything created before it here would push the controls below the fold at scroll-top.
-		this.mediaHostEl = container.createDiv({ cls: 'downlink-player-media' });
+		this.mediaHostEl = container.createDiv({ cls: 'downlink-preview-media' });
 
 		// Holds the primary artwork — the most specific image available (see renderArtwork). Scrolls
 		// under the pinned player above it.
-		this.artEl = container.createDiv({ cls: 'downlink-player-art' });
+		this.artEl = container.createDiv({ cls: 'downlink-preview-art' });
 
 		// The broader artwork levels and the detail rows share one horizontal band: thumbnails in a
 		// narrow left column, facts filling the width to their right. Stacked vertically (as they
 		// were) the thumbnails left the whole right half of the pane empty.
-		const detailsEl = container.createDiv({ cls: 'downlink-player-details' });
-		this.thumbsHostEl = detailsEl.createDiv({ cls: 'downlink-player-details-thumbs' });
-		this.metaEl = detailsEl.createDiv({ cls: 'downlink-player-meta' });
+		const detailsEl = container.createDiv({ cls: 'downlink-preview-details' });
+		this.thumbsHostEl = detailsEl.createDiv({ cls: 'downlink-preview-details-thumbs' });
+		this.metaEl = detailsEl.createDiv({ cls: 'downlink-preview-meta' });
 
 		// Show notes stay out of that band and run the full pane width — prose in a column narrowed
 		// by a 64px thumbnail beside it would trade the whitespace above for worse line lengths.
-		this.notesEl = container.createDiv({ cls: 'downlink-player-notes' });
+		this.notesEl = container.createDiv({ cls: 'downlink-preview-notes' });
 
 		this.renderEmptyState();
 
@@ -150,7 +188,7 @@ export class MediaPlayerView extends ItemView {
 		options?: {
 			channelImageUrl?: string;
 			chapterImageUrl?: string;
-			rows?: PlayerMetaRow[];
+			rows?: PreviewMetaRow[];
 			notes?: { markdown: Promise<string | undefined>; sourcePath: string; label: string };
 		},
 	): void {
@@ -190,7 +228,7 @@ export class MediaPlayerView extends ItemView {
 			episode.title,
 		);
 
-		this.metaEl.createDiv({ text: episode.title, cls: 'downlink-player-meta-title' });
+		this.metaEl.createDiv({ text: episode.title, cls: 'downlink-preview-meta-title' });
 		for (const row of options?.rows ?? []) this.renderMetaRow(row);
 
 		this.renderNotesWhenReady(options?.notes);
@@ -223,20 +261,26 @@ export class MediaPlayerView extends ItemView {
 	 * Embeds YouTube's own iframe player — the public feed exposes only a videoId, no direct media
 	 * file, so there's no route through MediaPlayer/hls.js for YouTube content.
 	 *
-	 * `rows` follows the same contract as the episode and channel cards: the caller decides which
-	 * facts appear and in what order (see active-note-sync's youTubeVideoRows).
+	 * `rows` follows the same contract as every other mode here: the caller decides which facts
+	 * appear and in what order (see active-note-sync's youTubeVideoRows).
+	 *
+	 * `channelImageUrl` is the channel's avatar, and it's the video's counterpart to the show cover an
+	 * episode carries: the one image on the card that says whose this is. It renders as a thumbnail
+	 * beside the details rather than above them — the embed is already showing the video's own
+	 * thumbnail at full width, so a second large image would just push the facts below the fold.
 	 */
 	loadYouTubeVideo(
 		video: YouTubeVideoDisplay,
 		options?: {
-			rows?: PlayerMetaRow[];
+			channelImageUrl?: string;
+			rows?: PreviewMetaRow[];
 			notes?: { markdown: Promise<string | undefined>; sourcePath: string; label: string };
 		},
 	): void {
 		this.resetView();
 
 		this.mediaHostEl.createEl('iframe', {
-			cls: 'downlink-player-youtube-embed',
+			cls: 'downlink-preview-youtube-embed',
 			attr: {
 				src: `https://www.youtube.com/embed/${video.videoId}`,
 				allow: 'accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share',
@@ -245,43 +289,77 @@ export class MediaPlayerView extends ItemView {
 			},
 		});
 
+		if (options?.channelImageUrl) {
+			this.renderThumbnails([{ url: options.channelImageUrl, label: 'Channel', shape: 'round' }], video.title);
+		}
+
 		// A styled title element rather than setText on the container: the plain text node this
 		// replaced couldn't carry the title styling the other two cards use, and left nothing for the
 		// detail rows below it to sit against.
-		this.metaEl.createDiv({ text: video.title, cls: 'downlink-player-meta-title' });
+		this.metaEl.createDiv({ text: video.title, cls: 'downlink-preview-meta-title' });
 		for (const row of options?.rows ?? []) this.renderMetaRow(row);
 
 		this.renderNotesWhenReady(options?.notes);
 	}
 
-	/** Non-playable info card for a podcast-show or youtube-channel note. */
-	showChannelInfo(info: ChannelInfoDisplay): void {
+	/** Non-playable info card: a podcast show, a YouTube channel, its playlists hub, or one playlist. */
+	showInfoCard(info: PreviewCardDisplay): void {
 		this.resetView();
 
-		if (info.avatar) this.artEl.addClass('downlink-player-art-avatar');
+		this.renderArtwork(info.artwork ?? [], info.title);
 
-		this.renderArtwork([{ url: info.imageUrl, label: info.avatar ? 'Avatar' : 'Cover' }], info.title);
-
-		this.metaEl.createDiv({ text: info.title, cls: 'downlink-player-meta-title' });
+		this.metaEl.createDiv({ text: info.title, cls: 'downlink-preview-meta-title' });
 
 		if (info.subtitle) {
 			// An anchor only when there's somewhere to go: a handle with no resolvable channel URL
 			// would otherwise render as link-colored text that does nothing when clicked.
 			if (info.subtitleUrl) {
 				this.metaEl.createEl('a', {
-					cls: 'downlink-player-meta-subtitle',
+					cls: 'downlink-preview-meta-subtitle',
 					text: info.subtitle,
 					href: info.subtitleUrl,
 					attr: { target: '_blank', rel: 'noopener' },
 				});
 			} else {
-				this.metaEl.createDiv({ cls: 'downlink-player-meta-subtitle', text: info.subtitle });
+				this.metaEl.createDiv({ cls: 'downlink-preview-meta-subtitle', text: info.subtitle });
 			}
 		}
 
 		if (info.description) this.renderDescription(info.description);
 
 		for (const row of info.rows ?? []) this.renderMetaRow(row);
+
+		this.renderActions(info.actions);
+		// A playlist's description lives in its note body, not its frontmatter, so it arrives the same
+		// way an episode's show notes do — read off disk and appended whenever it lands.
+		this.renderNotesWhenReady(info.notes);
+	}
+
+	/**
+	 * The card's action buttons, below the facts they're asking the reader to act on.
+	 *
+	 * Anchors styled as buttons rather than real `<button>`s: these go somewhere external, so this
+	 * keeps middle-click-to-new-window, "copy link address", and the hover URL preview — all of which
+	 * a button with a click handler would throw away. `target=_blank` sends them to the system
+	 * browser rather than replacing the sidebar's contents with a payment page.
+	 */
+	private renderActions(actions: PreviewActionLink[] | undefined): void {
+		if (!actions || actions.length === 0) return;
+
+		const actionsEl = this.metaEl.createDiv({ cls: 'downlink-preview-actions' });
+		for (const action of actions) {
+			const anchor = actionsEl.createEl('a', {
+				cls: 'downlink-preview-action',
+				href: action.url,
+				// The URL as tooltip because the label is the publisher's own words ("Support the show"),
+				// which says nothing about where the click actually lands.
+				attr: { target: '_blank', rel: 'noopener', title: action.url },
+			});
+			// setIcon replaces its element's contents, so the icon gets a span of its own and the label
+			// is created after it.
+			setIcon(anchor.createSpan({ cls: 'downlink-preview-action-icon' }), action.icon);
+			anchor.createSpan({ text: action.label });
+		}
 	}
 
 	/**
@@ -298,12 +376,12 @@ export class MediaPlayerView extends ItemView {
 	private async renderNotes(markdown: string, sourcePath: string, label: string): Promise<void> {
 		const generation = this.renderGeneration;
 
-		const section = this.notesEl.createDiv({ cls: 'downlink-player-show-notes is-collapsed' });
-		section.createDiv({ cls: 'downlink-player-show-notes-label', text: label });
+		const section = this.notesEl.createDiv({ cls: 'downlink-preview-show-notes is-collapsed' });
+		section.createDiv({ cls: 'downlink-preview-show-notes-label', text: label });
 
 		// `markdown-rendered` earns the output the vault's own reading-view typography, so notes look
 		// the same here as in the note itself.
-		const bodyEl = section.createDiv({ cls: 'downlink-player-show-notes-body markdown-rendered' });
+		const bodyEl = section.createDiv({ cls: 'downlink-preview-show-notes-body markdown-rendered' });
 
 		const component = new Component();
 		this.addChild(component);
@@ -337,7 +415,7 @@ export class MediaPlayerView extends ItemView {
 		}
 
 		const toggle = section.createEl('button', {
-			cls: 'downlink-player-show-notes-toggle',
+			cls: 'downlink-preview-show-notes-toggle',
 			text: 'Show more',
 		});
 		toggle.addEventListener('click', () => {
@@ -364,7 +442,7 @@ export class MediaPlayerView extends ItemView {
 	 */
 	private renderDescription(description: string): void {
 		const el = this.metaEl.createEl('p', {
-			cls: 'downlink-player-meta-description',
+			cls: 'downlink-preview-meta-description',
 			text: description,
 			attr: { title: 'Select to expand or collapse' },
 		});
@@ -388,53 +466,66 @@ export class MediaPlayerView extends ItemView {
 		// the same image twice. Walking most-specific-first means the survivor of a duplicate pair
 		// is the more specific level, so it's the one that gets promoted to primary below.
 		const seenUrls = new Set<string>();
-		const artwork: { url: string; label: string }[] = [];
-		for (const { url, label } of [...candidates].reverse()) {
+		const artwork: ResolvedArtwork[] = [];
+		for (const { url, label, shape } of [...candidates].reverse()) {
 			if (!url || seenUrls.has(url)) continue;
 			seenUrls.add(url);
-			artwork.unshift({ url, label });
+			artwork.unshift({ url, label, shape });
 		}
 
 		// Leaves `artwork` holding just the broader levels to render as thumbnails.
 		const primary = artwork.pop();
 		if (!primary) return;
 
-		this.createArtImage(this.artEl, primary, alt, 'downlink-player-art-primary');
-		if (artwork.length === 0) return;
+		this.createArtImage(this.artEl, primary, alt, 'downlink-preview-art-primary');
 
 		// Thumbnails run most specific → broadest, the reverse of the order the candidates arrive in,
 		// so they read as a zoom out from the primary image: with a chapter image playing large, the
-		// episode's own art sits nearest it and the show cover furthest. "Nearest" is directional and
-		// the CSS handles both directions — first means topmost in the stacked column of a wide pane,
-		// and leftmost in the row it becomes when the pane is narrow (see the container query in
-		// styles.css). Every level renders at the same 64px, whichever position it lands in.
-		const thumbsEl = this.thumbsHostEl.createDiv({ cls: 'downlink-player-art-thumbs' });
-		for (const art of artwork.reverse()) {
-			const thumbEl = thumbsEl.createDiv({ cls: 'downlink-player-art-thumb' });
+		// episode's own art sits nearest it and the show cover furthest.
+		this.renderThumbnails(artwork.reverse(), alt);
+	}
+
+	/**
+	 * Fills the details band's left column: labelled 64px images beside the title and detail rows.
+	 *
+	 * Split out of renderArtwork because not every mode has a primary image to be broader *than*. A
+	 * YouTube video's embed already shows the video's own thumbnail, so its channel avatar belongs
+	 * here directly — rendered through renderArtwork it would have been promoted to a large primary
+	 * image, restating what the embed above it is already showing.
+	 *
+	 * "Nearest the primary" is directional and the CSS handles both directions — first means topmost
+	 * in the stacked column of a wide pane, and leftmost in the row it becomes when the pane is narrow
+	 * (see the container query in styles.css). Every level renders at the same 64px, whichever
+	 * position it lands in.
+	 */
+	private renderThumbnails(artwork: ResolvedArtwork[], alt: string): void {
+		if (artwork.length === 0) return;
+
+		const thumbsEl = this.thumbsHostEl.createDiv({ cls: 'downlink-preview-art-thumbs' });
+		for (const art of artwork) {
+			const thumbEl = thumbsEl.createDiv({ cls: 'downlink-preview-art-thumb' });
 			this.createArtImage(thumbEl, art, alt);
-			thumbEl.createSpan({ cls: 'downlink-player-art-thumb-label', text: art.label });
+			thumbEl.createSpan({ cls: 'downlink-preview-art-thumb-label', text: art.label });
 		}
 	}
 
-	private createArtImage(
-		parentEl: HTMLElement,
-		art: { url: string; label: string },
-		alt: string,
-		cls?: string,
-	): void {
+	private createArtImage(parentEl: HTMLElement, art: ResolvedArtwork, alt: string, cls?: string): void {
 		const img = parentEl.createEl('img', {
 			cls,
 			attr: { src: art.url, alt: `${art.label}: ${alt}`, title: art.label },
 		});
+		// The crop travels with the image rather than its container, so a level keeps its shape whether
+		// it lands as the primary image or as a thumbnail beside the details.
+		if (art.shape) img.addClass(`downlink-preview-art-${art.shape}`);
 		img.addEventListener('click', () => new ImageLightboxModal(this.app, art.url, alt).open());
 	}
 
-	private renderMetaRow({ label, value, link }: PlayerMetaRow): void {
-		const row = this.metaEl.createDiv({ cls: 'downlink-player-meta-row' });
-		row.createSpan({ cls: 'downlink-player-meta-label', text: label });
+	private renderMetaRow({ label, value, link }: PreviewMetaRow): void {
+		const row = this.metaEl.createDiv({ cls: 'downlink-preview-meta-row' });
+		row.createSpan({ cls: 'downlink-preview-meta-label', text: label });
 
 		if (!link) {
-			row.createSpan({ cls: 'downlink-player-meta-value', text: value });
+			row.createSpan({ cls: 'downlink-preview-meta-value', text: value });
 			return;
 		}
 
@@ -443,7 +534,7 @@ export class MediaPlayerView extends ItemView {
 		// on rendered-markdown containers, not on arbitrary plugin view DOM, so an anchor left to
 		// itself would look like a link and do nothing.
 		const anchor = row.createEl('a', {
-			cls: 'internal-link downlink-player-meta-value',
+			cls: 'internal-link downlink-preview-meta-value',
 			text: value,
 			href: link.target,
 		});
@@ -469,9 +560,6 @@ export class MediaPlayerView extends ItemView {
 
 		this.mediaHostEl.empty();
 		this.artEl.empty();
-		// empty() clears children, not classes — without this an avatar's round crop would stick to
-		// the next episode's square cover art.
-		this.artEl.removeClass('downlink-player-art-avatar');
 		this.thumbsHostEl.empty();
 		this.metaEl.empty();
 		this.notesEl.empty();

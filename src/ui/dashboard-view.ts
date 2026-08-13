@@ -10,7 +10,8 @@ import { refreshFeed } from '../feeds/refresh-feed';
 import { applyDescriptionUpdates, pendingDescriptionUpdates } from '../feeds/description-sync';
 import { getNextRefreshDueAt } from '../feeds/refresh-scheduler';
 import { FeedSettingsModal } from './feed-settings-modal';
-import { FEED_ICONS } from './folder-badges';
+import { createNetworkPickerState, networkChoice, networkChoiceError, renderNetworkPicker } from './network-picker';
+import { FEED_ICONS } from './file-explorer';
 import { DownlinkFeed, DownlinkFeedType } from '../types';
 import logoDataUrl from '../../media/logo.png';
 
@@ -37,6 +38,8 @@ type AppWithSettings = App & {
 export class DownlinkDashboardView extends ItemView {
 	private newFeedUrl = '';
 	private newFeedType: DownlinkFeedType = 'podcast';
+	/** Survives the re-render a background refresh causes, like newFeedUrl above. */
+	private readonly networkState = createNetworkPickerState();
 	private isSyncingAll = false;
 
 	constructor(leaf: WorkspaceLeaf, private readonly plugin: DownlinkPlugin) {
@@ -140,10 +143,22 @@ export class DownlinkDashboardView extends ItemView {
 		typeSelect.addEventListener('change', () => {
 			this.newFeedType = typeSelect.value as DownlinkFeedType;
 			urlInput.placeholder = FEED_URL_PLACEHOLDERS[this.newFeedType];
+			renderNetwork();
 		});
 
 		const submitButton = form.createEl('button', { text: 'Add feed', cls: 'mod-cta' });
 		submitButton.addEventListener('click', () => void this.submitAddFeed());
+
+		// Below the row rather than in it: the picker grows as it's used, and a control that changes
+		// height would otherwise reflow the URL field and the button around it. Networks are a podcast
+		// idea, so this is empty for YouTube.
+		const networkRow = section.createDiv();
+		const renderNetwork = () => {
+			networkRow.empty();
+			if (this.newFeedType !== 'podcast') return;
+			renderNetworkPicker(this.plugin, networkRow, this.networkState, { compact: true });
+		};
+		renderNetwork();
 	}
 
 	private async submitAddFeed(): Promise<void> {
@@ -153,9 +168,21 @@ export class DownlinkDashboardView extends ItemView {
 			return;
 		}
 
+		// A network is a podcast idea; a YouTube channel is already the top of its own tree.
+		const isPodcast = this.newFeedType === 'podcast';
+		const networkError = isPodcast ? networkChoiceError(this.networkState) : undefined;
+		if (networkError) {
+			new Notice(`Downlink: ${networkError}`);
+			return;
+		}
+		const choice = isPodcast ? networkChoice(this.networkState) : undefined;
+
 		new Notice('Downlink: adding feed…');
 		try {
-			await addFeed(this.plugin, feedUrl, this.newFeedType);
+			await addFeed(this.plugin, feedUrl, this.newFeedType, {
+				network: choice?.network,
+				networkIsNew: choice?.networkIsNew,
+			});
 			this.newFeedUrl = '';
 		} catch (error) {
 			new Notice(`Downlink: failed to add feed — ${error instanceof Error ? error.message : String(error)}`);

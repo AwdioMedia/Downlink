@@ -1,0 +1,143 @@
+<p align="center">
+  <img src="./media/logo.png" alt="Downlink" width="300">
+</p>
+
+# Roadmap
+
+What Downlink intends to build, and why each item isn't built yet. Nothing here is dated or
+promised — it's a record of decisions already made about direction, so that work picked up later
+starts from what's already known rather than re-deriving it.
+
+Items are grouped by what's standing in the way, because that's what determines when they can be
+started. **Blocked on upstream** work can't begin no matter how much time it's given.
+
+---
+
+## Blocked on upstream
+
+### YouTube series — seasons and episodes
+
+YouTube now lets creators in the YouTube Partner Program mark a playlist as a **series** in YouTube
+Studio, organized into **seasons** and **episodes**. That's exactly the structure Downlink already
+models for podcasts (`season-number`, `episode-number`, `episode-type` on episode notes), so a
+YouTube series should land in the same shape and be usable in the same Bases views — one column set
+across both mediums, which is the whole reason those keys are named generically.
+
+**Why not yet:** as far as we know these fields are not exposed by the YouTube Data API. The
+designation is settable in Studio but doesn't appear to come back on `playlists.list`, and there's
+no series resource to query.
+
+**What to check when revisiting:** the `status` and `contentDetails` parts of `playlists.list` —
+Downlink already requests `status` there for `podcastStatus` (see `fetchChannelPlaylists`), so
+series fields appearing on that resource would cost **no additional quota**, since quota is charged
+per call rather than per part. Also worth watching for a new part or a separate resource, and for
+whether season/episode numbers arrive on `playlistItems` rather than on the playlist itself.
+
+**Where it lands:** playlist notes gain the series designation alongside `is-podcast`; video notes
+in a series gain `season-number` / `episode-number`, matching podcast episodes exactly.
+
+### `<podcast:publisher>`
+
+Two features off one tag, because it points at a **publisher feed** — a feed whose job is to
+describe a network and list every show on it as `<podcast:remoteItem>` entries. Read from either
+end:
+
+**From a show → its network.** Fill in the network when a feed is added, instead of asking the user
+for it.
+
+**From a network → all its shows.** Point Downlink at a publisher feed and subscribe to the whole
+network in one action: each remote item becomes a feed, all filed under one network folder, with the
+network note listing them. It's a master feed in the sense that matters here — a single URL that
+stands for a catalog — and it's the difference between a network operator onboarding forty shows one
+URL at a time and doing it once. Because the publisher feed stays live, it's also the mechanism for
+noticing a show being *added* to a network later.
+
+**Why not yet:** adoption of the tag is far too thin to depend on. Downlink instead treats a network
+as the folder a show's folder sits in, chosen by the user at ingest — see the Podcast networks
+section of `CLAUDE.md`.
+
+**What's already in place:** `<podcast:remoteItem>` is parsed (`PodcastRemoteItem`, with `feedGuid`,
+`feedUrl` and `medium`) for `<podcast:podroll>`, so reading a publisher feed's list is largely the
+same code. Networks-as-folders exist and are user-chosen, which is the shape a bulk subscribe would
+write into.
+
+**When it lands** it should *suggest* a network, never overrule the one the user picked — and a bulk
+subscribe has to stay resumable, since forty feeds is forty chances for one to fail.
+
+---
+
+## Ingestion and metadata
+
+### Chapters and transcripts
+
+`<podcast:chapters>` and `<podcast:transcript>` are already parsed and stored on episode notes as
+URLs. The remaining work is fetching their contents and writing them into the note body under their
+own H1 sections, the way the description is written under `# Show Notes` at creation — written once,
+never rewritten, per the Note Content Safety rules in `CLAUDE.md`.
+
+Chapter support is via `<podcast:chapters>` only. Embedded ID3 chapters and chapter artwork are
+out of scope.
+
+### Podcast Index API
+
+Search and discovery — finding a show by name instead of needing its feed URL. Users supply their
+own API key, stored in Obsidian's keychain exactly as the YouTube key is (never in `data.json`).
+
+### `<podcast:podping>`
+
+Notify users when a podcast they follow goes live, and surface it in a dashboard health section.
+The `podping` flag is already ingested onto show notes; the notification side is the work.
+
+---
+
+## Views
+
+### Per-feed channel dashboard
+
+A full-width view for one channel or show. The channel banner (`banner-url`) is **already ingested
+for this** and deliberately left unrendered — a wide header image reads badly as a strip in the
+narrow Preview sidebar, so it's held for the surface that has the width to use it properly.
+
+### Playlists view
+
+A view of a channel's playlists modeled on YouTube's own Playlists tab. The `Playlists` folder note
+already carries the data it needs: a `playlists` list of wikilinks and a `playlist-count`.
+
+### Playlist view
+
+A view for a single playlist, showing its videos in playlist order.
+
+---
+
+## Playback
+
+### Local downloads
+
+An opt-in "Download content locally" toggle under Settings → Advanced, for users who want episodes
+on disc rather than streamed. Streaming stays the default. Enabling it must warn plainly that it
+will consume disc space.
+
+---
+
+## New feed types
+
+Downlink ingests podcasts and YouTube today. The same machinery — one folder per feed, a folder
+note for the channel, one note per item — extends to anything with a feed:
+
+**Video** — Twitch, Vimeo, PeerTube
+
+**Journalism and blogs** — Ghost, Substack, beehiiv
+
+**Business** — finance industry press releases, stock tickers
+
+**Law and policy** — the Federal Register
+
+**Academia** — academic journals
+
+---
+
+<p align="center">
+  <img src="./media/logo.png" alt="logo" width="300"><br>
+  Pull down, link up.<br>
+  © Awdio LLC. All rights reserved.
+</p>

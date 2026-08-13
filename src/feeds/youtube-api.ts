@@ -104,6 +104,15 @@ interface ApiPlaylistItem {
 		/** The playlist's true length, including videos not ingested into the vault. */
 		itemCount?: number;
 	};
+	status?: {
+		/** "enabled" once a creator has marked the playlist as a podcast, "disabled"/"unspecified"
+		 *  otherwise. Absent on any response where the status part wasn't returned. */
+		podcastStatus?: string;
+		// TODO(youtube-series): YouTube Studio lets YPP creators mark a playlist as a *series* with
+		// seasons and episodes, which is the same shape Downlink already models for podcast episodes
+		// (season-number / episode-number). No API field appears to expose it yet. If one shows up on
+		// this resource it costs no extra quota — `status` is already requested here. See ROADMAP.md.
+	};
 }
 
 /** Shape of the subset of playlistItems.list we read. */
@@ -152,6 +161,15 @@ export interface YouTubePlaylist {
 	imageUrl?: string;
 	/** The playlist's own total, which counts videos that aren't in the vault. */
 	itemCount?: number;
+	/**
+	 * Whether the creator has designated this playlist as a podcast in YouTube Studio — the thing
+	 * that makes it show up under YouTube Music's Podcasts, with episodes rather than videos.
+	 *
+	 * Undefined when the API returned no status at all, which is deliberately distinct from `false`:
+	 * "not a podcast" and "YouTube didn't say" are different facts, and only the first should be
+	 * written to a note.
+	 */
+	isPodcast?: boolean;
 }
 
 /**
@@ -312,7 +330,8 @@ export async function fetchVideoCategories(apiKey: string): Promise<Map<string, 
  * are simply not discoverable at any price.
  */
 export async function fetchChannelPlaylists(apiKey: string, channelId: string): Promise<YouTubePlaylist[]> {
-	const items = await listAllPages<ApiPlaylistItem>(apiKey, 'playlists', ['snippet', 'contentDetails'], {
+	// `status` rides along on a call already being made — quota is charged per call, not per part.
+	const items = await listAllPages<ApiPlaylistItem>(apiKey, 'playlists', ['snippet', 'contentDetails', 'status'], {
 		channelId,
 	});
 
@@ -326,9 +345,25 @@ export async function fetchChannelPlaylists(apiKey: string, channelId: string): 
 			publishedAt: parsePubDate(item.snippet.publishedAt),
 			imageUrl: pickThumbnail(item.snippet.thumbnails),
 			itemCount: item.contentDetails?.itemCount,
+			isPodcast: parsePodcastStatus(item.status?.podcastStatus),
 		});
 	}
 	return playlists;
+}
+
+/**
+ * "enabled" is the only value that means the creator marked the playlist as a podcast; "disabled"
+ * and "unspecified" both mean they didn't.
+ *
+ * An absent status stays undefined rather than becoming false — that's the case where YouTube told
+ * us nothing (an older response, a part the key wasn't allowed), and recording it as "not a podcast"
+ * would be inventing an answer. Unknown values are treated the same way, so a state YouTube adds
+ * later reads as "don't know" instead of silently as "no".
+ */
+function parsePodcastStatus(podcastStatus: string | undefined): boolean | undefined {
+	if (podcastStatus === 'enabled') return true;
+	if (podcastStatus === 'disabled' || podcastStatus === 'unspecified') return false;
+	return undefined;
 }
 
 /** The video IDs in a playlist, in playlist order. Paginated at 50 per call, 1 unit each. */

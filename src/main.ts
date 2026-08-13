@@ -1,11 +1,13 @@
 import { Events, Notice, Plugin, TFile, TFolder, WorkspaceLeaf } from 'obsidian';
-import { MediaPlayerView, MEDIA_PLAYER_VIEW_TYPE } from './ui/media-player-view';
+import { LEGACY_MEDIA_PLAYER_VIEW_TYPE, PreviewView, PREVIEW_VIEW_TYPE } from './ui/preview-view';
 import { DownlinkDashboardView, DOWNLINK_DASHBOARD_VIEW_TYPE } from './ui/dashboard-view';
 import { AddFeedModal } from './ui/add-feed-modal';
+import { AddNetworkModal } from './ui/add-network-modal';
 import { registerFeedFolderContextMenu } from './ui/feed-folder-menu';
-import { registerFolderBadges } from './ui/folder-badges';
+import { registerFileExplorerBehaviors } from './ui/file-explorer';
 import { registerChannelNoteTabIcons } from './ui/channel-note-tab-icon';
-import { registerActiveNoteSync, syncNoteToPlayer } from './ui/active-note-sync';
+import { registerFolderNoteTitles } from './ui/folder-note-title';
+import { registerActiveNoteSync, syncNoteToPreview } from './ui/active-note-sync';
 import { promptStopMonitoring, registerChannelNoteDeleteGuard } from './ui/channel-note-delete-guard';
 import { DownlinkActivityLogData, DownlinkFeedRegistryData, DownlinkManifest, PodcastEpisode } from './types';
 import { DEFAULT_SETTINGS, DownlinkSettings, DownlinkSettingTab } from './settings';
@@ -13,12 +15,16 @@ import { DownlinkManifestStore } from './manifest';
 import { DownlinkFeedRegistry } from './feeds/feed-registry';
 import { DownlinkActivityLog } from './feeds/activity-log';
 import { refreshDueFeeds, SCHEDULER_TICK_MINUTES } from './feeds/refresh-scheduler';
+import { migrateChannelNotesIntoFeedFolders } from './feeds/migrate-folder-notes';
 
 interface DownlinkData {
 	settings: DownlinkSettings;
 	manifest: DownlinkManifest;
 	feeds: DownlinkFeedRegistryData;
 	activity: DownlinkActivityLogData;
+	/** The retired `channelNotesFolder` setting, if this vault still carries one — the only trace
+	 *  left of the shared channel-notes folder, and what tells the migration where to look. */
+	legacyChannelNotesFolder?: string;
 }
 
 // Public-domain/CC0 test assets used only by the [Dev] commands below.
@@ -79,29 +85,40 @@ export default class DownlinkPlugin extends Plugin {
 		);
 
 		registerFeedFolderContextMenu(this);
-		registerFolderBadges(this);
+		registerFileExplorerBehaviors(this);
 		registerChannelNoteTabIcons(this);
+		registerFolderNoteTitles(this);
 		registerActiveNoteSync(this);
 		registerChannelNoteDeleteGuard(this);
 
 		// MUST come before the onLayoutReady() block below. When the workspace layout is already
 		// ready — i.e. the plugin is enabled or reloaded mid-session, rather than loaded at app
 		// startup — Obsidian runs an onLayoutReady callback synchronously and immediately, right
-		// where it's registered. Registering views after that point meant initMediaPlayerLeaf()
-		// ran while 'downlink-media-player' was still unknown to the view registry, so Obsidian
+		// where it's registered. Registering views after that point meant initPreviewLeaf()
+		// ran while 'downlink-preview' was still unknown to the view registry, so Obsidian
 		// had no creator to build the view with and left the leaf as a blank 'empty' one (a new
 		// stray "New tab" in the sidebar per reload). At cold start the callback is queued
 		// instead of run inline, which is why this only ever broke on reload.
-		this.registerView(MEDIA_PLAYER_VIEW_TYPE, (leaf) => new MediaPlayerView(leaf, this));
+		this.registerView(PREVIEW_VIEW_TYPE, (leaf) => new PreviewView(leaf, this));
 		this.registerView(DOWNLINK_DASHBOARD_VIEW_TYPE, (leaf) => new DownlinkDashboardView(leaf, this));
 
 		// Repairs manifest entries against moves made while Obsidian was closed (external sync, OS-level moves),
 		// then refreshes any feed that's due (covers "Obsidian just opened" — feeds refreshed recently are
 		// skipped, see refresh-scheduler.ts).
+		//
+		// Sequential, because each step depends on the one before it: reconcile finds where the notes
+		// actually are, the migration moves the channel notes it found into their feed folders, and only
+		// then does a refresh write to them.
 		this.app.workspace.onLayoutReady(() => {
-			void this.manifestStore.reconcile();
-			void refreshDueFeeds(this);
-			void this.initMediaPlayerLeaf();
+			void (async () => {
+				await this.manifestStore.reconcile();
+				if (data.legacyChannelNotesFolder) {
+					await migrateChannelNotesIntoFeedFolders(this, data.legacyChannelNotesFolder);
+				}
+				await refreshDueFeeds(this);
+			})();
+			this.closeLegacyPlayerLeaves();
+			void this.initPreviewLeaf();
 		});
 
 		// Recurring check for due feeds, so subscriptions stay current for as long as Obsidian stays open
@@ -121,10 +138,10 @@ export default class DownlinkPlugin extends Plugin {
 		});
 
 		this.addCommand({
-			id: 'open-media-player',
-			name: 'Open media player',
+			id: 'open-preview',
+			name: 'Open preview',
 			callback: () => {
-				void this.activateMediaPlayerView();
+				void this.activatePreviewView();
 			},
 		});
 
@@ -157,6 +174,12 @@ export default class DownlinkPlugin extends Plugin {
 			callback: () => new AddFeedModal(this.app, this).open(),
 		});
 
+		this.addCommand({
+			id: 'add-podcast-network',
+			name: 'Add new podcast network',
+			callback: () => new AddNetworkModal(this.app, this).open(),
+		});
+
 		this.addSettingTab(new DownlinkSettingTab(this.app, this));
 	}
 
@@ -183,11 +206,19 @@ export default class DownlinkPlugin extends Plugin {
 		// click in Settings → Downlink → YouTube.
 		delete (settings as unknown as Record<string, unknown>).youtubeApiKey;
 
+		// Same story for the shared channel-notes folder, which channel notes have moved out of and
+		// into their own feed's folder (see src/feeds/folder-note.ts). Read out before it's dropped:
+		// it's what the one-time migration needs to know where those notes are, and dropping it here
+		// is what guarantees the migration runs at most once per vault.
+		const legacyChannelNotesFolder = (settings as unknown as Record<string, unknown>).channelNotesFolder;
+		delete (settings as unknown as Record<string, unknown>).channelNotesFolder;
+
 		return {
 			settings,
 			manifest: stored?.manifest ?? {},
 			feeds: stored?.feeds ?? {},
 			activity: stored?.activity ?? [],
+			legacyChannelNotesFolder: typeof legacyChannelNotesFolder === 'string' ? legacyChannelNotesFolder : undefined,
 		};
 	}
 
@@ -257,37 +288,50 @@ export default class DownlinkPlugin extends Plugin {
 		return leaf;
 	}
 
-	private async activateMediaPlayerView(): Promise<WorkspaceLeaf | null> {
+	/**
+	 * Drops any sidebar leaf left behind by the build that called this view "media player".
+	 *
+	 * The view's type id is what a saved workspace layout stores, so renaming it orphans whatever
+	 * leaf that layout restores: Obsidian has no creator registered for the old id and leaves a blank
+	 * pane sitting in the sidebar — the same stray "New tab" symptom ensureSideLeaf exists to avoid,
+	 * except this one never goes away on its own. One detach fixes it permanently, since nothing
+	 * writes the old id again. Safe to delete once no vault has opened an older build in a while.
+	 */
+	private closeLegacyPlayerLeaves(): void {
+		for (const leaf of this.app.workspace.getLeavesOfType(LEGACY_MEDIA_PLAYER_VIEW_TYPE)) leaf.detach();
+	}
+
+	private async activatePreviewView(): Promise<WorkspaceLeaf | null> {
 		// Captured before any reveal/focus changes below, so it reflects what the user was
-		// actually looking at when they asked for the player, not wherever focus lands after.
+		// actually looking at when they asked for the preview, not wherever focus lands after.
 		const activeFile = this.app.workspace.getActiveFile();
 
 		// ensureSideLeaf finds-or-creates (unlike getRightLeaf, which always creates a fresh
 		// leaf — using that unconditionally on every reload/startup was minting a new sidebar
 		// tab each time, orphaning the previous one as a blank "new tab" icon once its view
 		// detached on unload).
-		const leaf = await this.app.workspace.ensureSideLeaf(MEDIA_PLAYER_VIEW_TYPE, 'right', {
+		const leaf = await this.app.workspace.ensureSideLeaf(PREVIEW_VIEW_TYPE, 'right', {
 			active: true,
 			reveal: true,
 		});
 
-		if (activeFile) syncNoteToPlayer(this, activeFile);
+		if (activeFile) syncNoteToPreview(this, activeFile);
 		return leaf;
 	}
 
 	/**
-	 * Makes sure a media player leaf exists in the right sidebar, without revealing/focusing it —
-	 * called on every startup (onLayoutReady) so the player is always available for active-note-sync
-	 * to populate and for a user to switch to, without needing to run "Open media player" every
+	 * Makes sure a preview leaf exists in the right sidebar, without revealing/focusing it —
+	 * called on every startup (onLayoutReady) so the preview is always available for active-note-sync
+	 * to populate and for a user to switch to, without needing to run "Open preview" every
 	 * session. A no-op once a leaf already exists (e.g. Obsidian's own layout restore already
-	 * brought one back, or this already ran earlier this session) — see activateMediaPlayerView's
+	 * brought one back, or this already ran earlier this session) — see activatePreviewView's
 	 * comment above for why ensureSideLeaf specifically, not getRightLeaf, matters here.
 	 *
 	 * With both active and reveal false, Obsidian's own ensureSideLeaf implementation skips ever
 	 * calling loadIfDeferred() on the leaf it finds-or-creates, so force that here.
 	 */
-	private async ensureMediaPlayerLeaf(): Promise<WorkspaceLeaf | null> {
-		const leaf = await this.app.workspace.ensureSideLeaf(MEDIA_PLAYER_VIEW_TYPE, 'right', {
+	private async ensurePreviewLeaf(): Promise<WorkspaceLeaf | null> {
+		const leaf = await this.app.workspace.ensureSideLeaf(PREVIEW_VIEW_TYPE, 'right', {
 			active: false,
 			reveal: false,
 		});
@@ -300,18 +344,18 @@ export default class DownlinkPlugin extends Plugin {
 		// first, then restores the real one. A leaf caught mid-rebuild reports "empty", which
 		// both hides it from ensureSideLeaf's getLeavesOfType() lookup and defeats its internal
 		// type check, so the state has to be (re)applied explicitly.
-		if (leaf.view.getViewType() !== MEDIA_PLAYER_VIEW_TYPE) {
-			await leaf.setViewState({ type: MEDIA_PLAYER_VIEW_TYPE, active: false });
+		if (leaf.view.getViewType() !== PREVIEW_VIEW_TYPE) {
+			await leaf.setViewState({ type: PREVIEW_VIEW_TYPE, active: false });
 		}
 
 		// Still not ours: this leaf is a dead blank pane, and ensureSideLeaf only ever returns
 		// either an existing leaf of our type or one it just created — so this is one we created.
 		// Detach it rather than leaving it behind as a stray "New tab" in the sidebar, which is
 		// the exact symptom this whole path exists to avoid.
-		if (leaf.view.getViewType() !== MEDIA_PLAYER_VIEW_TYPE) {
+		if (leaf.view.getViewType() !== PREVIEW_VIEW_TYPE) {
 			leaf.detach();
 			throw new Error(
-				`media player leaf ended up showing "${leaf.view.getViewType()}" instead of "${MEDIA_PLAYER_VIEW_TYPE}"`,
+				`preview leaf ended up showing "${leaf.view.getViewType()}" instead of "${PREVIEW_VIEW_TYPE}"`,
 			);
 		}
 
@@ -319,34 +363,34 @@ export default class DownlinkPlugin extends Plugin {
 	}
 
 	/**
-	 * ensureMediaPlayerLeaf() alone leaves a freshly-created (or freshly-restored) leaf empty:
+	 * ensurePreviewLeaf() alone leaves a freshly-created (or freshly-restored) leaf empty:
 	 * the view's loaded episode/channel is in-memory only, never persisted, and active-note-sync
 	 * only syncs in response to a 'file-open' event — which doesn't fire here, since whatever
 	 * note was already active when Obsidian launched opened before this leaf existed to receive
 	 * it. So on startup specifically, sync explicitly to whatever's already active.
 	 *
-	 * Wrapped in try/catch because this is invoked as `void this.initMediaPlayerLeaf()` from
+	 * Wrapped in try/catch because this is invoked as `void this.initPreviewLeaf()` from
 	 * onLayoutReady — an unhandled rejection there is silently swallowed (never surfaced to the
 	 * console in a way that's easy to notice), which previously let leaf-creation failures go
 	 * completely undiagnosed. Surface it loudly instead: a failure here is exactly the kind of
 	 * thing that leaves a leaf half-created (e.g. Obsidian backfilling a blank pane) with no
 	 * trace of why.
 	 */
-	private async initMediaPlayerLeaf(): Promise<void> {
+	private async initPreviewLeaf(): Promise<void> {
 		try {
-			await this.ensureMediaPlayerLeaf();
+			await this.ensurePreviewLeaf();
 			const activeFile = this.app.workspace.getActiveFile();
-			if (activeFile) syncNoteToPlayer(this, activeFile);
+			if (activeFile) syncNoteToPreview(this, activeFile);
 		} catch (err) {
-			console.error('[Downlink] Failed to initialize the media player leaf on startup:', err);
-			new Notice('Downlink: failed to set up the media player. See console for details.');
+			console.error('[Downlink] Failed to initialize the preview leaf on startup:', err);
+			new Notice('Downlink: failed to set up the preview panel. See console for details.');
 		}
 	}
 
 	private async loadTestEpisode(episode: PodcastEpisode, channelImageUrl?: string): Promise<void> {
-		const leaf = await this.activateMediaPlayerView();
+		const leaf = await this.activatePreviewView();
 		const view = leaf?.view;
-		if (view instanceof MediaPlayerView) {
+		if (view instanceof PreviewView) {
 			view.loadEpisode(episode, { channelImageUrl });
 		}
 	}

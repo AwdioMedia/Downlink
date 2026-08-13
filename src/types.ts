@@ -192,8 +192,14 @@ export type DownlinkContentType =
 	| 'podcast-episode'
 	| 'youtube-video'
 	| 'podcast-show'
+	/** A podcast network's own note, standing for the folder that holds its shows. */
+	| 'podcast-network'
 	| 'youtube-channel'
-	| 'youtube-playlist';
+	/** A single playlist — an ordinary note in the channel's `Playlists` folder. */
+	| 'youtube-playlist'
+	/** Plural, and a different thing: the `Playlists` folder's own note, one per channel, standing
+	 *  for the whole set the way YouTube's Playlists tab does. */
+	| 'youtube-playlists';
 
 export interface DownlinkManifestEntry {
 	/** UUID written into the note's `downlink-id` frontmatter field; the entry's key in DownlinkManifest. */
@@ -228,8 +234,8 @@ export interface DownlinkManifestEntry {
 /** Keyed by downlinkId. */
 export type DownlinkManifest = Record<string, DownlinkManifestEntry>;
 
-// A subscribed feed: the persisted record tying a feed URL to its channel-level note
-// (in the shared channel-notes folder) and its episode folder (one per feed, vault root).
+// A subscribed feed: the persisted record tying a feed URL to its folder (one per feed, vault root)
+// and the channel-level note inside it — see src/feeds/folder-note.ts.
 
 export type DownlinkFeedType = 'podcast' | 'youtube';
 
@@ -239,9 +245,11 @@ export interface DownlinkFeed {
 	feedUrl: string;
 	type: DownlinkFeedType;
 	title: string;
-	/** downlinkId of the channel/show note tracked in the manifest. */
+	/** downlinkId of the channel/show note tracked in the manifest — this feed's folder note,
+	 *  unless the user has moved it out of the folder. */
 	channelNoteDownlinkId: string;
-	/** Vault-relative folder holding this feed's item-level (episode/video) notes. */
+	/** Vault-relative folder holding this feed's item-level (episode/video) notes, and its channel
+	 *  note as `index.md`. */
 	episodeFolderPath: string;
 	lastRefreshedAt?: string;
 	lastRefreshError?: string;

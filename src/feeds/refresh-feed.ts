@@ -31,6 +31,15 @@ import {
 	escapeYouTubeDescription,
 	trackDescriptionDrift,
 } from './description-sync';
+import {
+	ensureAlias,
+	ensureFolderNoteCssClass,
+	FOLDER_NOTE_BASENAME,
+	getFolderNote,
+	removeFolderNoteCssClass,
+} from './folder-note';
+import { feedNetworkPath, networkName, syncPodcastNetworkNote } from './podcast-network';
+import { aliasedWikilink, wikilinkTo } from '../utils/wikilinks';
 import { ensureFolder, sanitizeFileName, uniqueNotePath } from '../utils/vault-paths';
 
 export async function refreshFeed(plugin: DownlinkPlugin, feedId: string): Promise<void> {
@@ -68,9 +77,12 @@ export async function refreshFeed(plugin: DownlinkPlugin, feedId: string): Promi
 		if (feed.type === 'podcast') {
 			const parsed = parsePodcastFeed(xml);
 			items = parsed.episodes;
-			await updateChannelNote(plugin, feed, parsed.podcast);
-			// Keeps the dashboard on the show's current name — see the YouTube branch below.
+			// Keeps the dashboard on the show's current name — see the YouTube branch below. Set before
+			// the two writes underneath, both of which label links with it.
 			feed.title = parsed.podcast.title;
+			// Before the show note, which links to whatever this returns.
+			const networkNote = await syncPodcastNetworkNote(plugin, feedNetworkPath(feed));
+			await updateChannelNote(plugin, feed, parsed.podcast, networkNote);
 		} else {
 			// The Atom feed is only the polling signal here — it's what cheaply answers "are there
 			// new videos?" (and it's the sole source of the per-video entries). Everything written
@@ -143,17 +155,37 @@ export async function refreshFeed(plugin: DownlinkPlugin, feedId: string): Promi
 
 /** Re-synced on every refresh (not just at creation) since fields like `complete`, `block`, and
  *  `new-feed-url` can change over a show's lifetime. */
-async function updateChannelNote(plugin: DownlinkPlugin, feed: DownlinkFeed, podcast: PodcastFeedMetadata): Promise<void> {
-	const channelEntry = plugin.manifestStore.get(feed.channelNoteDownlinkId);
-	const channelFile = channelEntry ? plugin.app.vault.getAbstractFileByPath(channelEntry.path) : undefined;
-	if (!(channelFile instanceof TFile)) return;
+async function updateChannelNote(
+	plugin: DownlinkPlugin,
+	feed: DownlinkFeed,
+	podcast: PodcastFeedMetadata,
+	networkNote: TFile | undefined,
+): Promise<void> {
+	const channelFile = getFolderNote(plugin, feed);
+	if (!channelFile) return;
 
 	await plugin.app.fileManager.processFrontMatter(channelFile, (fm: Record<string, unknown>) => {
+		// Re-asserted on every refresh, not just at creation, so notes that predate the folder-note
+		// layout (and any note a user stripped the class off by accident) pick it up.
+		ensureFolderNoteCssClass(fm);
 		// Live, with its history kept — same reasoning as a YouTube channel's: a show is an ongoing
 		// entity, and shows do rebrand.
 		recordHistory(fm, 'title-history', podcast.title, fm.title, fm.published);
 		fm.title = podcast.title;
+		// Add-only, so a rebranded show stays findable under the name it used to have.
+		ensureAlias(fm, podcast.title);
 		fm['feed-url'] = feed.feedUrl;
+		// A link to the network's own note, not a bare string — the network is a note in the vault, so
+		// this navigates and gives the network note its backlinks. Set-or-delete, because it's derived
+		// from where the show's folder sits rather than stored: move the folder out of a network and the
+		// key goes with it, instead of leaving the note claiming a network it's no longer in. A network
+		// with no note (the user keeps their own `index.md` there) writes nothing rather than falling
+		// back to a bare name — one property holding two shapes is worse in Bases than a missing one.
+		setOrDelete(
+			fm,
+			'network',
+			networkNote ? aliasedWikilink(plugin, networkNote, channelFile.path, networkName(feedNetworkPath(feed))) : undefined,
+		);
 		if (podcast.namespaces.length > 0) fm.namespaces = podcast.namespaces;
 		if (podcast.atomLink) fm['atom-link'] = podcast.atomLink;
 		if (podcast.itunesTitle) fm['itunes-title'] = podcast.itunesTitle;
@@ -244,8 +276,13 @@ async function withVideoDetails(
 }
 
 /**
- * Mirrors the channel's own playlists into notes, one per playlist, under a `Playlists` subfolder of
+ * Mirrors the channel's own playlists into notes, one per playlist, in a `Playlists` subfolder of
  * the feed's item folder.
+ *
+ * That folder gets a folder note of its own (`Playlists/index.md`, see syncPlaylistsFolderNote) —
+ * the channel's playlists hub, the way YouTube's Playlists tab is one page for the whole set. The
+ * playlists themselves are ordinary notes in it, exactly as episodes are ordinary notes in a feed's
+ * folder.
  *
  * Membership lives in the playlist note's frontmatter, not its body: it's mutable, and the body is
  * the user's once written (see CLAUDE.md's Note Content Safety). Putting the links here rather than
@@ -283,6 +320,9 @@ async function syncPlaylists(
 				.map((entry) => [entry.sourceId, entry]),
 		);
 
+		/** Where each playlist's note ended up, for the hub note's own list of them. */
+		const playlistPaths: string[] = [];
+
 		for (const playlist of playlists) {
 			const existing = plugin.manifestStore
 				.getByFeedUrl(feed.feedUrl)
@@ -291,7 +331,7 @@ async function syncPlaylists(
 			const tracked = existing ? plugin.app.vault.getAbstractFileByPath(existing.path) : null;
 			let file: TFile;
 			if (tracked instanceof TFile) {
-				file = tracked;
+				file = await flattenPlaylistNote(plugin, folderPath, tracked);
 			} else {
 				const notePath = uniqueNotePath(vault, `${folderPath}/${sanitizeFileName(playlist.title)}`);
 				// Description under its own H1, matching video notes. Written once, at creation.
@@ -307,6 +347,7 @@ async function syncPlaylists(
 					feedUrl: feed.feedUrl,
 				});
 			}
+			playlistPaths.push(file.path);
 
 			// The playlist's own count is the cheap change detector: re-enumerating every playlist on
 			// every refresh would be one call per 50 entries, per playlist, forever. An equal count
@@ -324,12 +365,20 @@ async function syncPlaylists(
 				: undefined;
 
 			await plugin.app.fileManager.processFrontMatter(file, (fm: Record<string, unknown>) => {
+				// A playlist is an ordinary note, not a folder note — reclaimed from the build that
+				// briefly gave each one a folder. Its own filename is the playlist's name, so unlike a
+				// folder note it needs no alias to be searchable.
+				removeFolderNoteCssClass(fm);
 				fm.title = playlist.title;
 				fm['playlist-id'] = playlist.playlistId;
 				fm['playlist-url'] = `https://www.youtube.com/playlist?list=${playlist.playlistId}`;
 				if (playlist.publishedAt) fm.published = playlist.publishedAt;
 				if (playlist.imageUrl) fm['image-url'] = playlist.imageUrl;
 				setOrDelete(fm, 'item-count', playlist.itemCount);
+				// Named like a video's `is-short`: a yes/no fact about what the thing is, which reads and
+				// filters better in Bases than YouTube's three-valued status string. Set-or-delete, so a
+				// playlist that stops being a podcast stops claiming to be one.
+				setOrDelete(fm, 'is-podcast', playlist.isPodcast);
 
 				const channelLink = channelNoteLink(plugin, feed, file.path);
 				if (channelLink) fm.channel = channelLink;
@@ -338,17 +387,97 @@ async function syncPlaylists(
 				if (videoLinks) fm.videos = videoLinks;
 			});
 		}
+
+		await syncPlaylistsFolderNote(plugin, feed, folderPath, playlistPaths);
 	} catch (error) {
 		console.error('[Downlink] Failed to sync playlists:', error);
 	}
 }
 
-/** Shortest wikilink form that still resolves from `sourcePath`, or undefined if the target is gone. */
-function wikilinkTo(plugin: DownlinkPlugin, targetPath: string, sourcePath: string): string | undefined {
-	const target = plugin.app.vault.getAbstractFileByPath(targetPath);
-	if (!(target instanceof TFile)) return undefined;
-	return `[[${plugin.app.metadataCache.fileToLinktext(target, sourcePath, true)}]]`;
+/**
+ * Undoes the shape a brief earlier build gave playlists — a folder each, holding an `index.md` —
+ * putting the note back as a flat `Playlists/<title>.md`. Returns the note wherever it ends up.
+ *
+ * Done here rather than as a startup migration because this is the one pass that already enumerates
+ * every playlist, and a playlist note only matters when its feed refreshes. A note already flat
+ * costs one string comparison; the move happens once.
+ *
+ * Only the exact shape that build created is undone — an `index.md` whose folder sits directly in
+ * this feed's `Playlists` folder. A note the user has filed somewhere of their own is left alone,
+ * and the folder is removed only if nothing else ended up in it.
+ */
+async function flattenPlaylistNote(plugin: DownlinkPlugin, playlistsFolder: string, file: TFile): Promise<TFile> {
+	const folder = file.parent;
+	if (folder?.path === playlistsFolder) return file;
+	if (!folder || folder.parent?.path !== playlistsFolder) return file;
+	if (file.basename !== FOLDER_NOTE_BASENAME) return file;
+
+	const { vault, fileManager } = plugin.app;
+	// The folder was named for the playlist, so it carries the name the note should go back to.
+	const target = uniqueNotePath(vault, `${playlistsFolder}/${folder.name}`);
+	// renameFile, not vault.rename: it rewrites every wikilink pointing at this note, including
+	// anything the user wrote by hand. The manifest follows via main.ts's 'rename' handler.
+	await fileManager.renameFile(file, target);
+
+	if (folder.children.length === 0) await fileManager.trashFile(folder);
+	return file;
 }
+
+/**
+ * The `Playlists` folder's own note — one per channel, standing for the whole set the way YouTube's
+ * Playlists tab does, and the folder note that makes clicking the folder open something.
+ *
+ * Written after the playlists themselves so `playlists` can link to notes created this cycle. The
+ * list is the point of the note: it's what a future playlists view reads, and it gives every
+ * playlist note a backlink to the hub without putting a key on each one.
+ */
+async function syncPlaylistsFolderNote(
+	plugin: DownlinkPlugin,
+	feed: DownlinkFeed,
+	folderPath: string,
+	playlistPaths: string[],
+): Promise<void> {
+	const { vault } = plugin.app;
+	const notePath = `${folderPath}/${FOLDER_NOTE_BASENAME}.md`;
+
+	const existing = plugin.manifestStore
+		.getByFeedUrl(feed.feedUrl)
+		.find((entry) => entry.contentType === 'youtube-playlists');
+	const tracked = existing ? vault.getAbstractFileByPath(existing.path) : null;
+
+	let file: TFile;
+	if (tracked instanceof TFile) {
+		file = tracked;
+	} else {
+		// Something already at that path which Downlink isn't tracking is the user's — an `index.md`
+		// they wrote themselves. Leave it be rather than stamping an id into it or throwing on create.
+		if (vault.getAbstractFileByPath(notePath)) return;
+
+		file = await vault.create(notePath, '');
+		await assignDownlinkId(plugin.app, plugin.manifestStore, file, {
+			contentType: 'youtube-playlists',
+			sourceId: `${feed.feedUrl}#playlists`,
+			feedUrl: feed.feedUrl,
+		});
+	}
+
+	await plugin.app.fileManager.processFrontMatter(file, (fm: Record<string, unknown>) => {
+		ensureFolderNoteCssClass(fm);
+		// Named for the folder it stands for, so the tab reads like the folder. The alias is what
+		// makes it findable at all — the file is called `index`, and every channel has one.
+		fm.title = 'Playlists';
+		ensureAlias(fm, `${feed.title} playlists`);
+		fm['playlist-count'] = playlistPaths.length;
+
+		const channelLink = channelNoteLink(plugin, feed, file.path);
+		if (channelLink) fm.channel = channelLink;
+
+		fm.playlists = playlistPaths
+			.map((path) => wikilinkTo(plugin, path, file.path))
+			.filter((link): link is string => link !== undefined);
+	});
+}
+
 
 /** Writes the sortable seconds and the readable timecode together, so the two can't drift apart. */
 function writeDuration(fm: Record<string, unknown>, durationSeconds: number | undefined): void {
@@ -362,11 +491,12 @@ function writeDuration(fm: Record<string, unknown>, durationSeconds: number | un
  *  from the Data API (the Atom feed carries none of it) — see fetchYouTubeChannelMetadata. Counts
  *  in particular are the reason this can't be a create-once write: they change constantly. */
 async function updateYouTubeChannelNote(plugin: DownlinkPlugin, feed: DownlinkFeed, channel: YouTubeChannelMetadata): Promise<void> {
-	const channelEntry = plugin.manifestStore.get(feed.channelNoteDownlinkId);
-	const channelFile = channelEntry ? plugin.app.vault.getAbstractFileByPath(channelEntry.path) : undefined;
-	if (!(channelFile instanceof TFile)) return;
+	const channelFile = getFolderNote(plugin, feed);
+	if (!channelFile) return;
 
 	await plugin.app.fileManager.processFrontMatter(channelFile, (fm: Record<string, unknown>) => {
+		// See updateChannelNote above for why this is re-asserted rather than written once.
+		ensureFolderNoteCssClass(fm);
 		// Unlike an item's title, a channel's stays live. A channel is an ongoing entity rather than a
 		// published artifact, and its handle in particular has to be current — the old one stops
 		// resolving as a URL the moment it's changed, so a stale value is actively broken rather than
@@ -374,6 +504,8 @@ async function updateYouTubeChannelNote(plugin: DownlinkPlugin, feed: DownlinkFe
 		// churn. What each one used to be is kept alongside.
 		recordHistory(fm, 'title-history', channel.title, fm.title, fm.created ?? channel.createdAt);
 		fm.title = channel.title;
+		// See updateChannelNote — a renamed channel keeps resolving under its former name.
+		ensureAlias(fm, channel.title);
 		fm['feed-url'] = feed.feedUrl;
 		if (channel.channelUrl) fm['channel-url'] = channel.channelUrl;
 		// The one identifier that survives every rename — a channel can change its title and handle
@@ -587,13 +719,14 @@ async function updateItemNoteFrontmatter(
  * in the vault, the full path when another note shares that name. Returns undefined when the
  * channel note can't be resolved (deleted, or its manifest entry is gone), so a refresh leaves any
  * existing link alone rather than replacing it with a broken one.
+ *
+ * Aliased to the feed's title — see aliasedWikilink for why every link to a folder note has to be.
  */
 function channelNoteLink(plugin: DownlinkPlugin, feed: DownlinkFeed, itemNotePath: string): string | undefined {
-	const channelEntry = plugin.manifestStore.get(feed.channelNoteDownlinkId);
-	const channelFile = channelEntry ? plugin.app.vault.getAbstractFileByPath(channelEntry.path) : undefined;
-	if (!(channelFile instanceof TFile)) return undefined;
+	const channelFile = getFolderNote(plugin, feed);
+	if (!channelFile) return undefined;
 
-	return `[[${plugin.app.metadataCache.fileToLinktext(channelFile, itemNotePath, true)}]]`;
+	return aliasedWikilink(plugin, channelFile, itemNotePath, feed.title);
 }
 
 function applyItemFrontmatter(

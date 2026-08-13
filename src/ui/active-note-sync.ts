@@ -1,36 +1,36 @@
-// Keeps the sidebar player passively in sync with whatever Downlink-tracked note is active:
-// podcast/YouTube episodes load into the player, podcast-show/youtube-channel notes render a
-// non-playable info card. Never forces the sidebar open — if it's closed, this no-ops, so
-// browsing unrelated notes never pops a panel open uninvited.
+// Keeps the Preview sidebar passively in sync with whatever Downlink-tracked note is active:
+// podcast/YouTube episodes load into the player, shows/channels/playlists render a non-playable
+// info card. Never forces the sidebar open — if it's closed, this no-ops, so browsing unrelated
+// notes never pops a panel open uninvited.
 
 import { CachedMetadata, TFile } from 'obsidian';
 import DownlinkPlugin from '../main';
 import { DownlinkFeed } from '../types';
-import { MediaPlayerView, MEDIA_PLAYER_VIEW_TYPE, PlayerMetaRow } from './media-player-view';
+import { PreviewCardDisplay, PreviewActionLink, PreviewMetaRow, PreviewView, PREVIEW_VIEW_TYPE } from './preview-view';
 import { formatDuration } from '../utils/duration';
 
 export function registerActiveNoteSync(plugin: DownlinkPlugin): void {
 	plugin.registerEvent(
 		plugin.app.workspace.on('file-open', (file) => {
-			if (file) syncNoteToPlayer(plugin, file);
+			if (file) syncNoteToPreview(plugin, file);
 		}),
 	);
 }
 
 /**
- * Syncs the sidebar player to a specific note. Exported so callers that reveal/create the
- * player leaf outside of a 'file-open' event (e.g. the "Open media player" command, run while
+ * Syncs the Preview sidebar to a specific note. Exported so callers that reveal/create the
+ * preview leaf outside of a 'file-open' event (e.g. the "Open preview" command, run while
  * a Downlink note is already active) can sync it to whatever's already open — revealing a leaf
  * doesn't itself fire 'file-open', so without this the freshly-opened view just sits empty
  * until the next navigation.
  */
-export function syncNoteToPlayer(plugin: DownlinkPlugin, file: TFile): void {
+export function syncNoteToPreview(plugin: DownlinkPlugin, file: TFile): void {
 	const entry = plugin.manifestStore.getByPath(file.path);
 	if (!entry) return;
 
-	const [leaf] = plugin.app.workspace.getLeavesOfType(MEDIA_PLAYER_VIEW_TYPE);
+	const [leaf] = plugin.app.workspace.getLeavesOfType(PREVIEW_VIEW_TYPE);
 	const view = leaf?.view;
-	if (!(view instanceof MediaPlayerView)) return;
+	if (!(view instanceof PreviewView)) return;
 
 	const cache = plugin.app.metadataCache.getFileCache(file);
 	const fm = cache?.frontmatter;
@@ -62,12 +62,18 @@ export function syncNoteToPlayer(plugin: DownlinkPlugin, file: TFile): void {
 			break;
 		}
 		case 'youtube-video': {
+			const feed = plugin.feedRegistry.getByFeedUrl(entry.feedUrl);
 			view.loadYouTubeVideo(
 				{
 					videoId: entry.sourceId,
 					title: String(fm.title ?? file.basename),
 				},
 				{
+					// The channel note's `image-url` is its avatar (see the youtube-channel case below),
+					// read the same way an episode reads its show's cover — off the channel note rather
+					// than the video's own frontmatter, so one refresh updating the avatar updates it
+					// everywhere instead of leaving thousands of video notes holding a stale URL.
+					channelImageUrl: feed ? getChannelFrontmatterField(plugin, feed, 'image-url') : undefined,
 					rows: youTubeVideoRows(fm, file.path),
 					notes: {
 						markdown: readBodySection(plugin, file, cache, DESCRIPTION_HEADING),
@@ -79,27 +85,128 @@ export function syncNoteToPlayer(plugin: DownlinkPlugin, file: TFile): void {
 			break;
 		}
 		case 'podcast-show': {
-			view.showChannelInfo({
+			view.showInfoCard({
 				title: String(fm.title ?? file.basename),
-				imageUrl: fm['image-url'] as string | undefined,
+				artwork: [{ url: fm['image-url'] as string | undefined, label: 'Cover' }],
 				description: fm.description as string | undefined,
 				rows: podcastShowRows(fm),
+				actions: fundingActions(fm),
 			});
 			break;
 		}
 		case 'youtube-channel': {
-			view.showChannelInfo({
+			view.showInfoCard(youTubeChannelCard(fm, file));
+			break;
+		}
+		case 'youtube-playlists': {
+			// The hub note stands for the whole set the way YouTube's Playlists tab does, and carries no
+			// identity of its own — no image, no description, just a count and a list of links. So the
+			// card it shows is the channel's, read off the channel note, with the one fact this note
+			// actually owns pushed to the top of the rows.
+			const feed = plugin.feedRegistry.getByFeedUrl(entry.feedUrl);
+			const channelFm = feed ? getChannelFrontmatter(plugin, feed) : undefined;
+			const card = channelFm
+				? youTubeChannelCard(channelFm, file)
+				: // No channel note to borrow from (it was deleted, or this feed predates one). The hub's
+					// own title and count still make a card worth showing — better than leaving the panel
+					// on whatever note the user was looking at before.
+					{ title: String(fm.title ?? file.basename) };
+			view.showInfoCard({
+				...card,
+				rows: [...playlistsHubRows(fm), ...(card.rows ?? [])],
+			});
+			break;
+		}
+		case 'youtube-playlist': {
+			const feed = plugin.feedRegistry.getByFeedUrl(entry.feedUrl);
+			view.showInfoCard({
 				title: String(fm.title ?? file.basename),
-				imageUrl: fm['image-url'] as string | undefined,
-				avatar: true,
-				subtitle: fm.handle as string | undefined,
-				subtitleUrl: fm['channel-url'] as string | undefined,
-				description: fm.description as string | undefined,
-				rows: youTubeChannelRows(fm),
+				artwork: [
+					// Two levels, read the way YouTube's own playlist page reads: the playlist's cover is
+					// the image, and the avatar of the channel that owns it sits beside the details as the
+					// "by CyanVoxel" line does there.
+					{
+						url: feed ? getChannelFrontmatterField(plugin, feed, 'image-url') : undefined,
+						label: 'Channel',
+						shape: 'round',
+					},
+					// A playlist's cover is one of its videos' thumbnails, so it's 16:9 — cropped square
+					// like a podcast cover it would lose the sides of the frame.
+					{ url: fm['image-url'] as string | undefined, label: 'Cover', shape: 'wide' },
+				],
+				rows: playlistRows(fm, file.path),
+				actions: playlistActions(fm),
+				notes: {
+					markdown: readBodySection(plugin, file, cache, DESCRIPTION_HEADING),
+					sourcePath: file.path,
+					label: 'Description',
+				},
 			});
 			break;
 		}
 	}
+}
+
+/**
+ * The card for a YouTube channel note's own frontmatter — avatar, @handle, description and counts.
+ *
+ * Takes the frontmatter rather than reading it, because the playlists hub renders this same card
+ * from a *different* note's frontmatter: the channel's. `file` is only the fallback for a title, so
+ * it's the active note either way.
+ */
+function youTubeChannelCard(fm: Record<string, unknown>, file: TFile): PreviewCardDisplay {
+	return {
+		title: text(fm.title) ?? file.basename,
+		artwork: [{ url: fm['image-url'] as string | undefined, label: 'Avatar', shape: 'round' }],
+		subtitle: fm.handle as string | undefined,
+		subtitleUrl: fm['channel-url'] as string | undefined,
+		description: fm.description as string | undefined,
+		rows: youTubeChannelRows(fm),
+	};
+}
+
+/** The one fact the playlists hub note owns: how many playlists the channel has. */
+function playlistsHubRows(fm: Record<string, unknown>): PreviewMetaRow[] {
+	const rows: PreviewMetaRow[] = [];
+	pushRow(rows, 'Playlists', formatCount(fm['playlist-count']));
+	return rows;
+}
+
+/**
+ * A single playlist's detail rows, ranked as YouTube's own playlist page ranks them: whose it is,
+ * how long it is, when it started.
+ *
+ * `item-count` is the playlist's true length, while `videos` holds only the entries that exist as
+ * notes in the vault — a playlist spans a channel's whole history while the feed exposes ~15 videos,
+ * so the two routinely differ. The second row appears only when they do: it's there to make the gap
+ * visible rather than to state twice over that a fully-tracked playlist is fully tracked.
+ */
+function playlistRows(fm: Record<string, unknown>, sourcePath: string): PreviewMetaRow[] {
+	const rows: PreviewMetaRow[] = [];
+
+	const channel = wikilinkRow('Channel', fm.channel, sourcePath);
+	if (channel) rows.push(channel);
+
+	// Only when it is one. "Type: Playlist" on a playlist card is a row that never varies, and the
+	// absence of the row is already the answer.
+	if (fm['is-podcast'] === true) pushRow(rows, 'Type', 'Podcast');
+
+	pushRow(rows, 'Videos', formatCount(fm['item-count']));
+
+	const tracked = Array.isArray(fm.videos) ? fm.videos.length : undefined;
+	if (tracked !== undefined && tracked !== fm['item-count']) pushRow(rows, 'In vault', formatCount(tracked));
+
+	pushRow(rows, 'Created', formatDate(fm.published));
+	pushRow(rows, 'Playlist ID', text(fm['playlist-id']));
+
+	return rows;
+}
+
+/** YouTube's "Play all", as a link out — the playlist itself can't be played in the panel, since the
+ *  vault holds notes about its videos rather than the videos. */
+function playlistActions(fm: Record<string, unknown>): PreviewActionLink[] {
+	const url = externalUrl(fm['playlist-url']);
+	return url ? [{ label: 'Play all on YouTube', url, icon: 'youtube' }] : [];
 }
 
 /**
@@ -111,8 +218,8 @@ export function syncNoteToPlayer(plugin: DownlinkPlugin, file: TFile): void {
  * and not a sign of a failed parse. `sourcePath` is the episode note's own path, needed to resolve
  * the show wikilink the same way Obsidian would resolve it from inside that note.
  */
-function episodeRows(fm: Record<string, unknown>, sourcePath: string): PlayerMetaRow[] {
-	const rows: PlayerMetaRow[] = [];
+function episodeRows(fm: Record<string, unknown>, sourcePath: string): PreviewMetaRow[] {
+	const rows: PreviewMetaRow[] = [];
 
 	// refresh-feed.ts writes `podcast` as a wikilink to the show note, so this row can be a real
 	// link back to the channel rather than a repeat of its name.
@@ -140,8 +247,8 @@ function episodeRows(fm: Record<string, unknown>, sourcePath: string): PlayerMet
  * note's totals carry that story instead. Length comes from the Data API, so it appears only after
  * a refresh has run with a key linked, and never for a live or upcoming broadcast.
  */
-function youTubeVideoRows(fm: Record<string, unknown>, sourcePath: string): PlayerMetaRow[] {
-	const rows: PlayerMetaRow[] = [];
+function youTubeVideoRows(fm: Record<string, unknown>, sourcePath: string): PreviewMetaRow[] {
+	const rows: PreviewMetaRow[] = [];
 
 	// refresh-feed.ts writes `channel` as a wikilink to the channel note — the video's counterpart to
 	// an episode's `podcast` key, named for its own medium so a Bases column reads naturally.
@@ -226,7 +333,7 @@ async function readBodySection(
  * the user's note and may have been hand-edited to a bare show name, which is worth showing even
  * though there's nothing to navigate to.
  */
-function wikilinkRow(label: string, value: unknown, sourcePath: string): PlayerMetaRow | undefined {
+function wikilinkRow(label: string, value: unknown, sourcePath: string): PreviewMetaRow | undefined {
 	const raw = text(value)?.trim();
 	if (!raw) return undefined;
 
@@ -242,13 +349,73 @@ function wikilinkRow(label: string, value: unknown, sourcePath: string): PlayerM
 	return { label, value: alias?.trim() || target, link: { target, sourcePath } };
 }
 
-function podcastShowRows(fm: Record<string, unknown>): PlayerMetaRow[] {
-	const rows: PlayerMetaRow[] = [];
+function podcastShowRows(fm: Record<string, unknown>): PreviewMetaRow[] {
+	const rows: PreviewMetaRow[] = [];
 	pushRow(rows, 'Author', text(fm.author));
 	pushRow(rows, 'Categories', Array.isArray(fm.categories) ? fm.categories.join(', ') : undefined);
 	if (typeof fm.explicit === 'boolean') pushRow(rows, 'Rating', fm.explicit ? 'Explicit' : 'Clean');
 	pushRow(rows, 'Type', text(fm.type));
 	return rows;
+}
+
+/**
+ * What a `<podcast:funding>` element with no text of its own is labelled. The tag's text is optional
+ * in the spec and plenty of feeds ship the bare URL, but a button has to say something — and the
+ * generic phrasing is the honest one, since without the publisher's words there's nothing to
+ * distinguish one funding target from another.
+ */
+const FUNDING_FALLBACK_LABEL = 'Support this podcast';
+
+/**
+ * A "Support" button per `<podcast:funding>` target on the show.
+ *
+ * The tag is repeatable — a show can list Patreon, a merch store and a one-off fundraiser at once —
+ * so this renders every entry rather than only the first. refresh-feed.ts stores them as two
+ * index-aligned Lists (`funding-url` / `funding-text`), so the label is read from the matching
+ * position, and a missing or empty one (which is what an untexted element is written as) falls back.
+ *
+ * Surfacing the tag at all is a Podcast Standards Project certification requirement, not just a
+ * nicety: a feed's funding link is meant to reach the listener, and until now it only reached the
+ * note's frontmatter.
+ */
+function fundingActions(fm: Record<string, unknown>): PreviewActionLink[] {
+	const urls = frontmatterList(fm['funding-url']);
+	const labels = frontmatterList(fm['funding-text']);
+
+	const actions: PreviewActionLink[] = [];
+	for (let i = 0; i < urls.length; i++) {
+		const url = externalUrl(urls[i]);
+		if (!url) continue;
+		actions.push({ label: text(labels[i]) ?? FUNDING_FALLBACK_LABEL, url, icon: 'hand-coins' });
+	}
+	return actions;
+}
+
+/** Reads a key Downlink writes as a List, tolerating the scalar a hand-edit (or Obsidian's property
+ *  editor, which will collapse a one-item list) can leave behind. */
+function frontmatterList(value: unknown): unknown[] {
+	if (Array.isArray(value)) return value;
+	return value === undefined || value === null ? [] : [value];
+}
+
+/**
+ * Passes through http(s) URLs only.
+ *
+ * A funding target is a URL a stranger published in an XML file, and it goes straight into an href
+ * in a renderer with Node integration — a `javascript:` or `file:` scheme there is a real hazard,
+ * not a theoretical one. Anything that doesn't parse, or parses to another scheme, renders no button
+ * rather than a button that does something unexpected.
+ */
+function externalUrl(value: unknown): string | undefined {
+	const raw = text(value)?.trim();
+	if (!raw) return undefined;
+
+	try {
+		const { protocol } = new URL(raw);
+		return protocol === 'http:' || protocol === 'https:' ? raw : undefined;
+	} catch {
+		return undefined;
+	}
 }
 
 /**
@@ -259,8 +426,8 @@ function podcastShowRows(fm: Record<string, unknown>): PlayerMetaRow[] {
  * Any row whose frontmatter key is absent is simply skipped — a channel note ingested before the
  * Data API became mandatory has none of these keys until its next refresh writes them.
  */
-function youTubeChannelRows(fm: Record<string, unknown>): PlayerMetaRow[] {
-	const rows: PlayerMetaRow[] = [];
+function youTubeChannelRows(fm: Record<string, unknown>): PreviewMetaRow[] {
+	const rows: PreviewMetaRow[] = [];
 	pushRow(rows, 'Country', formatCountry(fm.country));
 	pushRow(rows, 'Created', formatDate(fm.created));
 	pushRow(
@@ -276,7 +443,7 @@ function youTubeChannelRows(fm: Record<string, unknown>): PlayerMetaRow[] {
 	return rows;
 }
 
-function pushRow(rows: PlayerMetaRow[], label: string, value: string | undefined): void {
+function pushRow(rows: PreviewMetaRow[], label: string, value: string | undefined): void {
 	if (value) rows.push({ label, value });
 }
 
@@ -354,13 +521,18 @@ function capitalize(value: string | undefined): string | undefined {
 	return value.charAt(0).toUpperCase() + value.slice(1);
 }
 
-function getChannelFrontmatterField(plugin: DownlinkPlugin, feed: DownlinkFeed, key: string): string | undefined {
+/** The feed's channel/show note's frontmatter — what an item note borrows from the note that owns it
+ *  (a show's cover, a channel's avatar), and what the playlists hub builds its whole card out of. */
+function getChannelFrontmatter(plugin: DownlinkPlugin, feed: DownlinkFeed): Record<string, unknown> | undefined {
 	const channelEntry = plugin.manifestStore.get(feed.channelNoteDownlinkId);
 	const channelFile = channelEntry ? plugin.app.vault.getAbstractFileByPath(channelEntry.path) : undefined;
 	if (!(channelFile instanceof TFile)) return undefined;
 
-	const value = plugin.app.metadataCache.getFileCache(channelFile)?.frontmatter?.[key] as unknown;
-	return typeof value === 'string' ? value : undefined;
+	return plugin.app.metadataCache.getFileCache(channelFile)?.frontmatter;
+}
+
+function getChannelFrontmatterField(plugin: DownlinkPlugin, feed: DownlinkFeed, key: string): string | undefined {
+	return text(getChannelFrontmatter(plugin, feed)?.[key]);
 }
 
 /** Reads the index-aligned alternate-enclosure-type/-url Lists back into structured pairs

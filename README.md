@@ -25,6 +25,50 @@ Downlink transforms RSS feeds (podcasts, YouTube, blogs, etc.) into a local know
 - bring your own API key
 - choose to include shorts
 
+# Open Podcasting
+Downlink is built for the open podcast ecosystem: an RSS URL is all it ever needs, no account is
+required, and nothing about your listening leaves your machine.
+
+## PSP Certification
+The [Podcast Standards Project](https://podstandards.org) certifies apps that prioritize open
+podcasting. Its
+[requirements for podcast listening apps](https://github.com/Podcast-Standards-Project/Certification)
+are two Podcasting 2.0 elements:
+
+| Requirement | Status |
+| --- | --- |
+| `<podcast:funding>` | **Supported** |
+| `<podcast:transcript>` | Parsed; display in progress |
+
+**`<podcast:funding>`** — parsed from the feed, written to the show note as `funding-url` and
+`funding-text`, and rendered as a Support button per funding target in the Downlink panel. The tag
+is repeatable, so a show listing a membership, a merch store, and a one-off fundraiser gets all
+three, and a target whose text the publisher left empty still gets a labelled button rather than a
+bare URL. Creator funding links reach the listener the way the publisher wrote them.
+
+**`<podcast:transcript>`** — parsed today, including the `url`, `type`, `language`, and `rel`
+attributes, so multiple transcripts and multiple languages per episode are all captured. Surfacing
+them in episode notes and the Downlink panel is the remaining work, tracked in
+[ROADMAP.md](./ROADMAP.md). We'll apply for certification once it ships.
+
+## Beyond the requirements
+Not certification criteria — just how Downlink is built:
+
+- **No telemetry.** No tracking, no analytics, no reporting to any server we run. The only outbound
+  requests are the feeds you subscribe to and the optional APIs you supply your own keys for.
+- **Your data stays yours.** Every episode becomes a plain Markdown file with YAML frontmatter in
+  your own vault. Uninstall Downlink and your archive is still there, still readable, still yours.
+- **No lock-in and no gatekeeping.** Any valid RSS URL works. There's no directory to be listed in,
+  no approval, and no catalog we curate.
+- **Publisher intent is recorded, not overridden.** `<podcast:locked>`, `<itunes:block>`,
+  `<itunes:complete>`, `<podcast:guid>`, and `<itunes:new-feed-url>` are all ingested and surfaced
+  rather than quietly ignored.
+- **Podcasting 2.0 throughout.** `<podcast:alternateEnclosure>` drives HLS playback,
+  `<podcast:chapters>` and `<podcast:podroll>` are parsed, and namespaces declared by the feed are
+  recorded on the show note.
+- **Your keys, your keychain.** API keys live in Obsidian's encrypted keychain, never in a synced
+  config file, and are read at the moment of use so revoking one takes effect immediately.
+
 # 2 Audience
 Create a local repository of content metadata.
 
@@ -141,26 +185,14 @@ We lurk and occasionally post on [r/ObsidianMD](https://www.reddit.com/r/Obsidia
 Follow us: [u/down-link](https://www.reddit.com/user/down-link/)
 
 # Road Map
-## Planned
-### Podcasting
-- `<podcast:podping>`
-  - notify users when a podcast goes live
-  - incorporate into Dashboard>Health 
-### Video
-- Twitch
-- Vimeo
-- PeerTube
-### Business
-- finance industry press releases
-- stock tickers
-### Law & Policy
-- Federal Register
-### Academia
-- academic journals
-### Journalism & Blogs
-- Ghost
-- Substack
-- beehiiv
+See [ROADMAP.md](./ROADMAP.md) for what's planned and what each item is waiting on.
+
+Highlights:
+- **Podcasting** — `<podcast:podping>` live notifications, `<podcast:publisher>` networks (including subscribing to a whole network from one publisher feed), chapters and transcripts, Podcast Index search
+- **YouTube** — series with seasons and episodes, once the Data API exposes them
+- **Views** — per-channel dashboards, a playlists view
+- **Playback** — optional local downloads
+- **More feed types** — Twitch, Vimeo, PeerTube, Ghost, Substack, beehiiv, press releases, the Federal Register, academic journals
 
 # 8 More from Awdio
 - [Awdio Media Group](https://awdio.org)
