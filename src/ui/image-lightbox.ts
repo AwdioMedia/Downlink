@@ -1,60 +1,172 @@
-// Click-to-zoom viewer for artwork in the Preview sidebar. Mirrors the "click a thumbnail
-// to see it large" pattern from Google/Apple Photos: the image is scaled to fit the viewport
-// (not shown at literal 1:1 pixel size, which would be too small for typical podcast art or
-// overflow the screen for a high-res one), centered over a dimmed backdrop.
+// Fullscreen viewer for the artwork in the Preview sidebar.
 //
-// Sized in JS against the actual window dimensions rather than via CSS max-width/max-height:
-// Obsidian's core .modal rule fixes the dialog to a 560px width (var(--dialog-width)) with
-// overflow: auto, which fights any CSS-only attempt to have the dialog shrink-wrap the image —
-// the result is a cramped box with its own scrollbars layered on top of the image. Setting an
-// explicit pixel size on the image up front, already clamped to fit, sidesteps that fight
-// entirely: the box is never bigger than the image, so there's nothing left to scroll.
+// Built on the DOM shape and class names of Obsidian's own fullscreen image viewer (1.13.4+): a
+// bare `.lightbox` div appended to the document body, holding `.lightbox-bg` and a
+// `.lightbox-content` > `.lightbox-media` > `.media-wrapper` > img stack, with a
+// `.lightbox-titlebar` and core's `.modal-close-button` over the top.
+//
+// Core's viewer cannot be called from a plugin, and this is worth writing down so it isn't
+// re-derived: the class is module-local and never exported, it appears nowhere in `obsidian.d.ts`,
+// and its only two call sites are inside markdown rendering — the Live Preview image widget, and
+// the reading-mode renderer's `handleMediaClick`, which harvests `img` elements out of its own
+// rendered sections. Rendering markdown doesn't borrow it either: the media-click handler is an
+// optional fourth argument to `MarkdownPreviewRenderer.registerDomEvents`, and
+// `MarkdownRenderer.render()` calls it with two. A custom ItemView's DOM can never reach it.
+//
+// So mirroring its markup is the next best thing. Artwork opened from Preview then looks and
+// behaves like an image opened from a note, and inherits core's theming — `--lightbox-background`,
+// `--lightbox-titlebar-color` — instead of restating it in Downlink's stylesheet.
+//
+// It deliberately stops short of core's zoom, pan, pinch and swipe gestures, which are several
+// hundred lines of pointer-event bookkeeping. What this shows is a handful of cover images that
+// already fit the screen, so there is little to zoom into; navigation is the part that earns its
+// keep, because Preview stacks several artwork levels at once and only ever showed one of them.
+//
+// Replacing a `Modal` subclass is what shrank this file's CSS to almost nothing. Core's `.modal`
+// rule fixes the dialog at 560px with `overflow: auto`, so the old version had to measure the
+// viewport in JS on every resize and set explicit pixel dimensions to stop the dialog growing its
+// own scrollbars around the image. A full-viewport box with `object-fit: contain` does that in
+// CSS, so the sizing pass and its resize listener are gone.
 
-import { App, Modal } from 'obsidian';
+import { setIcon } from 'obsidian';
 
-const VIEWPORT_FRACTION = 0.9;
+/** One image in the viewer, in the order it reads on screen. */
+export interface LightboxImage {
+	url: string;
+	/** The artwork level's own name ("Cover", "Chapter", "Avatar", "Banner"), shown in the titlebar. */
+	label: string;
+	/** Alt text. The label alone says which level this is, not what it depicts. */
+	alt: string;
+}
 
-export class ImageLightboxModal extends Modal {
-	private readonly onResize = () => this.fitToViewport();
-	private img?: HTMLImageElement;
+export class ImageLightbox {
+	private readonly doc: Document;
+	private readonly containerEl: HTMLElement;
+	private readonly mediaEl: HTMLElement;
+	private readonly titleTextEl: HTMLElement;
+	/** One prebuilt `.media-wrapper` per image, as core does — navigating swaps which is attached,
+	 *  so an image already fetched stays decoded rather than being rebuilt from its URL each time. */
+	private readonly wrapperEls: HTMLElement[] = [];
+	private restoreFocusEl: HTMLElement | null = null;
+	private isSpaceHeld = false;
+	private index: number;
 
-	constructor(app: App, private readonly imageUrl: string, private readonly alt: string) {
-		super(app);
-	}
+	/**
+	 * @param images     Every image reachable from this viewer.
+	 * @param startIndex Which of them the user clicked.
+	 * @param sourceEl   The clicked element, used only for its document — so the viewer opens in the
+	 *                   pop-out window the panel lives in rather than always in the main one.
+	 */
+	constructor(private readonly images: LightboxImage[], startIndex: number, sourceEl: HTMLElement) {
+		this.doc = sourceEl.ownerDocument;
+		this.index = startIndex;
 
-	onOpen(): void {
-		this.modalEl.addClass('downlink-lightbox-modal');
-		const img = this.contentEl.createEl('img', {
-			cls: 'downlink-lightbox-image',
-			attr: { src: this.imageUrl, alt: this.alt },
-		});
-		this.img = img;
+		// Carries Downlink's own class alongside core's. Core's are undocumented internals, so
+		// styles.css re-states the handful of rules that keep this usable — full-viewport backdrop,
+		// contained image, legible title — and a rename upstream makes it look plain, not broken.
+		this.containerEl = this.doc.createElement('div');
+		this.containerEl.addClass('lightbox', 'downlink-lightbox');
+		this.containerEl.tabIndex = -1;
+		this.containerEl.createDiv('lightbox-bg');
 
-		if (img.complete) {
-			this.fitToViewport();
-		} else {
-			img.addEventListener('load', () => this.fitToViewport(), { once: true });
+		this.mediaEl = this.containerEl.createDiv('lightbox-content').createDiv('lightbox-media');
+		this.titleTextEl = this.containerEl
+			.createDiv('lightbox-titlebar')
+			.createDiv('lightbox-titlebar-text');
+
+		const closeEl = this.containerEl.createDiv('modal-close-button mod-raised clickable-icon');
+		setIcon(closeEl, 'x');
+		closeEl.addEventListener('click', () => this.close());
+
+		for (const image of images) {
+			const wrapperEl = this.doc.createElement('div');
+			wrapperEl.addClass('media-wrapper');
+			wrapperEl.createEl('img', {
+				attr: { src: image.url, alt: image.alt, draggable: 'false', decoding: 'async' },
+			});
+			this.wrapperEls.push(wrapperEl);
 		}
-		window.addEventListener('resize', this.onResize);
 
-		// Clicking the enlarged image itself also closes it, same as Photos apps.
-		this.contentEl.addEventListener('click', () => this.close());
+		this.containerEl.addEventListener('keydown', (evt) => this.onKeyDown(evt));
+		this.containerEl.addEventListener('keyup', (evt) => this.onKeyUp(evt));
+
+		// Clicking the backdrop closes; clicking the image itself does not. That's core's rule, and
+		// it inverts what this viewer used to do — once arrow keys move between images, the image is
+		// somewhere the user may click repeatedly, and having it vanish under them reads as a misfire.
+		this.mediaEl.addEventListener('click', (evt) => {
+			if (!(evt.target instanceof HTMLImageElement)) this.close();
+		});
+
+		this.showActive();
 	}
 
-	onClose(): void {
-		window.removeEventListener('resize', this.onResize);
-		this.contentEl.empty();
+	open(): void {
+		if (this.containerEl.isConnected) return;
+
+		const active = this.doc.activeElement;
+		this.restoreFocusEl = active instanceof HTMLElement ? active : null;
+
+		this.doc.body.appendChild(this.containerEl);
+		// The container is what holds the key handlers, so it has to take focus for Escape and the
+		// arrows to reach them at all — hence its tabIndex of -1.
+		this.containerEl.focus({ preventScroll: true });
 	}
 
-	private fitToViewport(): void {
-		const img = this.img;
-		if (!img || !img.naturalWidth || !img.naturalHeight) return;
+	close(): void {
+		if (!this.containerEl.isConnected) return;
+		this.containerEl.detach();
+		this.restoreFocusEl?.focus({ preventScroll: true });
+	}
 
-		const maxWidth = window.innerWidth * VIEWPORT_FRACTION;
-		const maxHeight = window.innerHeight * VIEWPORT_FRACTION;
-		const scale = Math.min(1, maxWidth / img.naturalWidth, maxHeight / img.naturalHeight);
+	private onKeyDown(evt: KeyboardEvent): void {
+		switch (evt.key) {
+			case 'Escape':
+				evt.preventDefault();
+				this.close();
+				break;
+			case ' ':
+				// Space closes on release rather than press, matching core, where holding it is a peek.
+				evt.preventDefault();
+				if (!evt.repeat) this.isSpaceHeld = true;
+				break;
+			case 'ArrowRight':
+				evt.preventDefault();
+				this.navigate(1);
+				break;
+			case 'ArrowLeft':
+				evt.preventDefault();
+				this.navigate(-1);
+				break;
+		}
+	}
 
-		img.style.width = `${Math.round(img.naturalWidth * scale)}px`;
-		img.style.height = `${Math.round(img.naturalHeight * scale)}px`;
+	private onKeyUp(evt: KeyboardEvent): void {
+		if (evt.key !== ' ' || !this.isSpaceHeld) return;
+		this.isSpaceHeld = false;
+		this.close();
+	}
+
+	/** Wraps at both ends, as core's does. */
+	private navigate(delta: number): void {
+		const count = this.images.length;
+		if (count < 2) return;
+
+		this.index = (this.index + delta + count) % count;
+		this.showActive();
+	}
+
+	private showActive(): void {
+		const wrapperEl = this.wrapperEls[this.index];
+		if (wrapperEl) this.mediaEl.setChildrenInPlace([wrapperEl]);
+
+		// Core titles an image with its filename, which a user recognizes; Downlink's URLs are opaque
+		// CDN paths, so the artwork level's label is the readable equivalent. The counter is the one
+		// addition to core's titlebar: with no on-screen controls, it's what says the arrow keys go
+		// somewhere. A lone image has nowhere to go, so it shows the label alone.
+		const image = this.images[this.index];
+		const count = this.images.length;
+		this.titleTextEl.setText(
+			count > 1 ? `${image?.label ?? ''} · ${this.index + 1}/${count}` : (image?.label ?? ''),
+		);
 	}
 }

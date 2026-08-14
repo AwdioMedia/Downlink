@@ -95,8 +95,10 @@ The `podping` flag is already ingested onto show notes; the notification side is
 ### Per-feed channel dashboard
 
 A full-width view for one channel or show. The channel banner (`banner-url`) is **already ingested
-for this** and deliberately left unrendered — a wide header image reads badly as a strip in the
-narrow Preview sidebar, so it's held for the surface that has the width to use it properly.
+for this**, and is still not drawn in the Preview panel itself — a wide header image reads as a strip
+in a narrow sidebar. It is now reachable from Preview's fullscreen viewer, as a `viewerOnly` artwork
+level on the channel card, which is the first surface with the width to show it properly. A banner
+across the top of a dedicated channel view is still the placement this is waiting for.
 
 ### Playlists view
 
