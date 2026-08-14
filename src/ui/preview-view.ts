@@ -26,7 +26,14 @@ import {
 	selectPlaybackTracks,
 } from '../utils/enclosure-selection';
 import { ImageLightbox, LightboxImage } from './image-lightbox';
-import { isLinkClickButton, onLinkClick } from './link-clicks';
+import {
+	isLinkClickButton,
+	onExternalLinkContextMenu,
+	onInternalLinkContextMenu,
+	onLinkClick,
+	showExternalLinkMenu,
+	showInternalLinkMenu,
+} from './link-clicks';
 import { MediaPlayer } from './media-player';
 
 export const PREVIEW_VIEW_TYPE = 'downlink-preview';
@@ -199,6 +206,18 @@ const VIDEO_END: SwitchEnd = { icon: 'eye', tooltip: 'Watch the video' };
 // so a wrong name here is an invisible control rather than an error.
 const UNLOCKED_END: SwitchEnd = { icon: 'lock-open', tooltip: 'Follow whichever note is active' };
 const LOCKED_END: SwitchEnd = { icon: 'lock', tooltip: 'Stay on this note' };
+
+/**
+ * What an internal link inside a rendered body points at.
+ *
+ * `data-href` is the linktext as written, which is what `openLinkText` and the context menu both
+ * resolve; `href` is MarkdownRenderer's resolved form and the fallback for the anchors that carry
+ * only that one. Shared by the body's click and contextmenu handlers so the two can't disagree about
+ * which note a given link is.
+ */
+function internalLinkTarget(anchor: Element): string | null {
+	return anchor.getAttribute('data-href') ?? anchor.getAttribute('href');
+}
 
 export class PreviewView extends ItemView {
 	private mediaPlayer?: MediaPlayer;
@@ -605,7 +624,7 @@ export class PreviewView extends ItemView {
 			// An anchor only when there's somewhere to go: a handle with no resolvable channel URL
 			// would otherwise render as link-colored text that does nothing when clicked.
 			if (info.subtitleUrl) {
-				this.metaEl.createEl('a', {
+				const anchor = this.metaEl.createEl('a', {
 					cls: 'downlink-preview-meta-subtitle',
 					text: info.subtitle,
 					href: info.subtitleUrl,
@@ -613,6 +632,9 @@ export class PreviewView extends ItemView {
 					// is a name, not a destination, and nothing else on the card says this leaves the app.
 					attr: { target: '_blank', rel: 'noopener', title: info.subtitleUrl },
 				});
+				// The left button already works natively (it's a real href), so this adds only what the
+				// anchor can't do for itself: core's URL menu, with "Copy URL" and the Web Viewer item.
+				onExternalLinkContextMenu(anchor, this.app, info.subtitleUrl);
 			} else {
 				this.metaEl.createDiv({ cls: 'downlink-preview-meta-subtitle', text: info.subtitle });
 			}
@@ -684,6 +706,10 @@ export class PreviewView extends ItemView {
 		onLinkClick(anchor, (paneType) => {
 			void this.app.workspace.openLinkText(link.target, link.sourcePath, paneType);
 		});
+		// Right-click gets the note's own menu — "Open to the right", "Reveal file in navigation" — so a
+		// network's shows browse the way links elsewhere in the app do with every button, not just the
+		// two that navigate.
+		onInternalLinkContextMenu(anchor, this.app, link);
 		return anchor;
 	}
 
@@ -730,6 +756,10 @@ export class PreviewView extends ItemView {
 			// is created after it.
 			setIcon(anchor.createSpan({ cls: 'downlink-preview-action-icon' }), action.icon);
 			anchor.createSpan({ text: action.label });
+			// Right-click reaches "Copy URL", which is the item a funding button actually wants: a
+			// Patreon address is a thing you paste into a message to someone else at least as often as
+			// you open it yourself.
+			onExternalLinkContextMenu(anchor, this.app, action.url);
 		}
 	}
 
@@ -775,8 +805,26 @@ export class PreviewView extends ItemView {
 			const anchor = (evt.target as HTMLElement).closest('a.internal-link');
 			if (!anchor) return;
 			evt.preventDefault();
-			const target = anchor.getAttribute('data-href') ?? anchor.getAttribute('href');
+			const target = internalLinkTarget(anchor);
 			if (target) void this.app.workspace.openLinkText(target, sourcePath, Keymap.isModEvent(evt));
+		});
+
+		// The right button, delegated the same way and for the same reason. Both kinds of link are
+		// handled here rather than only the internal ones the click handler covers: an external anchor
+		// needs no help to be *followed*, but nothing in plugin view DOM gives it a menu.
+		bodyEl.addEventListener('contextmenu', (evt) => {
+			const anchor = (evt.target as HTMLElement).closest('a');
+			if (!anchor) return;
+
+			if (anchor.hasClass('internal-link')) {
+				const target = internalLinkTarget(anchor);
+				if (target) showInternalLinkMenu(this.app, evt, target, sourcePath);
+				return;
+			}
+
+			// getAttribute, not .href, for annotateExternalLinks' reason: the property resolves a
+			// relative URL against the app's own origin, which would hand the menu an app:// path.
+			showExternalLinkMenu(this.app, evt, anchor.getAttribute('href') ?? '');
 		});
 
 		// Nothing hidden means no toggle: short notes shouldn't grow a control that does nothing.
@@ -991,6 +1039,9 @@ export class PreviewView extends ItemView {
 			onLinkClick(anchor, (paneType) => {
 				void this.app.workspace.openLinkText(link.target, link.sourcePath, paneType);
 			});
+			// And right-click gets core's own link menu, which is the same one this row's frontmatter
+			// key offers in the properties panel a few pixels away.
+			onInternalLinkContextMenu(anchor, this.app, link);
 		} else if (copyable) {
 			this.renderCopyableValue(row, value, copyable.notice);
 		} else {

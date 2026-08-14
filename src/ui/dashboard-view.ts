@@ -10,7 +10,7 @@ import { refreshFeed } from '../feeds/refresh-feed';
 import { applyDescriptionUpdates, pendingDescriptionUpdates } from '../feeds/description-sync';
 import { getNextRefreshDueAt } from '../feeds/refresh-scheduler';
 import { FeedSettingsModal } from './feed-settings-modal';
-import { onLinkClick } from './link-clicks';
+import { onInternalLinkContextMenu, onLinkClick } from './link-clicks';
 import { createNetworkPickerState, networkChoice, networkChoiceError, renderNetworkPicker } from './network-picker';
 import { FEED_ICONS } from './file-explorer';
 import { DownlinkFeed, DownlinkFeedType } from '../types';
@@ -341,6 +341,16 @@ export class DownlinkDashboardView extends ItemView {
 		onLinkClick(link, (paneType) => {
 			void this.app.workspace.getLeaf(paneType || 'tab').openFile(file);
 		});
+		// Right-click gets core's own link menu — see the right-click bullets in CLAUDE.md's "Links
+		// Downlink draws itself". The empty source path is how core's own search results call it: the
+		// linktext here is a full vault path, so there's no note for it to be relative to.
+		//
+		// This is the one place the menu doesn't inherit the `|| 'tab'` default above: its "Open link"
+		// item is core's and follows in place. That's the right trade — the menu's value is being the
+		// same menu everywhere, "Open in new tab" sits directly below it, and a dashboard replaced by
+		// the note is one Ctrl+click away from being back.
+		onInternalLinkContextMenu(link, this.app, { target: file.path, sourcePath: '' });
+
 		link.addEventListener('mouseover', (evt) => {
 			this.app.workspace.trigger('hover-link', {
 				event: evt,
