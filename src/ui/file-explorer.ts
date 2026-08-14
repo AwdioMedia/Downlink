@@ -23,6 +23,7 @@ import { debounce, Keymap, setIcon, setTooltip, WorkspaceLeaf } from 'obsidian';
 import DownlinkPlugin from '../main';
 import { folderNoteEntry, folderNoteFile, isFolderNote } from '../feeds/folder-note';
 import { AddNetworkModal } from './add-network-modal';
+import { isLinkClickButton } from './link-clicks';
 import { DownlinkContentType, DownlinkFeedType } from '../types';
 
 export const FEED_ICONS: Record<DownlinkFeedType, string> = {
@@ -99,43 +100,48 @@ export function registerFileExplorerBehaviors(plugin: DownlinkPlugin): void {
  * `defaultPrevented`, so preventDefault is what actually suppresses the collapse; stopPropagation
  * keeps the delegated handler from running at all.
  *
- * Left clicks on the name only. The collapse arrow keeps its normal meaning — it's the one control
- * whose whole job is expand/collapse, and it carries its own listener, so letting the event through
- * untouched is all it needs. Right clicks (the context menu) and drags are likewise untouched.
+ * Primary and middle clicks on the name only. The collapse arrow keeps its normal meaning — it's the
+ * one control whose whole job is expand/collapse, and it carries its own listener, so letting the
+ * event through untouched is all it needs. Right clicks (the context menu) and drags are likewise
+ * untouched.
+ *
+ * Registered for `auxclick` as well as `click`, because that's the only event a middle click fires —
+ * this folder behaves as a link, so it should open in a new tab on the middle button like one. The
+ * same reasoning and mechanism as src/ui/link-clicks.ts, done by hand here because this is a
+ * delegated document listener rather than a wired anchor.
  */
 function registerFolderNoteClick(plugin: DownlinkPlugin): void {
-	plugin.registerDomEvent(
-		document,
-		'click',
-		(evt: MouseEvent) => {
-			if (evt.button !== 0) return;
+	const handler = (evt: MouseEvent) => {
+		if (!isLinkClickButton(evt)) return;
 
-			const target = evt.target;
+		const target = evt.target;
 			if (!(target instanceof HTMLElement)) return;
-			// Renaming a folder happens inline, in a contenteditable title. Swallowing clicks there
-			// would stop the user placing a cursor in the name they're editing.
-			if (target.isContentEditable) return;
-			// `closest`, not a class check: a click lands on the arrow's svg (or one of its paths),
-			// never on the `.collapse-icon` div itself.
-			if (target.closest('.collapse-icon')) return;
+		// Renaming a folder happens inline, in a contenteditable title. Swallowing clicks there
+		// would stop the user placing a cursor in the name they're editing.
+		if (target.isContentEditable) return;
+		// `closest`, not a class check: a click lands on the arrow's svg (or one of its paths),
+		// never on the `.collapse-icon` div itself.
+		if (target.closest('.collapse-icon')) return;
 
-			const titleEl = target.closest<HTMLElement>('.nav-folder-title[data-path]');
-			const path = titleEl?.dataset.path;
-			if (!path) return;
+		const titleEl = target.closest<HTMLElement>('.nav-folder-title[data-path]');
+		const path = titleEl?.dataset.path;
+		if (!path) return;
 
-			// No note (an ordinary folder, or one whose note was deleted or moved out) means there's
-			// nothing to open — leave the folder behaving like any other rather than swallowing the click.
-			const file = folderNoteFile(plugin, path);
-			if (!file) return;
+		// No note (an ordinary folder, or one whose note was deleted or moved out) means there's
+		// nothing to open — leave the folder behaving like any other rather than swallowing the click.
+		const file = folderNoteFile(plugin, path);
+		if (!file) return;
 
-			evt.preventDefault();
-			evt.stopPropagation();
+		evt.preventDefault();
+		evt.stopPropagation();
 
-			// Mod-click opens in a new tab, matching what the modifier does everywhere else in Obsidian.
-			void plugin.app.workspace.getLeaf(Keymap.isModEvent(evt)).openFile(file);
-		},
-		{ capture: true },
-	);
+		// Mod-click or middle-click opens in a new tab, matching what they do everywhere else in
+		// Obsidian — isModEvent already reads the middle button as 'tab'.
+		void plugin.app.workspace.getLeaf(Keymap.isModEvent(evt)).openFile(file);
+	};
+
+	plugin.registerDomEvent(document, 'click', handler, { capture: true });
+	plugin.registerDomEvent(document, 'auxclick', handler, { capture: true });
 }
 
 function getContainerEl(leaf: WorkspaceLeaf): HTMLElement | undefined {

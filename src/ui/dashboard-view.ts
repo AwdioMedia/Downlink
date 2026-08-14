@@ -10,6 +10,7 @@ import { refreshFeed } from '../feeds/refresh-feed';
 import { applyDescriptionUpdates, pendingDescriptionUpdates } from '../feeds/description-sync';
 import { getNextRefreshDueAt } from '../feeds/refresh-scheduler';
 import { FeedSettingsModal } from './feed-settings-modal';
+import { onLinkClick } from './link-clicks';
 import { createNetworkPickerState, networkChoice, networkChoiceError, renderNetworkPicker } from './network-picker';
 import { FEED_ICONS } from './file-explorer';
 import { DownlinkFeed, DownlinkFeedType } from '../types';
@@ -333,9 +334,12 @@ export class DownlinkDashboardView extends ItemView {
 			text: feed.title,
 			href: file.path,
 		});
-		link.addEventListener('click', (evt) => {
-			evt.preventDefault();
-			void this.app.workspace.getLeaf('tab').openFile(file);
+		// `|| 'tab'` keeps a plain click opening a new tab, which is deliberate here and not the
+		// convention elsewhere: the dashboard is a full-tab view, so following a link in place would
+		// close the very list the user is working through. The modifiers still get their own panes, and
+		// a middle click now lands here at all — before, it fired `auxclick` and nothing was listening.
+		onLinkClick(link, (paneType) => {
+			void this.app.workspace.getLeaf(paneType || 'tab').openFile(file);
 		});
 		link.addEventListener('mouseover', (evt) => {
 			this.app.workspace.trigger('hover-link', {

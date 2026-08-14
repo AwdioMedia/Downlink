@@ -23,22 +23,7 @@
 
 import { MarkdownView, WorkspaceLeaf, setIcon } from 'obsidian';
 import DownlinkPlugin from '../main';
-import { DownlinkContentType } from '../types';
-import { FEED_ICONS } from './file-explorer';
-
-const CONTENT_TYPE_ICONS: Record<DownlinkContentType, string> = {
-	'podcast-show': FEED_ICONS.podcast,
-	'podcast-episode': FEED_ICONS.podcast,
-	// A publisher of shows, not a feed — matching the explorer badge in src/ui/file-explorer.ts.
-	'podcast-network': 'network',
-	'youtube-channel': FEED_ICONS.youtube,
-	'youtube-video': FEED_ICONS.youtube,
-	// Distinct from the plain YouTube mark: these are collections, not videos, and the tab strip is
-	// where that difference is least obvious from the title alone. Both a single playlist and the
-	// channel's playlists hub carry it — the tab title tells them apart.
-	'youtube-playlist': 'list-video',
-	'youtube-playlists': 'list-video',
-};
+import { CONTENT_KINDS } from './content-kind';
 
 const NOTE_TAB_CLASS = 'downlink-note-tab';
 
@@ -58,7 +43,7 @@ export function registerChannelNoteTabIcons(plugin: DownlinkPlugin): void {
 
 		const file = this.view instanceof MarkdownView ? this.view.file : undefined;
 		const entry = file ? plugin.manifestStore.getByPath(file.path) : undefined;
-		const icon = entry ? CONTENT_TYPE_ICONS[entry.contentType] : undefined;
+		const icon = entry ? CONTENT_KINDS[entry.contentType]?.icon : undefined;
 
 		this.tabHeaderEl?.toggleClass(NOTE_TAB_CLASS, icon !== undefined);
 		if (!icon || !this.tabHeaderInnerIconEl) return;

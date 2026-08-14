@@ -6,7 +6,15 @@
 import { CachedMetadata, TFile } from 'obsidian';
 import DownlinkPlugin from '../main';
 import { DownlinkFeed } from '../types';
-import { PreviewCardDisplay, PreviewActionLink, PreviewMetaRow, PreviewView, PREVIEW_VIEW_TYPE } from './preview-view';
+import { CONTENT_KINDS } from './content-kind';
+import {
+	PreviewCardDisplay,
+	PreviewActionLink,
+	PreviewMetaRow,
+	PreviewMiniCard,
+	PreviewView,
+	PREVIEW_VIEW_TYPE,
+} from './preview-view';
 import { formatDuration } from '../utils/duration';
 
 export function registerActiveNoteSync(plugin: DownlinkPlugin): void {
@@ -36,6 +44,11 @@ export function syncNoteToPreview(plugin: DownlinkPlugin, file: TFile): void {
 	const fm = cache?.frontmatter;
 	if (!fm) return;
 
+	// What the panel is showing, taken straight off the manifest entry — so every case below gets the
+	// right one without deciding for itself, and the playlists hub (which borrows the *channel's*
+	// card) still says "Playlists" rather than inheriting the channel's kind along with its avatar.
+	const kind = CONTENT_KINDS[entry.contentType];
+
 	switch (entry.contentType) {
 		case 'podcast-episode': {
 			const feed = plugin.feedRegistry.getByFeedUrl(entry.feedUrl);
@@ -51,6 +64,7 @@ export function syncNoteToPreview(plugin: DownlinkPlugin, file: TFile): void {
 				},
 				{
 					channelImageUrl: feed ? getChannelFrontmatterField(plugin, feed, 'image-url') : undefined,
+					kind,
 					rows: episodeRows(fm, file.path),
 					notes: {
 						markdown: readBodySection(plugin, file, cache, SHOW_NOTES_HEADING),
@@ -74,6 +88,7 @@ export function syncNoteToPreview(plugin: DownlinkPlugin, file: TFile): void {
 					// than the video's own frontmatter, so one refresh updating the avatar updates it
 					// everywhere instead of leaving thousands of video notes holding a stale URL.
 					channelImageUrl: feed ? getChannelFrontmatterField(plugin, feed, 'image-url') : undefined,
+					kind,
 					rows: youTubeVideoRows(fm, file.path),
 					notes: {
 						markdown: readBodySection(plugin, file, cache, DESCRIPTION_HEADING),
@@ -87,6 +102,7 @@ export function syncNoteToPreview(plugin: DownlinkPlugin, file: TFile): void {
 		case 'podcast-show': {
 			view.showInfoCard({
 				title: String(fm.title ?? file.basename),
+				kind,
 				artwork: [{ url: fm['image-url'] as string | undefined, label: 'Cover' }],
 				description: fm.description as string | undefined,
 				rows: podcastShowRows(fm),
@@ -94,8 +110,19 @@ export function syncNoteToPreview(plugin: DownlinkPlugin, file: TFile): void {
 			});
 			break;
 		}
+		case 'podcast-network': {
+			// A network note's own frontmatter is a name and a count — everything worth looking at is on
+			// the shows it holds, so the card is mostly the grid of them.
+			view.showInfoCard({
+				title: String(fm.title ?? file.basename),
+				kind,
+				rows: podcastNetworkRows(fm),
+				cards: podcastNetworkCards(plugin, fm, file),
+			});
+			break;
+		}
 		case 'youtube-channel': {
-			view.showInfoCard(youTubeChannelCard(fm, file));
+			view.showInfoCard({ ...youTubeChannelCard(fm, file), kind });
 			break;
 		}
 		case 'youtube-playlists': {
@@ -113,7 +140,11 @@ export function syncNoteToPreview(plugin: DownlinkPlugin, file: TFile): void {
 					{ title: String(fm.title ?? file.basename) };
 			view.showInfoCard({
 				...card,
+				// After the spread: the borrowed card is the channel's, and this note is not a channel.
+				kind,
 				rows: [...playlistsHubRows(fm), ...(card.rows ?? [])],
+				// The one thing this note owns outright, and the reason to be on it at all.
+				cards: playlistsHubCards(plugin, fm, file),
 			});
 			break;
 		}
@@ -121,6 +152,7 @@ export function syncNoteToPreview(plugin: DownlinkPlugin, file: TFile): void {
 			const feed = plugin.feedRegistry.getByFeedUrl(entry.feedUrl);
 			view.showInfoCard({
 				title: String(fm.title ?? file.basename),
+				kind,
 				artwork: [
 					// Two levels, read the way YouTube's own playlist page reads: the playlist's cover is
 					// the image, and the avatar of the channel that owns it sits beside the details as the
@@ -157,12 +189,157 @@ export function syncNoteToPreview(plugin: DownlinkPlugin, file: TFile): void {
 function youTubeChannelCard(fm: Record<string, unknown>, file: TFile): PreviewCardDisplay {
 	return {
 		title: text(fm.title) ?? file.basename,
-		artwork: [{ url: fm['image-url'] as string | undefined, label: 'Avatar', shape: 'round' }],
+		artwork: [
+			// The banner is reachable in the fullscreen viewer but never drawn in the panel. It's a
+			// wide header image — a strip in a sidebar, where the avatar is what identifies the
+			// channel — and full width is what it was always waiting for.
+			{ url: fm['banner-url'] as string | undefined, label: 'Banner', viewerOnly: true },
+			{ url: fm['image-url'] as string | undefined, label: 'Avatar', shape: 'round' },
+		],
 		subtitle: fm.handle as string | undefined,
 		subtitleUrl: fm['channel-url'] as string | undefined,
 		description: fm.description as string | undefined,
 		rows: youTubeChannelRows(fm),
 	};
+}
+
+/** The one fact a network note owns of its own: how many shows are on it. */
+function podcastNetworkRows(fm: Record<string, unknown>): PreviewMetaRow[] {
+	const rows: PreviewMetaRow[] = [];
+	pushRow(rows, 'Podcasts', formatCount(fm['podcast-count']));
+	return rows;
+}
+
+/**
+ * One mini card per show on the network, each built from that show note's *own* frontmatter — cover,
+ * title, description, and what kind of show it is. Registry order isn't used; see resolveLinkedNotes
+ * for why the note's own `podcasts` list is the source.
+ *
+ * The author row and the funding buttons of the full show card are deliberately dropped. The network
+ * is already the publisher context, and a wall of Donate buttons on a publisher's page is a solicitation
+ * the note wasn't asking to make — the show's own card, one click away, still carries them.
+ */
+function podcastNetworkCards(
+	plugin: DownlinkPlugin,
+	fm: Record<string, unknown>,
+	file: TFile,
+): PreviewMiniCard[] {
+	return resolveLinkedNotes(plugin, fm.podcasts, file).map((show) => ({
+		title: text(show.fm?.title) ?? show.name,
+		imageUrl: text(show.fm?.['image-url']),
+		description: text(show.fm?.description),
+		rows: show.fm ? showFactRows(show.fm) : [],
+		link: show.link,
+	}));
+}
+
+/**
+ * One mini card per playlist on the channel, oldest first.
+ *
+ * The same shape as a network's shows, from the hub note's `playlists` list — the hub is to its
+ * playlists what a network note is to its shows. Two differences, both the source's doing: a
+ * playlist's cover is one of its videos' thumbnails, so it's 16:9 rather than square, and a
+ * playlist's description lives in its note *body*, so there's none to put on a card without reading
+ * every file off disk. A cover, a name, a length and a date is the overview; the note has the rest.
+ */
+function playlistsHubCards(
+	plugin: DownlinkPlugin,
+	fm: Record<string, unknown>,
+	file: TFile,
+): PreviewMiniCard[] {
+	return resolveLinkedNotes(plugin, fm.playlists, file)
+		.sort(byOldestFirst)
+		.map((playlist) => ({
+			title: text(playlist.fm?.title) ?? playlist.name,
+			imageUrl: text(playlist.fm?.['image-url']),
+			imageShape: 'wide' as const,
+			rows: playlist.fm ? playlistCardRows(playlist.fm) : [],
+			link: playlist.link,
+		}));
+}
+
+/** How long a playlist is and when it started — the second of those is also what the grid is ordered
+ *  by, so showing it is what makes the order legible rather than arbitrary. */
+function playlistCardRows(fm: Record<string, unknown>): PreviewMetaRow[] {
+	const rows: PreviewMetaRow[] = [];
+	pushRow(rows, 'Videos', formatCount(fm['item-count']));
+	pushRow(rows, 'Created', formatDate(fm.published));
+	return rows;
+}
+
+/**
+ * Oldest first, by the linked note's `published` date.
+ *
+ * Undated entries sort **last**, not first: a link that no longer resolves, or a note from before the
+ * key was written, has no date — and an empty sort key would otherwise read as "the oldest thing
+ * here" and take the top of the grid.
+ */
+function byOldestFirst(a: LinkedNote, b: LinkedNote): number {
+	const aKey = publishedSortKey(a.fm);
+	const bKey = publishedSortKey(b.fm);
+	if (!aKey) return bKey ? 1 : 0;
+	if (!bKey) return -1;
+	return aKey.localeCompare(bKey);
+}
+
+/** ISO-8601 sorts lexicographically the same way it sorts chronologically, so the stored string is
+ *  its own sort key. A value hand-edited down to a bare `YYYY-MM-DD` is read by YAML as a Date, which
+ *  is normalized back to the same shape rather than being dropped as unsortable. */
+function publishedSortKey(fm: Record<string, unknown> | undefined): string {
+	const value = fm?.published;
+	if (value instanceof Date) return value.toISOString();
+	return text(value) ?? '';
+}
+
+/** A note named by a wikilink in another note's frontmatter, resolved as far as it goes. */
+interface LinkedNote {
+	/** The linked note's frontmatter — undefined when the link doesn't resolve, or the note has none. */
+	fm?: Record<string, unknown>;
+	/** What to call it when it has no `title` of its own. */
+	name: string;
+	/** Absent when the link doesn't resolve, which is what keeps the card from being made clickable. */
+	link?: { target: string; sourcePath: string };
+}
+
+/**
+ * Resolves a frontmatter list of wikilinks — a network's `podcasts`, a hub's `playlists` — to the
+ * notes they name, so a card can be built from each one's own frontmatter.
+ *
+ * Read off the list in the note rather than re-derived from the feed registry, because the panel's
+ * job is to preview the note in front of the user: a list a user has hand-edited, or one left behind
+ * by a show that moved out of its network (nothing refreshes a network no feed is in — see
+ * syncPodcastNetworkNote), should show as what the note actually says.
+ */
+function resolveLinkedNotes(plugin: DownlinkPlugin, value: unknown, file: TFile): LinkedNote[] {
+	const notes: LinkedNote[] = [];
+
+	for (const entry of frontmatterList(value)) {
+		const raw = text(entry)?.trim();
+		if (!raw) continue;
+
+		const parsed = parseWikilink(raw);
+		// Not a wikilink at all — a hand-edited bare name. There's no note to read facts off or
+		// navigate to, so the name is all there is.
+		if (!parsed) {
+			notes.push({ name: raw });
+			continue;
+		}
+
+		const linkedFile = plugin.app.metadataCache.getFirstLinkpathDest(parsed.target, file.path);
+
+		notes.push({
+			fm: linkedFile ? plugin.app.metadataCache.getFileCache(linkedFile)?.frontmatter : undefined,
+			// The alias the list was written with, falling back to the link's last path segment — never
+			// the whole target, which for a folder note ends in "index". Callers prefer the linked note's
+			// own live `title` over both; this is what's left when there isn't one.
+			name: parsed.alias?.trim() || parsed.target.split('/').pop() || parsed.target,
+			// Only once it resolves: openLinkText on a link with no destination *creates* the note, and a
+			// broken entry is something that moved or was deleted, not something to conjure back.
+			link: linkedFile ? { target: parsed.target, sourcePath: file.path } : undefined,
+		});
+	}
+
+	return notes;
 }
 
 /** The one fact the playlists hub note owns: how many playlists the channel has. */
@@ -337,21 +514,45 @@ function wikilinkRow(label: string, value: unknown, sourcePath: string): Preview
 	const raw = text(value)?.trim();
 	if (!raw) return undefined;
 
+	const parsed = parseWikilink(raw);
+	if (!parsed) return { label, value: raw };
+
+	return {
+		label,
+		value: parsed.alias?.trim() || parsed.target,
+		link: { target: parsed.target, sourcePath },
+	};
+}
+
+/** Splits `[[Fart FM/Content Piggies/index|Content Piggies]]` into the part that resolves and the part
+ *  that reads. Undefined for anything that isn't a wikilink at all. */
+function parseWikilink(raw: string): { target: string; alias?: string } | undefined {
 	const linktext = /^\[\[(.+)\]\]$/.exec(raw)?.[1];
-	if (!linktext) return { label, value: raw };
+	if (!linktext) return undefined;
 
 	// Split on the first pipe only — an alias may itself contain pipes, and everything before the
 	// first one is the part openLinkText resolves.
 	const pipeIndex = linktext.indexOf('|');
-	const target = pipeIndex === -1 ? linktext : linktext.slice(0, pipeIndex);
-	const alias = pipeIndex === -1 ? undefined : linktext.slice(pipeIndex + 1);
-
-	return { label, value: alias?.trim() || target, link: { target, sourcePath } };
+	if (pipeIndex === -1) return { target: linktext };
+	return { target: linktext.slice(0, pipeIndex), alias: linktext.slice(pipeIndex + 1) };
 }
 
 function podcastShowRows(fm: Record<string, unknown>): PreviewMetaRow[] {
 	const rows: PreviewMetaRow[] = [];
 	pushRow(rows, 'Author', text(fm.author));
+	rows.push(...showFactRows(fm));
+	return rows;
+}
+
+/**
+ * What kind of show it is — categories, rating, type — as distinct from who makes it.
+ *
+ * Split out for the mini cards on a network's card, which drop the author row: the network is already
+ * the answer to who publishes these, so at card scale the rows worth the space are the ones that tell
+ * one show on the network apart from another.
+ */
+function showFactRows(fm: Record<string, unknown>): PreviewMetaRow[] {
+	const rows: PreviewMetaRow[] = [];
 	pushRow(rows, 'Categories', Array.isArray(fm.categories) ? fm.categories.join(', ') : undefined);
 	if (typeof fm.explicit === 'boolean') pushRow(rows, 'Rating', fm.explicit ? 'Explicit' : 'Clean');
 	pushRow(rows, 'Type', text(fm.type));
@@ -439,12 +640,25 @@ function youTubeChannelRows(fm: Record<string, unknown>): PreviewMetaRow[] {
 	);
 	pushRow(rows, 'Videos', formatCount(fm['video-count']));
 	pushRow(rows, 'Views', formatCount(fm['view-count']));
-	pushRow(rows, 'Channel ID', text(fm['channel-id']));
+	// The one row here anyone copies rather than reads: a channel ID is what you paste into an API
+	// console or a URL, and it's a single unbroken token, so selecting it by hand has no word
+	// boundary to help. The notice names the medium, because "Channel ID copied" in the corner of the
+	// screen has lost the avatar that made "Channel ID" unambiguous.
+	pushRow(rows, 'Channel ID', text(fm['channel-id']), {
+		copyable: { notice: 'Downlink: YouTube channel ID copied to clipboard.' },
+	});
 	return rows;
 }
 
-function pushRow(rows: PreviewMetaRow[], label: string, value: string | undefined): void {
-	if (value) rows.push({ label, value });
+/** `extra` carries the row's optional behaviors (a copy button, a link) so callers can opt in without
+ *  losing pushRow's skip-when-empty, which is what keeps every row list free of blank entries. */
+function pushRow(
+	rows: PreviewMetaRow[],
+	label: string,
+	value: string | undefined,
+	extra?: Omit<PreviewMetaRow, 'label' | 'value'>,
+): void {
+	if (value) rows.push({ label, value, ...extra });
 }
 
 function text(value: unknown): string | undefined {

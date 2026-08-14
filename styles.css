@@ -7,12 +7,34 @@
 	min-height: 0;
 	/* Safety net only. The artwork below gives up space so everything else fits, so this should
 	 * essentially never engage — but a pane dragged shorter than the controls themselves has to
-	 * scroll rather than clip them outright. */
+	 * scroll rather than clip them outright. That's the height floor: there isn't a min-height to
+	 * set, because the panel already yields space in priority order and then scrolls.
+	 *
+	 * The width floor works the same way, and overflow-x is explicit here only to say so — a single
+	 * non-visible overflow value already computes the other axis to auto. */
 	overflow-y: auto;
+	overflow-x: auto;
 	/* The pane is the query container for everything below. `size` (rather than inline-size) is what
 	 * makes 100cqh available to the artwork sizing; the name keeps the width query on the details band
 	 * unambiguous about which ancestor it measures. */
 	container: downlink-preview / size;
+}
+
+/**
+ * The panel's hard minimum width. Below it the content stops compressing and the panel scrolls
+ * sideways instead — every band reflows down to here (see the container queries below), and past it
+ * the label column alone is most of the line and nothing reads.
+ *
+ * On the children rather than the panel itself: a min-width on a scroll container is a floor on the
+ * *box*, not on what's inside it, so it would be overruled by the leaf and clip exactly as before.
+ * Sizing the content is what gives the scroll container something to scroll.
+ *
+ * Obsidian owns the drag handle, so this can't stop a sidebar being pulled narrower — a plugin has
+ * no say in where the split stops. What it can do is decide what narrower *means*, and a line of
+ * text that stays readable behind a scrollbar beats one squeezed to two words.
+ */
+.downlink-preview-view > * {
+	min-width: 180px;
 }
 
 /* The primary artwork — the most specific image available (chapter > episode > cover). Sits below
@@ -157,49 +179,67 @@ img.downlink-preview-art-round {
  * rather than dropping the art — showing the artwork always takes priority over avoiding a
  * scrollbar. */
 
-/* Extra specificity (and !important on the sizing-critical props) is needed to beat
- * Obsidian core's .modal rule, which otherwise fixes the dialog to a 560px width and sets
- * overflow: auto — the source of the double scrollbars. The image itself is already sized
- * in JS to fit the viewport (see image-lightbox.ts), so the dialog just needs to hug it
- * exactly; overflow is suppressed entirely since there's nothing left that should scroll. */
-.modal.downlink-lightbox-modal {
-	background: transparent;
-	box-shadow: none;
-	padding: 0;
-	width: fit-content !important;
-	height: fit-content !important;
-	max-width: none;
-	max-height: none;
-	overflow: hidden !important;
+/* The Preview artwork viewer mirrors the DOM and class names of Obsidian's own fullscreen image
+ * viewer (1.13.4+), so core's `.lightbox` rules do the real styling and this inherits its theming —
+ * see src/ui/image-lightbox.ts for why core's viewer can't simply be called.
+ *
+ * These rules are a floor, not a restatement of those. Core's class names are undocumented
+ * internals, and this is the handful that keeps the viewer usable if one is ever renamed upstream:
+ * a full-viewport backdrop, an image contained inside it, a legible title. Where the two overlap
+ * they agree, so it doesn't matter which wins. */
+.downlink-lightbox {
+	position: fixed;
+	inset: 0;
+	z-index: var(--layer-modal);
 }
 
-.modal.downlink-lightbox-modal .modal-content {
+.downlink-lightbox .lightbox-bg {
+	position: absolute;
+	inset: 0;
+	background-color: var(--lightbox-background, black);
+}
+
+.downlink-lightbox .lightbox-content,
+.downlink-lightbox .media-wrapper {
+	position: relative;
 	display: flex;
 	align-items: center;
 	justify-content: center;
-	padding: 0;
-	overflow: hidden !important;
-	width: fit-content;
-	height: fit-content;
+	width: 100%;
+	height: 100%;
 }
 
-/* Core's .modal-header stays in flex flow (with margin-bottom) even with an empty title,
- * which was the source of the black bar above the image — and the close button is redundant
- * anyway since the image itself is the click-to-close target (cursor: zoom-out). */
-.modal.downlink-lightbox-modal .modal-header,
-.modal.downlink-lightbox-modal .modal-close-button {
-	display: none;
+.downlink-lightbox .lightbox-media {
+	flex: 1;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	min-height: 0;
 }
 
-.downlink-lightbox-image {
-	display: block;
-	/* Defensive backstop for the brief window before image-lightbox.ts's load handler sets
-	 * an explicit clamped pixel size (e.g. a cached image painting before JS runs). */
-	max-width: 90vw;
-	max-height: 90vh;
+/* This is what retired the old viewer's JS sizing pass: containing against a full-viewport box does
+ * by itself what fitToViewport() had to measure by hand to escape core's fixed-width .modal. */
+.downlink-lightbox .media-wrapper img {
+	max-width: 100%;
+	max-height: 100%;
+	width: auto;
+	height: auto;
 	object-fit: contain;
-	border-radius: var(--radius-m);
-	cursor: zoom-out;
+	padding: var(--size-4-2);
+	box-sizing: border-box;
+}
+
+/* Sits over the image, so it must not swallow clicks — the backdrop behind it is a close target. */
+.downlink-lightbox .lightbox-titlebar {
+	position: absolute;
+	top: 0;
+	left: 0;
+	right: 0;
+	display: flex;
+	justify-content: center;
+	pointer-events: none;
+	color: var(--lightbox-titlebar-color, white);
+	font-size: var(--font-ui-small);
 }
 
 /* Pinned to the top of the pane, so the transport controls are always reachable no matter how
@@ -281,10 +321,38 @@ img.downlink-preview-art-round {
 	margin: 0 auto;
 }
 
+/* What the panel is showing — "Podcast network", "Episode" — directly above the title.
+ *
+ * Uppercase and faint, which is doing real work rather than decoration: a normal-cased line here
+ * would read as another fact *about* the thing, sitting as it does in a column of them. Setting it
+ * apart typographically is what makes it read as a classification of everything below it. It's also
+ * why it's quiet — this is the one line the user stops needing once they know where they are. */
+.downlink-preview-meta-kind {
+	display: flex;
+	align-items: center;
+	gap: var(--size-4-1);
+	color: var(--text-faint);
+	font-size: var(--font-ui-smaller);
+	font-weight: var(--font-medium);
+	text-transform: uppercase;
+	letter-spacing: 0.06em;
+}
+
+/* setIcon sizes its svg from these rather than font-size, so matching the small label means setting
+ * them here — the same treatment the action buttons' icons get. */
+.downlink-preview-meta-kind-icon {
+	display: flex;
+	--icon-size: var(--icon-xs);
+	--icon-stroke: var(--icon-xs-stroke-width);
+}
+
 .downlink-preview-meta-title {
 	font-size: var(--font-ui-medium);
-	font-weight: var(--font-weight-bold);
+	font-weight: var(--font-bold);
 	color: var(--text-normal);
+	/* The kind line sits tight against the title it labels, closer than the panel's own row rhythm —
+	 * the pair reads as one heading rather than as two of the rows below it. */
+	margin-top: calc(-1 * var(--size-2-1));
 }
 
 /* The YouTube @handle, directly under the channel name. */
@@ -322,6 +390,29 @@ a.downlink-preview-meta-subtitle:hover {
 	color: var(--text-normal);
 	min-width: 0;
 	overflow-wrap: anywhere;
+}
+
+/* A value that copies itself when clicked (a channel ID). The affordance is carried by the text
+ * itself rather than a button beside it — see renderCopyableValue.
+ *
+ * A dotted underline on hover, not a solid one, and no accent color: this is deliberately *not*
+ * link-styled, because it doesn't navigate anywhere. Dotted-on-hover is the long-standing convention
+ * for "this text does something", and it stays out of the way until the pointer is on it — which
+ * matters for a row that is read far more often than it is clicked.
+ *
+ * Note there's no `user-select` change. The value stays selectable, so anyone who wants part of the
+ * string can still drag it out; a drag isn't a click, so the two don't collide. */
+.downlink-preview-meta-copyable {
+	cursor: pointer;
+	text-decoration-line: underline;
+	text-decoration-style: dotted;
+	text-decoration-color: transparent;
+	text-underline-offset: 0.2em;
+	transition: text-decoration-color 100ms ease-in-out;
+}
+
+.downlink-preview-meta-copyable:hover {
+	text-decoration-color: var(--text-faint);
 }
 
 /* Linked values (an episode's Podcast row points at the show note). Needed even though the anchor
@@ -395,6 +486,138 @@ a.downlink-preview-meta-value:hover {
 	display: flex;
 	--icon-size: var(--icon-s);
 	--icon-stroke: var(--icon-s-stroke-width);
+}
+
+/* The card grid — the notes this note stands for, each a miniature of the full info card. A podcast
+ * network's shows are the case it was built for: the network's own frontmatter is a name and a
+ * count, so what's worth looking at is the shows themselves. Full pane width, like the notes band
+ * below it, rather than inside the details band whose thumbnail column it doesn't use. */
+.downlink-preview-cards-host {
+	flex-shrink: 0;
+}
+
+/* Nothing to show (every other card type) — collapse so the panel's flex gap doesn't leave a band of
+ * dead space above the show notes. */
+.downlink-preview-cards-host:empty {
+	display: none;
+}
+
+.downlink-preview-cards {
+	display: grid;
+	/* Width-driven rather than a fixed column count: this panel is a narrow sidebar most of the time
+	 * and a full-width pane sometimes. 260px is about where a cover plus a readable label/value column
+	 * stops fitting, so a default sidebar gets a single column and a widened pane fills with more,
+	 * with no breakpoint to keep in step with the details band's.
+	 *
+	 * min(260px, 100%) rather than a bare 260px, and it is load-bearing: minmax's first argument is a
+	 * hard floor on the *column*, so below 260px of pane the track keeps its width and the card runs
+	 * off the right edge to be clipped by the leaf. Clamping the floor to the track's own width lets
+	 * the single column shrink with the pane, while a pane wide enough for two still gets two. */
+	grid-template-columns: repeat(auto-fill, minmax(min(260px, 100%), 1fr));
+	gap: var(--size-4-2);
+}
+
+/* Cover beside the text, not above it as on the full card: a sidebar-width cover on top would push
+ * the second show below the fold, which is the one thing a grid of them exists to avoid.
+ *
+ * The color and text-decoration resets are for the anchor form — core styles .internal-link, and
+ * without them the whole card renders accent-colored and underlined. */
+.downlink-preview-card {
+	display: flex;
+	align-items: flex-start;
+	gap: var(--size-4-2);
+	padding: var(--size-4-2);
+	border: 1px solid var(--background-modifier-border);
+	border-radius: var(--radius-m);
+	background-color: var(--background-secondary);
+	font-size: var(--font-ui-small);
+	color: var(--text-muted);
+	text-decoration: none;
+	min-width: 0;
+}
+
+a.downlink-preview-card {
+	cursor: pointer;
+}
+
+a.downlink-preview-card:hover {
+	background-color: var(--background-modifier-hover);
+	color: var(--text-muted);
+	text-decoration: none;
+}
+
+.downlink-preview-card-art {
+	width: 72px;
+	height: 72px;
+	flex-shrink: 0;
+	object-fit: cover;
+	background-color: var(--background-primary);
+	border-radius: var(--radius-s);
+}
+
+/* A playlist's cover is one of its videos' thumbnails, so squaring it would cut the sides off the
+ * frame. Wider than the square rather than shorter at the same width: 72px of a 16:9 frame is 40px
+ * tall, which reads as a strip beside two lines of text rather than as the image identifying it. */
+.downlink-preview-card-art-wide {
+	width: 96px;
+	height: auto;
+	aspect-ratio: 16 / 9;
+}
+
+/* min-width: 0 for the usual flex reason: without it a long category string sizes the item to its
+ * own content and pushes the card past its grid column. */
+.downlink-preview-card-body {
+	display: flex;
+	flex-direction: column;
+	gap: var(--size-4-1);
+	flex: 1;
+	min-width: 0;
+}
+
+/* Clamped rather than ellipsized on one line: two lines of a long show name still identify it. */
+.downlink-preview-card-title {
+	color: var(--text-normal);
+	font-weight: var(--font-bold);
+	display: -webkit-box;
+	-webkit-box-orient: vertical;
+	-webkit-line-clamp: 2;
+	overflow: hidden;
+}
+
+/* Not click-to-expand, unlike the panel's own description above: the card's whole surface is a link
+ * to the note that holds the full text, so a click here should go there. */
+.downlink-preview-card-description {
+	margin: 0;
+	display: -webkit-box;
+	-webkit-box-orient: vertical;
+	-webkit-line-clamp: 3;
+	overflow: hidden;
+}
+
+/* The same rows as the full card, a size down: inside a card they're sharing a sidebar's width with
+ * a 72px cover, so the label column has to cost less than it does in the panel's own details. */
+.downlink-preview-card .downlink-preview-meta-row {
+	font-size: var(--font-ui-smaller);
+}
+
+/* Narrow pane: the cover moves above the text instead of beside it, the same trade the details band
+ * makes at its own threshold.
+ *
+ * Beside the text, the cover and the card's gap cost a fixed ~80px however narrow the pane gets, and
+ * past a point that is most of the line — "Categories  Comedy, Society & Culture" breaking one word
+ * per line against a 110px column. Stacking hands those 80px back to every row, at the cost of one
+ * cover's height per card. 260px is where the text column drops under about 150px, which is roughly
+ * the widest label plus a readable value beside it. */
+@container downlink-preview (max-width: 260px) {
+	.downlink-preview-card {
+		flex-direction: column;
+	}
+
+	/* The cover stays 72px rather than stretching to the card: full width it would be a ~200px square
+	 * per show, which puts the second one below the fold — the thing the grid exists to avoid. */
+	.downlink-preview-card-art {
+		align-self: flex-start;
+	}
 }
 
 /* An episode's show-notes section: the `# Show Notes` body of the note, run through
