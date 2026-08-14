@@ -1,6 +1,7 @@
-// Selects which enclosure to play for a podcast episode, implementing the HLS-first
-// video hierarchy: prefer HLS from <podcast:alternateEnclosure> when present, falling
-// back to the standard mp4 <enclosure>. Pure function: no DOM, no network.
+// Works out what a podcast episode can play — the audio and the video it publishes, as two
+// independently selectable tracks — implementing the HLS-first video hierarchy: prefer HLS from
+// <podcast:alternateEnclosure> when present, falling back to the standard mp4 <enclosure>.
+// Pure function: no DOM, no network.
 
 import { PodcastEpisode } from '../types';
 
@@ -11,6 +12,24 @@ export interface SelectedSource {
 	mimeType: string;
 	kind: PlaybackKind;
 	isHls: boolean;
+	/**
+	 * Where playback goes if this source turns out to be unplayable — the standard enclosure sitting
+	 * behind an HLS alternate. Same kind as the source it backs, so a failed HLS video falls back to
+	 * video rather than dropping the listener into the audio track without saying so.
+	 */
+	fallback?: { url: string; mimeType: string };
+}
+
+/**
+ * The two things one episode can play. Both present is what earns the panel's audio/video toggle —
+ * the reason a feed publishes an HLS alternate beside a standard enclosure at all.
+ *
+ * Either can be absent: an audio-only show has no video, and a video-only one has no separate audio.
+ * Never both, for anything that reached here with a playable enclosure.
+ */
+export interface PlaybackTracks {
+	audio?: SelectedSource;
+	video?: SelectedSource;
 }
 
 export interface SelectPlaybackSourceOptions {
@@ -28,7 +47,9 @@ function classifyKind(mimeType: string | undefined): PlaybackKind {
 	return mimeType?.toLowerCase().startsWith('audio/') ? 'audio' : 'video';
 }
 
-/** Picks the first HLS alternate enclosure with at least one usable source URI. */
+/** Picks the first HLS alternate enclosure with at least one usable source URI. HLS is treated as
+ *  video: the mime type says nothing either way, and a feed that goes to the trouble of publishing
+ *  an adaptive stream beside its enclosure is publishing the picture. */
 function findHlsSource(episode: PodcastEpisode): SelectedSource | undefined {
 	for (const alt of episode.alternateEnclosures) {
 		if (!isHlsMimeType(alt.type)) continue;
@@ -46,24 +67,81 @@ function findStandardSource(episode: PodcastEpisode): SelectedSource | undefined
 }
 
 /**
- * Chooses the enclosure to play for an episode.
- * Audio episodes always play their standard enclosure directly (audio streams natively;
- * there's no HLS hierarchy for audio). Video episodes prefer an HLS alternate enclosure
- * unless `preferStandardVideoOverHls` is set, or none is available, in which case the
- * standard mp4 enclosure is used. Returns undefined if nothing playable was found.
+ * The first alternate enclosure whose own mime type declares it to be `kind` — how a feed publishes
+ * the other half of a show that ships as both, e.g. an audio/mpeg alternate beside a video enclosure.
+ *
+ * Matched on the type's own prefix rather than through classifyKind, which answers "audio or not"
+ * and so reads anything unrecognized as video. That default is right for the standard <enclosure>,
+ * where a missing type is a malformed feed and video is the safer guess; it is wrong here, where the
+ * alternates are a list to search and a wrong match would offer the reader a toggle to a subtitle
+ * file. An untyped alternate is skipped for the same reason.
  */
-export function selectPlaybackSource(
-	episode: PodcastEpisode,
-	opts: SelectPlaybackSourceOptions,
-): SelectedSource | undefined {
-	if (classifyKind(episode.enclosureType) === 'audio') {
-		return findStandardSource(episode);
+function findAlternateSource(episode: PodcastEpisode, kind: PlaybackKind): SelectedSource | undefined {
+	for (const alt of episode.alternateEnclosures) {
+		if (!alt.type.toLowerCase().startsWith(`${kind}/`)) continue;
+		const [url] = alt.sources;
+		if (!url) continue;
+		return { url, mimeType: alt.type, kind, isHls: false };
 	}
+	return undefined;
+}
 
-	if (!opts.preferStandardVideoOverHls) {
-		const hlsSource = findHlsSource(episode);
-		if (hlsSource) return hlsSource;
-	}
+/**
+ * Everything this episode can play, split by kind.
+ *
+ * The standard <enclosure> claims whichever slot its own mime type names — it's the canonical
+ * source, the one every podcast client plays — and the alternates fill what it leaves. Video is
+ * where the hierarchy applies: an HLS alternate wins unless `preferStandardVideoOverHls` inverts it,
+ * with whichever lost becoming the other's fallback.
+ */
+export function selectPlaybackTracks(episode: PodcastEpisode, opts: SelectPlaybackSourceOptions): PlaybackTracks {
+	const standard = findStandardSource(episode);
 
-	return findStandardSource(episode);
+	const audio = standard?.kind === 'audio' ? standard : findAlternateSource(episode, 'audio');
+
+	const hls = findHlsSource(episode);
+	const standardVideo = standard?.kind === 'video' ? standard : findAlternateSource(episode, 'video');
+	const [preferred, backup] = opts.preferStandardVideoOverHls ? [standardVideo, hls] : [hls, standardVideo];
+
+	// A fallback is only attached to HLS, because HLS is the only source that has a route to one: the
+	// player reaches for it when hls.js gives up, and a plain mp4 that fails to load fails inside the
+	// element with nothing to hand off to. Attaching one the other way round would be a promise
+	// nothing can keep.
+	const video =
+		preferred?.isHls && backup
+			? { ...preferred, fallback: { url: backup.url, mimeType: backup.mimeType } }
+			: (preferred ?? backup);
+
+	return { audio, video };
+}
+
+/**
+ * Which track an episode opens on when the user hasn't said.
+ *
+ * **Video, whenever there is one.** A publisher who goes to the trouble of shipping an HLS alternate
+ * beside their audio enclosure is shipping a show meant to be watched — the enclosure is audio
+ * because that's what every podcast app in the world can play, not because it's the better of the
+ * two. Preview isn't a podcast app and has no such constraint, so it opens on the richer one and the
+ * toggle is there for anyone who'd rather listen.
+ *
+ * Not a per-episode reading of the `<enclosure>` type: that made an audio-first feed with video
+ * alternates open on audio forever, which is the case this whole feature exists to serve.
+ *
+ * An audio-only episode has no video track, and resolveTrackKind corrects to what actually exists —
+ * so this is a preference, not an assertion.
+ */
+export const DEFAULT_TRACK: PlaybackKind = 'video';
+
+/**
+ * The track to actually load: `preferred` when this episode has it, the other one when it doesn't,
+ * and undefined when there's nothing playable at all.
+ *
+ * The fallback to the other kind is what lets a remembered preference outlive the episodes that
+ * can't honor it — choosing video on one episode shouldn't leave the next audio-only one silent, and
+ * shouldn't forget the choice either.
+ */
+export function resolveTrackKind(tracks: PlaybackTracks, preferred: PlaybackKind): PlaybackKind | undefined {
+	if (tracks[preferred]) return preferred;
+	const other: PlaybackKind = preferred === 'audio' ? 'video' : 'audio';
+	return tracks[other] ? other : undefined;
 }

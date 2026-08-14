@@ -40,6 +40,11 @@ export function syncNoteToPreview(plugin: DownlinkPlugin, file: TFile): void {
 	const view = leaf?.view;
 	if (!(view instanceof PreviewView)) return;
 
+	// The user has pinned the panel to what it's showing — usually because they're writing notes on it
+	// and opening their own note would otherwise tear the player down mid-episode. Bailing here, rather
+	// than inside the view, is what makes the lock total: no read, no render, nothing to go stale.
+	if (view.isLocked()) return;
+
 	const cache = plugin.app.metadataCache.getFileCache(file);
 	const fm = cache?.frontmatter;
 	if (!fm) return;

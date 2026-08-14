@@ -5,10 +5,26 @@
 // Named for what it does rather than for playback: the roadmap's feed types run to newsletters,
 // press releases and journals, and a Federal Register entry has nothing to play.
 
-import { Component, ItemView, Keymap, MarkdownRenderer, Notice, WorkspaceLeaf, setIcon, setTooltip } from 'obsidian';
+import {
+	Component,
+	ItemView,
+	Keymap,
+	MarkdownRenderer,
+	Notice,
+	ToggleComponent,
+	WorkspaceLeaf,
+	setIcon,
+	setTooltip,
+} from 'obsidian';
 import DownlinkPlugin from '../main';
 import { PodcastEpisode } from '../types';
-import { selectPlaybackSource } from '../utils/enclosure-selection';
+import {
+	DEFAULT_TRACK,
+	PlaybackKind,
+	PlaybackTracks,
+	resolveTrackKind,
+	selectPlaybackTracks,
+} from '../utils/enclosure-selection';
 import { ImageLightbox, LightboxImage } from './image-lightbox';
 import { isLinkClickButton, onLinkClick } from './link-clicks';
 import { MediaPlayer } from './media-player';
@@ -149,10 +165,46 @@ export interface PreviewCardDisplay {
 	notes?: { markdown: Promise<string | undefined>; sourcePath: string; label: string };
 }
 
+/**
+ * One end of a switch in the control band: the icon labelling it, and what that end means.
+ *
+ * Icons rather than words, because in a pane this narrow a pair of glyphs says it better than a pair
+ * of labels, and because the switch between them is already carrying the state.
+ */
+interface SwitchEnd {
+	/** Lucide icon id. */
+	icon: string;
+	tooltip: string;
+}
+
+/** A labelled two-state switch: an icon at each end, core's own toggle in the middle. */
+interface SwitchSpec {
+	/** Names the control for a screen reader — the flanking icons can't be read as one. */
+	label: string;
+	/** Tooltip on the switch itself, describing what it switches. */
+	tooltip: string;
+	/** Left end, drawn when the switch is off. */
+	off: SwitchEnd;
+	/** Right end, drawn when the switch is on. */
+	on: SwitchEnd;
+	value: boolean;
+	onChange: (on: boolean) => void;
+}
+
+const AUDIO_END: SwitchEnd = { icon: 'ear', tooltip: 'Listen to the audio' };
+const VIDEO_END: SwitchEnd = { icon: 'eye', tooltip: 'Watch the video' };
+
+// `lock-open`, not `open-lock` — verified against the icon registry in the installed obsidian.asar,
+// where `open-lock` doesn't exist. setIcon fails silently on an unknown id, drawing nothing at all,
+// so a wrong name here is an invisible control rather than an error.
+const UNLOCKED_END: SwitchEnd = { icon: 'lock-open', tooltip: 'Follow whichever note is active' };
+const LOCKED_END: SwitchEnd = { icon: 'lock', tooltip: 'Stay on this note' };
+
 export class PreviewView extends ItemView {
 	private mediaPlayer?: MediaPlayer;
 	private artEl!: HTMLElement;
 	private mediaHostEl!: HTMLElement;
+	private controlsHostEl!: HTMLElement;
 	private thumbsHostEl!: HTMLElement;
 	private metaEl!: HTMLElement;
 	private cardsEl!: HTMLElement;
@@ -164,6 +216,32 @@ export class PreviewView extends ItemView {
 	 *  child components (embeds, callouts), so each render gets its own component to unload rather
 	 *  than piling children onto the view for as long as the sidebar stays open. */
 	private showNotesComponent?: Component;
+	/**
+	 * Which track the user last chose, carried to the next episode that publishes it.
+	 *
+	 * Someone who switches a show to video means it about the show, not about the one episode — and
+	 * a toggle that snapped back to audio on every navigation would have to be re-flipped down the
+	 * whole feed. Held on the view rather than in settings deliberately: it's a viewing mode for the
+	 * session, not a preference worth writing to data.json and syncing across the user's devices
+	 * (`preferStandardVideoOverHls` is the setting that shapes what's on offer here).
+	 */
+	private preferredTrack?: PlaybackKind;
+	/** The current episode's artwork levels, held so a track switch can redraw them at the size that
+	 *  track calls for (see renderEpisodeArtwork). Only the episode player needs this — the info cards
+	 *  have nothing that changes under them. */
+	private episodeArtwork?: { candidates: ArtworkCandidate[]; alt: string };
+	/**
+	 * Pins the panel to the note it's showing, so navigating the editor doesn't change it.
+	 *
+	 * The case it exists for: taking notes *on* an episode. The moment you open your own note to write
+	 * in it, the panel would otherwise follow you there and tear down the player mid-sentence — losing
+	 * both your place in the audio and the metadata you were reading off.
+	 *
+	 * Deliberately **not** persisted and unlocked by default. It's a mode you're in for as long as
+	 * you're working on one thing, and a panel that came back locked to an episode from last week —
+	 * silently ignoring every note you opened — would read as broken rather than as remembered.
+	 */
+	private locked = false;
 
 	constructor(leaf: WorkspaceLeaf, private plugin: DownlinkPlugin) {
 		super(leaf);
@@ -196,6 +274,12 @@ export class PreviewView extends ItemView {
 		// Holds the primary artwork — the most specific image available (see renderArtwork). Scrolls
 		// under the pinned player above it.
 		this.artEl = container.createDiv({ cls: 'downlink-preview-art' });
+
+		// Below the player and the artwork, above the facts: these are controls over what's showing
+		// above them, so they belong with the playback surface rather than in among the detail rows —
+		// and putting them under the artwork keeps them out of the sticky band, where they would eat
+		// height the transport controls need in a short pane.
+		this.controlsHostEl = container.createDiv({ cls: 'downlink-preview-controls-host' });
 
 		// The broader artwork levels and the detail rows share one horizontal band: thumbnails in a
 		// narrow left column, facts filling the width to their right. Stacked vertically (as they
@@ -254,46 +338,186 @@ export class PreviewView extends ItemView {
 			notes?: { markdown: Promise<string | undefined>; sourcePath: string; label: string };
 		},
 	): void {
-		const source = selectPlaybackSource(episode, {
+		const tracks = selectPlaybackTracks(episode, {
 			preferStandardVideoOverHls: this.plugin.settings.preferStandardVideoOverHls,
 		});
 
-		if (!source) {
+		// The remembered choice leads, video by default, and resolveTrackKind falls back to whatever
+		// this episode actually publishes — so a preference survives an episode that can't honor it
+		// (an audio-only one mid-feed) rather than being spent on it.
+		const track = resolveTrackKind(tracks, this.preferredTrack ?? DEFAULT_TRACK);
+
+		if (!track) {
 			this.renderEmptyState('No playable source found for this episode.');
 			return;
 		}
 
 		this.resetView();
 
-		const mediaEl =
-			source.kind === 'video'
-				? this.mediaHostEl.createEl('video', { attr: { controls: true, playsinline: true } })
-				: this.mediaHostEl.createEl('audio', { attr: { controls: true } });
-
-		this.mediaPlayer = new MediaPlayer(mediaEl, {
+		this.mediaPlayer = new MediaPlayer(this.mediaHostEl, {
 			onFallback: (reason) => new Notice(`Downlink: ${reason}`),
 		});
+		this.mediaPlayer.load(tracks, track);
 
-		const mp4Fallback =
-			source.isHls && episode.enclosureUrl
-				? { url: episode.enclosureUrl, mimeType: episode.enclosureType ?? 'video/mp4' }
-				: undefined;
-
-		this.mediaPlayer.load(source, mp4Fallback);
-
-		this.renderArtwork(
-			[
+		this.episodeArtwork = {
+			candidates: [
 				{ url: options?.channelImageUrl, label: 'Cover' },
 				{ url: episode.imageUrl, label: 'Episode' },
 				{ url: options?.chapterImageUrl, label: 'Chapter' },
 			],
-			episode.title,
-		);
+			alt: episode.title,
+		};
+		this.renderEpisodeArtwork(track);
+
+		this.renderControls({ tracks, active: track });
 
 		this.renderTitle(episode.title, options?.kind);
 		for (const row of options?.rows ?? []) this.renderMetaRow(this.metaEl, row);
 
 		this.renderNotesWhenReady(options?.notes);
+	}
+
+	/**
+	 * The control band under the player: what's playing, and whether the panel follows the editor.
+	 *
+	 * The lock is drawn in every mode — it's a control over the panel rather than over playback, and a
+	 * user reading a show's card has the same reason to pin it as one listening to an episode. The
+	 * audio/video switch is drawn only when there's a choice to make, so a single-track episode shows
+	 * the lock alone.
+	 */
+	private renderControls(playback?: { tracks: PlaybackTracks; active: PlaybackKind }): void {
+		if (playback?.tracks.audio && playback.tracks.video) this.renderTrackSwitch(playback.active);
+		this.renderLockSwitch();
+	}
+
+	/**
+	 * The audio/video switch, for an episode that publishes both.
+	 *
+	 * This is what an HLS alternate enclosure beside a standard one is *for* — the same episode in two
+	 * shapes, so the listener picks the one their situation calls for and can change their mind halfway
+	 * through. The player keeps the playhead and the play state across the switch (see MediaPlayer),
+	 * which is where the continuity a listener actually notices lives.
+	 */
+	private renderTrackSwitch(active: PlaybackKind): void {
+		this.renderSwitch({
+			label: 'Play as audio or video',
+			tooltip: 'Switch between audio and video',
+			off: AUDIO_END,
+			on: VIDEO_END,
+			value: active === 'video',
+			onChange: (on) => {
+				const kind: PlaybackKind = on ? 'video' : 'audio';
+				this.preferredTrack = kind;
+				this.mediaPlayer?.setTrack(kind);
+				// The video is now showing the picture (or has stopped) — see renderEpisodeArtwork.
+				this.renderEpisodeArtwork(kind);
+			},
+		});
+	}
+
+	/**
+	 * The lock, which stops the panel following the active note.
+	 *
+	 * Unlocking resumes immediately rather than waiting for the next navigation: the user is looking at
+	 * a panel that has been ignoring where they are, and leaving it stale until they happen to open
+	 * something would make unlocking look like it did nothing.
+	 */
+	private renderLockSwitch(): void {
+		this.renderSwitch({
+			label: 'Lock the preview to this note',
+			tooltip: 'Keep this note in the preview while you navigate',
+			off: UNLOCKED_END,
+			on: LOCKED_END,
+			value: this.locked,
+			onChange: (on) => {
+				this.locked = on;
+				if (!on) this.plugin.syncPreviewToActiveNote();
+			},
+		});
+	}
+
+	/**
+	 * Draws one labelled switch into the control band: icon, toggle, icon.
+	 *
+	 * Obsidian's own ToggleComponent rather than a hand-rolled switch, so it inherits the vault's theme
+	 * — including whatever a user's snippet does to toggles everywhere else in the app. A plugin drawing
+	 * its own would be the one control in the panel that doesn't match.
+	 *
+	 * The flanking icons are the label, and they're clickable too: an icon naming one end of a switch
+	 * that does nothing when pressed is a dead target sitting right beside a live one.
+	 */
+	private renderSwitch(spec: SwitchSpec): void {
+		const rowEl = this.controlsHostEl.createDiv({
+			cls: 'downlink-preview-switch',
+			// Grouped and labelled because the switch alone doesn't say what it switches — the two icons
+			// flanking it are the label, and a screen reader has no way to read them as one.
+			attr: { role: 'group', 'aria-label': spec.label },
+		});
+
+		const ends = new Map<boolean, HTMLElement>();
+		const drawEnd = (end: SwitchEnd, value: boolean): void => {
+			const iconEl = rowEl.createSpan({ cls: 'downlink-preview-switch-end' });
+			setIcon(iconEl, end.icon);
+			setTooltip(iconEl, end.tooltip);
+			iconEl.addEventListener('click', () => select(value));
+			ends.set(value, iconEl);
+		};
+
+		const markEnds = (value: boolean): void => {
+			for (const [endValue, iconEl] of ends) iconEl.toggleClass('is-active', endValue === value);
+		};
+
+		drawEnd(spec.off, false);
+		const toggle = new ToggleComponent(rowEl);
+		drawEnd(spec.on, true);
+
+		// Tracked here rather than read back off the switch, so the guard below holds whether a click
+		// arrived from the switch itself or from one of the icons flanking it.
+		let current = spec.value;
+		const select = (value: boolean): void => {
+			// Also the re-entrancy guard: setValue() fires onChange in Obsidian's implementation, which
+			// lands straight back here. `current` is already updated by then, so the second pass stops.
+			if (value === current) return;
+			current = value;
+
+			toggle.setValue(value);
+			markEnds(value);
+			spec.onChange(value);
+		};
+
+		// Set before onChange is registered, so seeding the switch can't fire the callback.
+		toggle.setValue(spec.value);
+		toggle.setTooltip(spec.tooltip);
+		markEnds(spec.value);
+
+		toggle.onChange(select);
+	}
+
+	/** Whether the panel is pinned to the note it's showing. Read by active-note-sync, which skips
+	 *  syncing entirely while this is true — see the `locked` field for why it exists. */
+	isLocked(): boolean {
+		return this.locked;
+	}
+
+	/**
+	 * Draws the episode's artwork for the track that's playing, and redraws it when the track changes.
+	 *
+	 * **Video demotes the episode art to a thumbnail.** With the picture playing above, a large still
+	 * of that same episode is showing the reader something they're already watching, and pushing the
+	 * title and facts below the fold to do it. Stacked with the show cover in the details band it stays
+	 * reachable — and still opens the lightbox at full size — without claiming the pane for it.
+	 *
+	 * Audio keeps the large primary image: it's the only thing on screen identifying what's playing,
+	 * which is exactly the job artwork does in every podcast app.
+	 */
+	private renderEpisodeArtwork(track: PlaybackKind): void {
+		if (!this.episodeArtwork) return;
+
+		this.artEl.empty();
+		this.thumbsHostEl.empty();
+
+		const { candidates, alt } = this.episodeArtwork;
+		this.renderArtwork(candidates, alt, { thumbnailsOnly: track === 'video' });
 	}
 
 	/**
@@ -356,6 +580,8 @@ export class PreviewView extends ItemView {
 			this.renderThumbnails([{ url: options.channelImageUrl, label: 'Channel', shape: 'round' }], video.title);
 		}
 
+		this.renderControls();
+
 		// A styled title element rather than setText on the container: the plain text node this
 		// replaced couldn't carry the title styling the other two cards use, and left nothing for the
 		// detail rows below it to sit against.
@@ -370,6 +596,8 @@ export class PreviewView extends ItemView {
 		this.resetView();
 
 		this.renderArtwork(info.artwork ?? [], info.title);
+
+		this.renderControls();
 
 		this.renderTitle(info.title, info.kind);
 
@@ -643,8 +871,12 @@ export class PreviewView extends ItemView {
 	 *
 	 * Clicking any of them opens the whole stack rather than that one image, so the lightbox's arrow
 	 * keys move between the levels — which is also what gives a `viewerOnly` level somewhere to be.
+	 *
+	 * `thumbnailsOnly` drops the promotion and stacks every level in the thumbnail column instead, for
+	 * when something above is already showing the picture (a playing video — see renderEpisodeArtwork).
+	 * The stack keeps its order, so the level that would have been primary is simply the top thumbnail.
 	 */
-	private renderArtwork(candidates: ArtworkCandidate[], alt: string): void {
+	private renderArtwork(candidates: ArtworkCandidate[], alt: string, options?: { thumbnailsOnly?: boolean }): void {
 		// Dropping duplicates keeps an episode that simply reuses the show's cover from rendering
 		// the same image twice. Walking most-specific-first means the survivor of a duplicate pair
 		// is the more specific level, so it's the one that gets promoted to primary below.
@@ -657,25 +889,26 @@ export class PreviewView extends ItemView {
 			artwork.unshift({ ...candidate, url });
 		}
 
-		// Leaves `drawn` holding just the broader levels to render as thumbnails.
+		// Leaves `drawn` holding just the broader levels to render as thumbnails — or every level, when
+		// there's no primary image to be broader *than*.
 		const drawn = artwork.filter((art) => !art.viewerOnly);
-		const primary = drawn.pop();
-		if (!primary) return;
+		const primary = options?.thumbnailsOnly ? undefined : drawn.pop();
 
 		// Thumbnails run most specific → broadest, the reverse of the order the candidates arrive in,
 		// so they read as a zoom out from the primary image: with a chapter image playing large, the
 		// episode's own art sits nearest it and the show cover furthest.
 		const thumbnails = drawn.reverse();
+		if (!primary && thumbnails.length === 0) return;
 
 		// The viewer's order is the panel's reading order — primary first, then the thumbnails as
 		// they sit beside it — with the undrawn levels last, since nothing on screen points at them.
 		const images: LightboxImage[] = [
-			primary,
+			...(primary ? [primary] : []),
 			...thumbnails,
 			...artwork.filter((art) => art.viewerOnly),
 		].map((art) => ({ url: art.url, label: art.label, alt: `${art.label}: ${alt}` }));
 
-		this.createArtImage(this.artEl, primary, alt, images, 'downlink-preview-art-primary');
+		if (primary) this.createArtImage(this.artEl, primary, alt, images, 'downlink-preview-art-primary');
 		this.renderThumbnails(thumbnails, alt, images);
 	}
 
@@ -768,14 +1001,17 @@ export class PreviewView extends ItemView {
 	/**
 	 * A value that copies itself to the clipboard when clicked.
 	 *
-	 * A channel ID goes into an API console, a URL, or a support thread, and selecting 24 characters
-	 * of base64 out of a sidebar row by hand — with no word boundary for a double-click to catch,
-	 * since it's one unbroken token — is exactly the friction this panel should absorb.
+	 * A channel ID goes into an API console, a URL, or a support thread — and there is no other way to
+	 * get it out of this panel. Obsidian sets `user-select: none` on `body` and the panel doesn't opt
+	 * back in (see the Obsidian internals section of CLAUDE.md for why that was tried and reverted), so
+	 * the text here cannot be selected by hand at all: no drag, no double-click, no Ctrl+C. That makes
+	 * this the only route rather than a convenience, which is worth knowing before anyone decides the
+	 * row would read more cleanly without it.
 	 *
 	 * The text is the control, rather than an icon button beside it. The button read as a second
 	 * element competing with the value it belonged to, in a row already made of a label and a value;
 	 * the text carries its own affordance through the cursor, the hover, and the tooltip, and costs
-	 * the row nothing. Selecting the value by hand still works — a drag isn't a click.
+	 * the row nothing.
 	 */
 	private renderCopyableValue(row: HTMLElement, value: string, notice: string): void {
 		const valueEl = row.createSpan({
@@ -811,8 +1047,14 @@ export class PreviewView extends ItemView {
 			this.showNotesComponent = undefined;
 		}
 
+		this.episodeArtwork = undefined;
+
+		// `locked` deliberately survives this: resetView tears down the *contents* of the panel, and the
+		// lock is a mode the panel is in. (While locked nothing re-renders anyway — the sync that would
+		// have called this is exactly what the lock stops.)
 		this.mediaHostEl.empty();
 		this.artEl.empty();
+		this.controlsHostEl.empty();
 		this.thumbsHostEl.empty();
 		this.metaEl.empty();
 		this.cardsEl.empty();

@@ -51,6 +51,22 @@ const TEST_EPISODE_HLS: PodcastEpisode = {
 	transcripts: [],
 };
 
+// An audio show with a video alternate — the shape the Preview panel's audio/video toggle exists for,
+// and the only one that renders it.
+const TEST_EPISODE_BOTH: PodcastEpisode = {
+	title: '[Dev] Audio + video test episode',
+	guid: 'downlink-dev-both',
+	enclosureUrl: 'https://www.soundhelix.com/examples/mp3/SoundHelix-Song-1.mp3',
+	enclosureType: 'audio/mpeg',
+	alternateEnclosures: [
+		{
+			type: 'application/vnd.apple.mpegurl',
+			sources: ['https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8'],
+		},
+	],
+	transcripts: [],
+};
+
 const TEST_EPISODE_AUDIO: PodcastEpisode = {
 	title: '[Dev] Audio test episode',
 	guid: 'downlink-dev-audio',
@@ -160,6 +176,11 @@ export default class DownlinkPlugin extends Plugin {
 			id: 'dev-load-test-episode-audio',
 			name: '[Dev] Load test episode (Audio)',
 			callback: () => this.loadTestEpisode(TEST_EPISODE_AUDIO),
+		});
+		this.addCommand({
+			id: 'dev-load-test-episode-both',
+			name: '[Dev] Load test episode (Audio + video)',
+			callback: () => this.loadTestEpisode(TEST_EPISODE_BOTH),
 		});
 
 		this.addCommand({
@@ -299,6 +320,18 @@ export default class DownlinkPlugin extends Plugin {
 	 */
 	private closeLegacyPlayerLeaves(): void {
 		for (const leaf of this.app.workspace.getLeavesOfType(LEGACY_MEDIA_PLAYER_VIEW_TYPE)) leaf.detach();
+	}
+
+	/**
+	 * Re-syncs the Preview panel to whatever note is active right now.
+	 *
+	 * Exists for the panel's lock: unlocking has to catch the panel up immediately, and the view can't
+	 * call syncNoteToPreview itself without importing the module that imports it. A method on the
+	 * plugin costs nothing — the view already holds a reference — and keeps the import one-way.
+	 */
+	syncPreviewToActiveNote(): void {
+		const activeFile = this.app.workspace.getActiveFile();
+		if (activeFile) syncNoteToPreview(this, activeFile);
 	}
 
 	private async activatePreviewView(): Promise<WorkspaceLeaf | null> {

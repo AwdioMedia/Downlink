@@ -113,6 +113,28 @@ A view for a single playlist, showing its videos in playlist order.
 
 ## Playback
 
+### Seamless switching inside one HLS playlist
+
+Preview's audio/video toggle switches between the two sources an episode *publishes* — its
+`<enclosure>` and its `<podcast:alternateEnclosure>` — by rebuilding the media element and carrying
+the playhead and play state across. The switch is continuous to the listener, but it does rebuffer.
+
+The genuinely seamless version is a different case: one HLS master playlist that carries an
+audio-only rendition alongside its A/V variants, where `hls.currentLevel` drops the video track
+without touching the timeline at all. Two things are in the way, and neither is small:
+
+- **It can't be known in advance.** Whether a manifest has an audio-only rendition is only visible
+  after `MANIFEST_PARSED`, so the toggle would have to appear mid-playback on some episodes and not
+  others — a control that materializes a second after the user hits play.
+- **The element problem is unsolved, not deferred.** Staying seamless means staying in the same
+  `<video>` element, which then has no video track to show. Collapsing it to its control bar depends
+  on how Chromium sizes native media controls in a short element, which is undocumented and has no
+  guarantee across Electron versions; an `<audio>` element is the only thing that reliably renders a
+  transport bar alone.
+
+Worth revisiting if podcast hosts start publishing combined manifests — today they publish separate
+alternate enclosures, which is the shape the toggle already handles.
+
 ### Local downloads
 
 An opt-in "Download content locally" toggle under Settings → Advanced, for users who want episodes

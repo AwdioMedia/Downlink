@@ -293,6 +293,66 @@ img.downlink-preview-art-round {
 	width: 100%;
 }
 
+/* The control band: audio/video when the episode publishes both, and the lock, which every mode gets.
+ * Sits under the player and the artwork, so these read as controls over what's showing above them
+ * rather than as more facts in the details band below.
+ *
+ * The generous column gap is doing real work — these are two unrelated controls sharing a line, and at
+ * the switches' own spacing they'd read as one four-icon widget. It wraps because two switches plus
+ * four icons is most of the panel's 180px floor, and a control that runs off the edge is worse than
+ * one on a second line.
+ *
+ * `:empty` collapses it in the empty state (nothing to lock onto), so the panel's flex gap doesn't
+ * leave a band of dead space. resetView() empties it before every render, so that tracks exactly. */
+.downlink-preview-controls-host {
+	display: flex;
+	flex-wrap: wrap;
+	justify-content: center;
+	align-items: center;
+	gap: var(--size-4-2) var(--size-4-5);
+	flex-shrink: 0;
+}
+
+.downlink-preview-controls-host:empty {
+	display: none;
+}
+
+/* One switch with an icon at each end, the shape a two-state control takes everywhere else in
+ * Obsidian. The switch itself is core's own ToggleComponent, so it inherits the vault's theme —
+ * including whatever a user's snippet does to toggles app-wide — rather than being the one control in
+ * the panel that doesn't match. Nothing here styles .checkbox-container: that's core's, and restyling
+ * it is how a plugin ends up fighting the user's theme. */
+.downlink-preview-switch {
+	display: inline-flex;
+	align-items: center;
+	gap: var(--size-4-2);
+}
+
+/* The glyphs flanking a switch (`ear`/`eye`, `lock-open`/`lock`). They're the label — which is why
+ * they're clickable too: an icon that names one end of a switch and does nothing when pressed is a
+ * dead target sitting right beside a live one.
+ *
+ * setIcon sizes its svg off these variables rather than font-size, so the glyph is scaled here — the
+ * same treatment the action buttons and the kind line get. */
+.downlink-preview-switch-end {
+	display: flex;
+	color: var(--text-faint);
+	cursor: pointer;
+	--icon-size: var(--icon-s);
+	--icon-stroke: var(--icon-s-stroke-width);
+}
+
+.downlink-preview-switch-end:hover {
+	color: var(--text-muted);
+}
+
+/* The end that's live, in the accent the switch's own knob carries when it's on — so the icon and the
+ * switch say the same thing in the same color, rather than the icon being a second thing to read.
+ * Faint → accent is a big enough jump to catch peripherally, which muted → normal was not. */
+.downlink-preview-switch-end.is-active {
+	color: var(--text-accent);
+}
+
 /* The right-hand column of the details band. flex: 1 claims whatever width the thumbnails don't
  * use, and min-width: 0 lets it actually shrink — a flex item's automatic minimum size is its
  * content, so without it a long title or URL value would push the band wider than the pane and
@@ -400,8 +460,10 @@ a.downlink-preview-meta-subtitle:hover {
  * for "this text does something", and it stays out of the way until the pointer is on it — which
  * matters for a row that is read far more often than it is clicked.
  *
- * Note there's no `user-select` change. The value stays selectable, so anyone who wants part of the
- * string can still drag it out; a drag isn't a click, so the two don't collide. */
+ * There's no `user-select` change here, and that's the point rather than an omission: nothing in the
+ * panel is selectable (Obsidian sets `user-select: none` on `body`, and opting back in was tried and
+ * reverted — see the Obsidian internals section of CLAUDE.md). So clicking is the only way to get this
+ * value onto the clipboard, which is why the affordance has to be visible at all. */
 .downlink-preview-meta-copyable {
 	cursor: pointer;
 	text-decoration-line: underline;

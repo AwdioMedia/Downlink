@@ -184,6 +184,12 @@ We lurk and occasionally post on [r/ObsidianMD](https://www.reddit.com/r/Obsidia
 
 Follow us: [u/down-link](https://www.reddit.com/user/down-link/)
 
+# Specifications
+See [SPEC.md](./SPEC.md) for the HLS implementation — how `<podcast:alternateEnclosure>` is ingested,
+how Downlink picks between an episode's audio and its video, and how the Preview panel's audio/video
+toggle behaves. It's tested against the Podcast Standards Project's
+[HLS reference feed](https://podcast-standards-project.github.io/hls-video/feed.xml).
+
 # Road Map
 See [ROADMAP.md](./ROADMAP.md) for what's planned and what each item is waiting on.
 
