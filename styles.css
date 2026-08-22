@@ -737,7 +737,12 @@ a.downlink-preview-card:hover {
 	margin-bottom: 0;
 }
 
-/* Show notes routinely carry episode art or a sponsor banner at original resolution. */
+/* Show notes routinely carry episode art or a sponsor banner at original resolution.
+ *
+ * `height: auto` is not belt-and-braces alongside `max-width`: a podcast <description> is the
+ * publisher's own HTML, and WordPress ships every image with `width` and `height` attributes. Those
+ * are presentational hints, so once max-width scales the width down the height attribute is still
+ * standing there in pixels, and the image renders at the aspect ratio of neither. */
 .downlink-preview-show-notes-body img {
 	max-width: 100%;
 	height: auto;
@@ -760,6 +765,33 @@ a.downlink-preview-card:hover {
 .downlink-preview-show-notes-toggle:hover {
 	background: none;
 	text-decoration: underline;
+}
+
+/* The same images, in the note itself — the one rule in this file that isn't scoped to a Downlink
+ * surface, so it's the one that has to earn it.
+ *
+ * A publisher's HTML reaches the note body verbatim, and WordPress's is the common case: `width` and
+ * `height` attributes carrying the image's true size, plus an inline `style="width:460px"` scaling it
+ * for the site's own column. Both dimensions are presentational hints, so the inline style overrides
+ * the width hint and the height attribute keeps standing — 460 x 576, the aspect ratio of neither
+ * source nor style. WordPress's own themes never see it because they ship a blanket `img { height:
+ * auto }`; Obsidian doesn't, and its `max-width: 100%` deliberately exempts an image that carries a
+ * `width` attribute (`.markdown-rendered img:not([width])` in app.css), on the reasonable ground that
+ * the user asked for that size.
+ *
+ * So this is keyed on the conflict itself — a `height` attribute plus a CSS width — and not on the
+ * note, because a plugin stylesheet is vault-wide and this must never touch an image the user sized
+ * themselves. It can't: Obsidian's own `![[cover.png|300x200]]` sets width and height as *attributes*
+ * (verified in app.js) and writes no inline style, so it never matches. Where there's no CSS width
+ * for the height to disagree with, `height: auto` resolves against the width attribute and renders
+ * exactly what it rendered before.
+ *
+ * Both selectors, because raw HTML lands in different DOM in each surface: `.markdown-rendered` in
+ * reading view (and in exports and the Preview panel), a `.cm-html-embed` widget in Live Preview,
+ * which core styles far less and doesn't post-process at all. */
+.markdown-rendered img[height][style*='width'],
+.cm-html-embed img[height][style*='width'] {
+	height: auto;
 }
 
 /* Inline setting-description warning (e.g. "No API keys found in your keychain") — an ordinary
