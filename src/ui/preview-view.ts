@@ -794,6 +794,7 @@ export class PreviewView extends ItemView {
 		if (generation !== this.renderGeneration) return;
 
 		this.annotateExternalLinks(bodyEl);
+		this.wireImageZoom(bodyEl, label);
 
 		// MarkdownRenderer's output is plain DOM in a plugin view, outside the containers core's
 		// delegated link handler covers — same situation as renderMetaRow's link. Delegated rather than
@@ -850,10 +851,11 @@ export class PreviewView extends ItemView {
 
 		// Clicking the clamped text opens it too, matching the properties panel. Expand-only: the
 		// button handles collapsing, so a stray click while reading can't shut the notes again.
-		// Anchors are exempt so following a link doesn't double as a toggle.
+		// Anchors and zoomable images are exempt so following a link or opening the viewer doesn't
+		// double as a toggle.
 		bodyEl.addEventListener('click', (evt) => {
 			if (!section.hasClass('is-collapsed')) return;
-			if ((evt.target as HTMLElement).closest('a')) return;
+			if ((evt.target as HTMLElement).closest('a, img.downlink-preview-zoomable')) return;
 			section.removeClass('is-collapsed');
 			toggle.setText('Show less');
 		});
@@ -888,6 +890,45 @@ export class PreviewView extends ItemView {
 
 			anchor.setAttribute('title', href);
 		}
+	}
+
+	/**
+	 * Makes the images inside a rendered body open the fullscreen viewer, the way the card's artwork
+	 * above them does. Show notes routinely carry episode art, a guest's photo, a chart of the thing
+	 * being discussed — at sidebar width those render a couple of hundred pixels wide, which is enough
+	 * to see that there's an image and not enough to look at one.
+	 *
+	 * They get a stack of their own rather than joining the card's artwork. The artwork levels are one
+	 * picture at widening scope (chapter → episode → show), which is what makes arrowing between them
+	 * read as a set; a sponsor banner in the notes is a different thing that happens to be nearby. The
+	 * arrow keys still walk the body's own images, so a gallery of them works.
+	 *
+	 * An image wrapped in a link is left alone — the publisher already said what clicking it does
+	 * (usually the full-size original), and taking that over would swallow the link.
+	 *
+	 * The viewer is handed `img.src`, deliberately not `currentSrc`: these arrive from the feed with a
+	 * `srcset`, and the variant the browser picked to fill a 300px sidebar is the last thing a
+	 * fullscreen viewer wants. `src` is the publisher's own default, which is the largest they nominate
+	 * without a width to choose against.
+	 *
+	 * The titlebar label is the image's own alt text where it has one — the publisher's words about the
+	 * picture beat restating the section it sits in — and the section's name ("Show notes") otherwise.
+	 */
+	private wireImageZoom(bodyEl: HTMLElement, label: string): void {
+		const imageEls = Array.from(bodyEl.querySelectorAll('img')).filter((el) => !el.closest('a'));
+		if (imageEls.length === 0) return;
+
+		const images: LightboxImage[] = imageEls.map((el) => {
+			const alt = el.getAttribute('alt')?.trim() ?? '';
+			return { url: el.src, label: alt || label, alt };
+		});
+
+		imageEls.forEach((el, index) => {
+			// The class is what carries the zoom cursor, and it's also how the expand-on-click handler
+			// below recognizes an image it should keep its hands off.
+			el.addClass('downlink-preview-zoomable');
+			el.addEventListener('click', () => new ImageLightbox(images, index, el).open());
+		});
 	}
 
 	/**

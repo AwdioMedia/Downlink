@@ -749,6 +749,13 @@ a.downlink-preview-card:hover {
 	border-radius: var(--radius-s);
 }
 
+/* Click-to-enlarge, matching the card's artwork above (see .downlink-preview-art-primary). The class
+ * is added by the view rather than styled off `img`, because an image the publisher wrapped in a link
+ * isn't wired for the viewer and shouldn't advertise that it is. */
+.downlink-preview-show-notes-body img.downlink-preview-zoomable {
+	cursor: zoom-in;
+}
+
 /* A link-styled control rather than a button-styled one: it sits inside a block of prose, and
  * Obsidian's default button chrome would read as the section's primary action. */
 .downlink-preview-show-notes-toggle {
