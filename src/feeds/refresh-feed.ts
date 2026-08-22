@@ -86,7 +86,7 @@ export async function refreshFeed(plugin: DownlinkPlugin, feedId: string): Promi
 			feed.title = parsed.podcast.title;
 			// Before the show note, which links to whatever this returns.
 			const networkNote = await syncPodcastNetworkNote(plugin, feedNetworkPath(feed));
-			await updateChannelNote(plugin, feed, parsed.podcast, networkNote);
+			await updateChannelNote(plugin, feed, parsed.podcast, networkNote, countEpisodes(parsed.episodes));
 		} else {
 			// The Atom feed is only the polling signal here — it's what cheaply answers "are there
 			// new videos?" (and it's the sole source of the per-video entries). Everything written
@@ -164,6 +164,7 @@ async function updateChannelNote(
 	feed: DownlinkFeed,
 	podcast: PodcastFeedMetadata,
 	networkNote: TFile | undefined,
+	episodeCount: number,
 ): Promise<void> {
 	const channelFile = getFolderNote(plugin, feed);
 	if (!channelFile) return;
@@ -225,6 +226,13 @@ async function updateChannelNote(
 			// primary category — the one Apple Podcasts uses for discovery.
 			fm.categories = podcast.categories.map((c) => (c.subcategory ? `${c.category} > ${c.subcategory}` : c.category));
 		}
+		// How many episodes the feed publishes — the show-level counterpart to a YouTube channel's
+		// `video-count`, and like it, one number on the container note rather than anything per-item.
+		// It's what the feed says rather than what the vault holds: a windowed feed (one that drops
+		// its older episodes) undercounts, but reporting the publisher's own figure is the same
+		// honesty every other key here is written with. Re-written on every refresh, so it tracks a
+		// show as it publishes — hence a plain assignment rather than a create-once guard.
+		fm['episode-count'] = episodeCount;
 		if (podcast.explicit !== undefined) fm.explicit = podcast.explicit;
 		if (podcast.type) fm.type = podcast.type;
 		if (podcast.locked !== undefined) fm.locked = podcast.locked;
@@ -249,6 +257,24 @@ async function updateChannelNote(
 			fm['description-last-changed'] = descriptionChanges[descriptionChanges.length - 1];
 		}
 	});
+}
+
+/**
+ * The show's episode count, which is every `<item>` except the trailers.
+ *
+ * A trailer is a promo for the show rather than an installment of it — it's what a podcast app plays
+ * to someone deciding whether to subscribe — so counting it inflates the show by one or two and puts
+ * every "N episodes" figure Downlink shows out of step with the number Apple, Spotify and the show's
+ * own site quote. Bonus episodes stay counted: they're content the show published, and a listener
+ * working through a feed has them to get through.
+ *
+ * `itunes:episodeType` is optional, and its absence means "full" per Apple's spec — so this excludes
+ * only an explicit `trailer` rather than counting only an explicit `full`, which would zero out every
+ * feed that omits the tag. Trailer notes are still created and tracked like any other item; this is
+ * the count, not the ingestion.
+ */
+function countEpisodes(episodes: PodcastEpisode[]): number {
+	return episodes.filter((episode) => episode.episodeType !== 'trailer').length;
 }
 
 /**

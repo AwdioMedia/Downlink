@@ -557,7 +557,7 @@ function podcastShowRows(fm: Record<string, unknown>): PreviewMetaRow[] {
 }
 
 /**
- * What kind of show it is — categories, rating, type — as distinct from who makes it.
+ * What kind of show it is — categories, size, rating, type — as distinct from who makes it.
  *
  * Split out for the mini cards on a network's card, which drop the author row: the network is already
  * the answer to who publishes these, so at card scale the rows worth the space are the ones that tell
@@ -566,6 +566,11 @@ function podcastShowRows(fm: Record<string, unknown>): PreviewMetaRow[] {
 function showFactRows(fm: Record<string, unknown>): PreviewMetaRow[] {
 	const rows: PreviewMetaRow[] = [];
 	pushRow(rows, 'Categories', Array.isArray(fm.categories) ? fm.categories.join(', ') : undefined);
+	// The show-level counterpart to a YouTube channel's `Videos` row — how much there is of this
+	// show, which is one of the first things anyone wants of a podcast they haven't heard. It's the
+	// count the feed publishes, so a note refreshed before the key existed simply has no row until
+	// its next refresh writes one.
+	pushRow(rows, 'Episodes', formatCount(fm['episode-count']));
 	if (typeof fm.explicit === 'boolean') pushRow(rows, 'Rating', fm.explicit ? 'Explicit' : 'Clean');
 	pushRow(rows, 'Type', text(fm.type));
 	return rows;
