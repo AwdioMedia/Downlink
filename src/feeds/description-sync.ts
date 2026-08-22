@@ -127,7 +127,11 @@ export async function seedEmptyBody(plugin: DownlinkPlugin, file: TFile, section
 		if (content.replace(FRONTMATTER_BLOCK, '').trim().length > 0) return content;
 		wrote = true;
 		const frontmatter = content.trimEnd();
-		return frontmatter ? `${frontmatter}\n\n${section}` : section;
+		// One newline, not two: the heading is the first line of the body, exactly as it is in an
+		// item note (whose body is written before its frontmatter, so it never had the chance to
+		// gain one). A blank line under the properties panel reads as an empty line the user is
+		// meant to have typed.
+		return frontmatter ? `${frontmatter}\n${section}` : section;
 	});
 
 	return wrote;
