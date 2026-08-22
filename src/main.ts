@@ -4,6 +4,7 @@ import { DownlinkDashboardView, DOWNLINK_DASHBOARD_VIEW_TYPE } from './ui/dashbo
 import { AddFeedModal } from './ui/add-feed-modal';
 import { AddNetworkModal } from './ui/add-network-modal';
 import { registerFeedFolderContextMenu } from './ui/feed-folder-menu';
+import { openPluginSettings } from './ui/plugin-settings';
 import { registerFileExplorerBehaviors } from './ui/file-explorer';
 import { registerChannelNoteTabIcons } from './ui/channel-note-tab-icon';
 import { registerFolderNoteTitles } from './ui/folder-note-title';
@@ -159,6 +160,12 @@ export default class DownlinkPlugin extends Plugin {
 			callback: () => {
 				void this.activatePreviewView();
 			},
+		});
+
+		this.addCommand({
+			id: 'open-settings',
+			name: 'Open settings',
+			callback: () => openPluginSettings(this.app, this.manifest.id),
 		});
 
 		// TODO(ingestion): remove these once real feed data can be loaded into the player.

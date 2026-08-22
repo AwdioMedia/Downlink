@@ -3,7 +3,7 @@
 // here is read from the in-memory manifest/feed-registry/activity-log (backed by data.json),
 // never by scanning note YAML, so it stays cheap regardless of vault size.
 
-import { App, ItemView, Notice, TFile, WorkspaceLeaf, debounce, moment, setIcon } from 'obsidian';
+import { ItemView, Notice, TFile, WorkspaceLeaf, debounce, moment, setIcon } from 'obsidian';
 import DownlinkPlugin from '../main';
 import { addFeed } from '../feeds/add-feed';
 import { refreshFeed } from '../feeds/refresh-feed';
@@ -13,6 +13,7 @@ import { FeedSettingsModal } from './feed-settings-modal';
 import { onInternalLinkContextMenu, onLinkClick } from './link-clicks';
 import { createNetworkPickerState, networkChoice, networkChoiceError, renderNetworkPicker } from './network-picker';
 import { FEED_ICONS } from './file-explorer';
+import { openPluginSettings } from './plugin-settings';
 import { DownlinkFeed, DownlinkFeedType } from '../types';
 import logoDataUrl from '../../media/logo.png';
 
@@ -23,17 +24,6 @@ const TRACKED_ITEM_TYPES = new Set(['podcast-episode', 'youtube-video']);
 const FEED_URL_PLACEHOLDERS: Record<DownlinkFeedType, string> = {
 	podcast: 'https://example.com/feed.xml',
 	youtube: 'Channel ID',
-};
-
-// `app.setting` (the Settings window controller) is an undocumented internal — not in
-// obsidian.d.ts — so it's typed loosely here and every call is optional-chained. If a future
-// Obsidian version renames/removes it, this silently no-ops rather than throwing; see
-// CLAUDE.md's "Obsidian internals gotchas" for the same pattern used by the tab-icon code.
-type AppWithSettings = App & {
-	setting?: {
-		open?: () => void;
-		openTabById?: (id: string) => void;
-	};
 };
 
 export class DownlinkDashboardView extends ItemView {
@@ -188,7 +178,7 @@ export class DownlinkDashboardView extends ItemView {
 				syncButton.addClass('downlink-syncing');
 			}
 		}
-		this.renderIconButton(header, 'settings', 'Downlink settings', () => this.openPluginSettings());
+		this.renderIconButton(header, 'settings', 'Downlink settings', () => openPluginSettings(this.app, this.plugin.manifest.id));
 
 		if (feeds.length === 0) {
 			section.createDiv({ cls: 'downlink-empty-state', text: 'No feeds yet — add one above.' });
@@ -216,12 +206,6 @@ export class DownlinkDashboardView extends ItemView {
 			this.isSyncingAll = false;
 			this.render();
 		}
-	}
-
-	private openPluginSettings(): void {
-		const appWithSettings = this.app as AppWithSettings;
-		appWithSettings.setting?.open?.();
-		appWithSettings.setting?.openTabById?.(this.plugin.manifest.id);
 	}
 
 	private renderFeedRow(list: HTMLElement, feed: DownlinkFeed): void {
