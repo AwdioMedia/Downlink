@@ -57,7 +57,7 @@ function parseChannel(doc: XMLDocument, channel: Node): PodcastFeedMetadata {
 		description: queryText(doc, channel, 'description'),
 		language: queryText(doc, channel, 'language'),
 		copyright: queryText(doc, channel, 'copyright'),
-		imageUrl: queryText(doc, channel, 'image/url') ?? queryText(doc, channel, 'itunes:image/@href'),
+		imageUrl: parseChannelImage(doc, channel),
 		author: queryText(doc, channel, 'itunes:author'),
 		ownerName: queryText(doc, channel, 'itunes:owner/itunes:name'),
 		ownerEmail: queryText(doc, channel, 'itunes:owner/itunes:email'),
@@ -78,6 +78,60 @@ function parseChannel(doc: XMLDocument, channel: Node): PodcastFeedMetadata {
 		podroll: parseRemoteItems(doc, channel, 'podcast:podroll/podcast:remoteItem'),
 		alternateEnclosures: parseAlternateEnclosures(doc, channel),
 	};
+}
+
+/**
+ * RSS 2.0's own maximum width for `<image>`, from the spec that defines it (the default is 88x31).
+ * An element declaring a width at or under it is describing itself as the site logo, not cover art.
+ */
+const RSS_IMAGE_LOGO_MAX_WIDTH = 144;
+
+interface ChannelImageCandidate {
+	url: string;
+	/** 1 when the element declares itself the logo RSS 2.0 describes, 0 otherwise. Lower sorts first. */
+	logoTier: number;
+	/** Declared width x height, or 0 when either is missing — which sorts behind anything that states a size. */
+	area: number;
+}
+
+/**
+ * Picks the show's cover art from the several places one feed can put an image.
+ *
+ * `<itunes:image>` wins outright, because the two tags don't mean the same thing and only one of
+ * them means "cover art". RSS 2.0 defines `<image>` as the small graphic that links back to the
+ * site — capped at 144x400, defaulting to 88x31 — while Apple requires `<itunes:image>` to be
+ * between 1400x1400 and 3000x3000, and it's what every podcast client displays. Reading `<image>`
+ * first (an earlier build did) gives a show a 32px favicon whenever its publisher's CMS emits one.
+ *
+ * The `<image>` fallback then only matters for feeds carrying no `<itunes:image>` at all, and
+ * there it has to survive more than one of them: several `<image>` elements is invalid RSS, but
+ * WordPress podcast feeds emit them routinely — the theme's site icon alongside the podcast
+ * plugin's artwork — so taking the first is taking whichever plugin ran first.
+ *
+ * Small ones are ranked last rather than dropped. A feed whose only image is a 32px site icon still
+ * gets it: poor art beats none, and it's what such a note carries today.
+ */
+function parseChannelImage(doc: XMLDocument, channel: Node): string | undefined {
+	const itunesImage = queryText(doc, channel, 'itunes:image/@href');
+	if (itunesImage) return itunesImage;
+
+	const candidates = queryNodes(doc, channel, 'image')
+		.map((node): ChannelImageCandidate | undefined => {
+			const url = queryText(doc, node, 'url');
+			if (!url) return undefined;
+			const width = queryNumber(doc, node, 'width');
+			const height = queryNumber(doc, node, 'height');
+			return {
+				url,
+				logoTier: width !== undefined && width <= RSS_IMAGE_LOGO_MAX_WIDTH ? 1 : 0,
+				area: width !== undefined && height !== undefined ? width * height : 0,
+			};
+		})
+		.filter((candidate): candidate is ChannelImageCandidate => candidate !== undefined);
+
+	// Sort is stable, so candidates declaring no size at all keep the order the publisher wrote them in.
+	candidates.sort((a, b) => a.logoTier - b.logoTier || b.area - a.area);
+	return candidates[0]?.url;
 }
 
 /** Reads xmlns:* declarations off the <rss> root — presence of itunes/podcast signals feed capabilities. */
