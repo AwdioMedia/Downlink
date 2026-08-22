@@ -19,6 +19,25 @@ export class DownlinkFeedRegistry {
 		return this.feeds;
 	}
 
+	/**
+	 * Feeds deduped by feedUrl, first-registered wins. addFeed() rejects new duplicate
+	 * subscriptions at the source, but this guards against any that were already created before
+	 * that fix (or any future data drift) — it doesn't remove the underlying duplicate registry
+	 * entries/notes/folders, only what callers see.
+	 *
+	 * Anything that walks the whole registry to *act* on each feed (the refresh passes) or to
+	 * count them for the user wants this rather than toJSON(), or it refreshes the same source
+	 * twice and reports a feed count the user can't see in their vault.
+	 */
+	unique(): DownlinkFeed[] {
+		const seen = new Set<string>();
+		return Object.values(this.feeds).filter((feed) => {
+			if (seen.has(feed.feedUrl)) return false;
+			seen.add(feed.feedUrl);
+			return true;
+		});
+	}
+
 	get(feedId: string): DownlinkFeed | undefined {
 		return this.feeds[feedId];
 	}

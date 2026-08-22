@@ -8,7 +8,7 @@ import DownlinkPlugin from '../main';
 import { addFeed } from '../feeds/add-feed';
 import { refreshFeed } from '../feeds/refresh-feed';
 import { applyDescriptionUpdates, pendingDescriptionUpdates } from '../feeds/description-sync';
-import { getNextRefreshDueAt } from '../feeds/refresh-scheduler';
+import { getNextRefreshDueAt, refreshAllFeeds } from '../feeds/refresh-scheduler';
 import { FeedSettingsModal } from './feed-settings-modal';
 import { onInternalLinkContextMenu, onLinkClick } from './link-clicks';
 import { createNetworkPickerState, networkChoice, networkChoiceError, renderNetworkPicker } from './network-picker';
@@ -82,25 +82,8 @@ export class DownlinkDashboardView extends ItemView {
 		this.renderActivityStream(container);
 	}
 
-	/**
-	 * Feeds deduped by feedUrl, first-registered wins. addFeed() now rejects new duplicate
-	 * subscriptions at the source, but this guards the dashboard's display against any that
-	 * were already created before that fix (or any future data drift) — it doesn't remove the
-	 * underlying duplicate registry entries/notes/folders, only what gets rendered here.
-	 */
-	private getUniqueFeeds(): DownlinkFeed[] {
-		const seen = new Set<string>();
-		const unique: DownlinkFeed[] = [];
-		for (const feed of Object.values(this.plugin.feedRegistry.toJSON())) {
-			if (seen.has(feed.feedUrl)) continue;
-			seen.add(feed.feedUrl);
-			unique.push(feed);
-		}
-		return unique;
-	}
-
 	private renderMetrics(container: HTMLElement): void {
-		const feeds = this.getUniqueFeeds();
+		const feeds = this.plugin.feedRegistry.unique();
 		const trackedItemCount = Object.values(this.plugin.manifestStore.toJSON()).filter((entry) =>
 			TRACKED_ITEM_TYPES.has(entry.contentType),
 		).length;
@@ -195,10 +178,10 @@ export class DownlinkDashboardView extends ItemView {
 		const header = section.createDiv({ cls: 'downlink-section-header' });
 		header.createEl('h3', { text: 'Feeds' });
 
-		const feeds = this.getUniqueFeeds();
+		const feeds = this.plugin.feedRegistry.unique();
 		if (feeds.length > 0) {
 			const syncButton = this.renderIconButton(header, 'refresh-cw', 'Refresh all feeds', () =>
-				void this.syncAllFeeds(feeds),
+				void this.syncAllFeeds(),
 			);
 			if (this.isSyncingAll) {
 				syncButton.disabled = true;
@@ -218,18 +201,17 @@ export class DownlinkDashboardView extends ItemView {
 		}
 	}
 
-	/** Sequential, not parallel — spreads load on the source servers and keeps the activity log
-	 *  readable, at the cost of taking longer for large feed lists. isSyncingAll (a class field,
-	 *  not local state) survives the re-renders each refreshFeed() triggers via 'data-changed',
-	 *  so the button stays disabled for the whole pass instead of re-enabling after feed 1. */
-	private async syncAllFeeds(feeds: DownlinkFeed[]): Promise<void> {
+	/** The pass itself is refreshAllFeeds, shared with the "Refresh all feeds" command so the
+	 *  button and the command can't come to refresh differently. What stays here is the button's
+	 *  own disabled state: isSyncingAll is a class field rather than local state so it survives the
+	 *  re-renders each refreshFeed() triggers via 'data-changed', keeping the button disabled for
+	 *  the whole pass instead of re-enabling after feed 1. */
+	private async syncAllFeeds(): Promise<void> {
 		if (this.isSyncingAll) return;
 		this.isSyncingAll = true;
 		this.render();
 		try {
-			for (const feed of feeds) {
-				await refreshFeed(this.plugin, feed.feedId);
-			}
+			await refreshAllFeeds(this.plugin);
 		} finally {
 			this.isSyncingAll = false;
 			this.render();

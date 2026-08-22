@@ -1,9 +1,13 @@
-// Periodically refreshes feeds without user action, mirroring how podcast apps poll for new
-// episodes. A feed is "due" once its effective interval (its own override, falling back to the
-// global default in DownlinkSettings) has elapsed since lastRefreshedAt; a feed that's never been
-// refreshed is always due. Runs due feeds sequentially, same reasoning as the dashboard's "sync
-// all" (spreads load on source servers, keeps the activity log readable).
+// The two whole-registry refresh passes: the scheduler's automatic due-feed poll, and the manual
+// "refresh all" behind the dashboard button and the command. Both run sequentially, which spreads
+// load on the source servers and keeps the activity log readable, and both take the same in-flight
+// guard, so a timer tick can't land in the middle of a user-triggered pass and refresh a feed twice.
+//
+// A feed is "due" once its effective interval (its own override, falling back to the global default
+// in DownlinkSettings) has elapsed since lastRefreshedAt; a feed that's never been refreshed is
+// always due.
 
+import { Notice } from 'obsidian';
 import DownlinkPlugin from '../main';
 import { DownlinkFeed } from '../types';
 import { refreshFeed } from './refresh-feed';
@@ -38,14 +42,46 @@ function isFeedDue(feed: DownlinkFeed, defaultIntervalMinutes: number): boolean 
 	return !nextDueAt || nextDueAt.getTime() <= Date.now();
 }
 
+/** True while any whole-registry pass is running. Module-level rather than held by a caller,
+ *  because the passes it guards start from three places that can't see each other's state: the
+ *  startup/timer poll, the dashboard's button, and the command. */
+let refreshInFlight = false;
+
+export function isRefreshingAllFeeds(): boolean {
+	return refreshInFlight;
+}
+
+async function refreshEach(plugin: DownlinkPlugin, feeds: DownlinkFeed[]): Promise<void> {
+	if (refreshInFlight) return;
+	refreshInFlight = true;
+	try {
+		for (const feed of feeds) {
+			await refreshFeed(plugin, feed.feedId);
+		}
+	} finally {
+		refreshInFlight = false;
+	}
+}
+
 /** Called on layout-ready (covers "Obsidian just opened") and on a recurring timer. Feeds that
  *  aren't due yet are skipped rather than force-refreshed, so reopening Obsidian frequently
  *  doesn't burn the user's YouTube/Podcast Index API quota on feeds that don't need it. */
 export async function refreshDueFeeds(plugin: DownlinkPlugin): Promise<void> {
-	const dueFeeds = Object.values(plugin.feedRegistry.toJSON()).filter((feed) =>
-		isFeedDue(feed, plugin.settings.refreshIntervalMinutes),
-	);
-	for (const feed of dueFeeds) {
-		await refreshFeed(plugin, feed.feedId);
+	const dueFeeds = plugin.feedRegistry
+		.unique()
+		.filter((feed) => isFeedDue(feed, plugin.settings.refreshIntervalMinutes));
+	await refreshEach(plugin, dueFeeds);
+}
+
+/** Every feed, due or not — the user asked for it, so the interval doesn't get a say. refreshFeed
+ *  notices its own result per feed, so the only notice added here is for the one case that would
+ *  otherwise produce none at all: a vault with nothing subscribed, where silence reads as the
+ *  command having misfired. */
+export async function refreshAllFeeds(plugin: DownlinkPlugin): Promise<void> {
+	const feeds = plugin.feedRegistry.unique();
+	if (feeds.length === 0) {
+		new Notice('Downlink: no feeds to refresh.');
+		return;
 	}
+	await refreshEach(plugin, feeds);
 }

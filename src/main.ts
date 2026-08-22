@@ -14,7 +14,7 @@ import { DEFAULT_SETTINGS, DownlinkSettings, DownlinkSettingTab } from './settin
 import { DownlinkManifestStore } from './manifest';
 import { DownlinkFeedRegistry } from './feeds/feed-registry';
 import { DownlinkActivityLog } from './feeds/activity-log';
-import { refreshDueFeeds, SCHEDULER_TICK_MINUTES } from './feeds/refresh-scheduler';
+import { refreshAllFeeds, refreshDueFeeds, SCHEDULER_TICK_MINUTES } from './feeds/refresh-scheduler';
 import { migrateChannelNotesIntoFeedFolders } from './feeds/migrate-folder-notes';
 
 interface DownlinkData {
@@ -187,6 +187,12 @@ export default class DownlinkPlugin extends Plugin {
 			id: 'repair-manifest',
 			name: 'Repair note tracking',
 			callback: () => void this.repairManifest(),
+		});
+
+		this.addCommand({
+			id: 'refresh-all-feeds',
+			name: 'Refresh all feeds',
+			callback: () => void refreshAllFeeds(this),
 		});
 
 		this.addCommand({
