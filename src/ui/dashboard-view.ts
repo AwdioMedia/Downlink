@@ -254,11 +254,14 @@ export class DownlinkDashboardView extends ItemView {
 	 * and this is where they say which.
 	 */
 	private renderDescriptionUpdateButton(container: HTMLElement, feed: DownlinkFeed): void {
-		const pending = pendingDescriptionUpdates(this.plugin, feed).length;
+		const entries = pendingDescriptionUpdates(this.plugin, feed);
+		const pending = entries.length;
 		if (pending === 0) return;
 
-		// Each medium's own word for the same section, matching the H1 it will rewrite.
-		const noun = feed.type === 'podcast' ? 'show notes' : 'description';
+		// Each medium's own word for the same section, matching the H1 it will rewrite. "Show notes"
+		// only once an episode is actually in the set: a podcast feed's pending updates can be nothing
+		// but the show note's own blurb, which sits under `# Description` like every other kind.
+		const noun = entries.some((entry) => entry.contentType === 'podcast-episode') ? 'show notes' : 'description';
 		const label = `Update ${pending === 1 ? noun : `${noun}s`} (${pending})`;
 
 		const button = container.createEl('button', {

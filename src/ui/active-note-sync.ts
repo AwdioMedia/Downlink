@@ -109,9 +109,16 @@ export function syncNoteToPreview(plugin: DownlinkPlugin, file: TFile): void {
 				title: String(fm.title ?? file.basename),
 				kind,
 				artwork: [{ url: fm['image-url'] as string | undefined, label: 'Cover' }],
-				description: fm.description as string | undefined,
 				rows: podcastShowRows(fm),
 				actions: fundingActions(fm),
+				// Off the body, not the `description` property: a show's <description> is publisher HTML,
+				// so the property holds a flattened blurb for Bases while the body holds the real thing —
+				// which means the links in it stay clickable here, the way an episode's show notes are.
+				notes: {
+					markdown: readBodySection(plugin, file, cache, DESCRIPTION_HEADING),
+					sourcePath: file.path,
+					label: 'Description',
+				},
 			});
 			break;
 		}

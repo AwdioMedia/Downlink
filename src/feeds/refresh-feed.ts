@@ -27,10 +27,14 @@ import {
 import { formatDuration } from '../utils/duration';
 import {
 	DESCRIPTION_HEADING,
+	descriptionBody,
 	descriptionSection,
 	escapeYouTubeDescription,
+	headedSection,
+	syncShowDescription,
 	trackDescriptionDrift,
 } from './description-sync';
+import { flattenHtmlToText } from '../utils/html-text';
 import {
 	ensureAlias,
 	ensureFolderNoteCssClass,
@@ -164,6 +168,17 @@ async function updateChannelNote(
 	const channelFile = getFolderNote(plugin, feed);
 	if (!channelFile) return;
 
+	// The show's <description> is HTML — same rich-text editor an episode's comes out of — so it goes
+	// into the note *body* under its own H1, where Obsidian renders it and the publisher's links stay
+	// clickable. Frontmatter gets a flattened copy below; a property can only ever print the tags.
+	// Mutates the manifest entry, which the refresh persists after the item loop.
+	const descriptionChanges = await syncShowDescription(
+		plugin,
+		plugin.manifestStore.get(feed.channelNoteDownlinkId),
+		channelFile,
+		podcast,
+	);
+
 	await plugin.app.fileManager.processFrontMatter(channelFile, (fm: Record<string, unknown>) => {
 		// Re-asserted on every refresh, not just at creation, so notes that predate the folder-note
 		// layout (and any note a user stripped the class off by accident) pick it up.
@@ -190,7 +205,14 @@ async function updateChannelNote(
 		if (podcast.atomLink) fm['atom-link'] = podcast.atomLink;
 		if (podcast.itunesTitle) fm['itunes-title'] = podcast.itunesTitle;
 		if (podcast.link) fm.link = podcast.link;
-		if (podcast.description) fm.description = podcast.description;
+		// Flattened to plain prose, because the real thing is in the body now. This key is what a Bases
+		// column and the Preview mini card read, and both want a blurb rather than markup. Written only
+		// when flattening leaves something behind, so a description that was nothing but tags doesn't
+		// blank out whatever the note already had.
+		if (podcast.description) {
+			const blurb = flattenHtmlToText(podcast.description);
+			if (blurb) fm.description = blurb;
+		}
 		if (podcast.language) fm.language = podcast.language;
 		if (podcast.copyright) fm.copyright = podcast.copyright;
 		if (podcast.imageUrl) fm['image-url'] = podcast.imageUrl;
@@ -220,6 +242,12 @@ async function updateChannelNote(
 		}
 		// Drop the old object-array shape this replaced, so already-refreshed notes don't keep a stale key.
 		delete fm.funding;
+		// Surfaced the same way an episode's is, so a show whose blurb has been rewritten is findable
+		// in Bases alongside the episodes that were. The full list of dates stays in the manifest.
+		if (descriptionChanges.length > 0) {
+			fm['description-changes'] = descriptionChanges.length;
+			fm['description-last-changed'] = descriptionChanges[descriptionChanges.length - 1];
+		}
 	});
 }
 
@@ -337,9 +365,10 @@ async function syncPlaylists(
 				// Description under its own H1, matching video notes. Written once, at creation.
 				file = await vault.create(
 					notePath,
-					playlist.description
-						? `# ${DESCRIPTION_HEADING}\n\n${escapeYouTubeDescription(playlist.description)}\n`
-						: '',
+					headedSection(
+						DESCRIPTION_HEADING,
+						playlist.description ? escapeYouTubeDescription(playlist.description) : undefined,
+					),
 				);
 				await assignDownlinkId(plugin.app, plugin.manifestStore, file, {
 					contentType: 'youtube-playlist',
@@ -670,7 +699,7 @@ async function createItemNote(
 	// only reports drift once the creator actually edits the description.
 	const entry = plugin.manifestStore.get(downlinkId);
 	if (entry) {
-		trackDescriptionDrift(entry, item, isEpisode);
+		trackDescriptionDrift(entry, descriptionBody(item, isEpisode));
 		if (!isEpisode) entry.detailsVersion = VIDEO_DETAILS_VERSION;
 		await plugin.manifestStore.save();
 	}
@@ -695,7 +724,7 @@ async function updateItemNoteFrontmatter(
 	if (!(file instanceof TFile)) return;
 
 	// Mutates the entry; the caller persists the whole feed's worth in one write.
-	const changes = trackDescriptionDrift(entry, item, isEpisode);
+	const changes = trackDescriptionDrift(entry, descriptionBody(item, isEpisode));
 
 	const channelLink = channelNoteLink(plugin, feed, file.path);
 	await plugin.app.fileManager.processFrontMatter(file, (fm: Record<string, unknown>) => {

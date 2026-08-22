@@ -161,8 +161,9 @@ export interface PreviewCardDisplay {
 	subtitle?: string;
 	/** Makes the subtitle a link to this URL (the channel's own page). Ignored without a subtitle. */
 	subtitleUrl?: string;
-	/** Prose held in the note's *frontmatter* (a show's or channel's `description`). A description
-	 *  that lives in the note body goes through `notes` instead, so it renders as markdown. */
+	/** Prose held in the note's *frontmatter* — a YouTube channel's `description`, which the API
+	 *  publishes as plain text. Anything that arrives as HTML lives in the note body and goes through
+	 *  `notes` instead (a podcast show's, a playlist's), so it renders rather than printing its tags. */
 	description?: string;
 	rows?: PreviewMetaRow[];
 	actions?: PreviewActionLink[];

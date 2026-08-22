@@ -78,6 +78,22 @@ never rewritten, per the Note Content Safety rules in `CLAUDE.md`.
 Chapter support is via `<podcast:chapters>` only. Embedded ID3 chapters and chapter artwork are
 out of scope.
 
+### A YouTube channel's description in the note body
+
+Podcast show notes now keep their `<description>` in the note body under `# Description`, with a
+flattened plain-prose copy in the `description` property — because a podcast description is HTML and
+a property can only print the tags. A YouTube channel's is **deliberately still a property**: the
+Data API publishes it as plain text, so it reads correctly in the properties panel as-is and there is
+no markup to render.
+
+Two things would be gained by moving it anyway, and neither is urgent: one arrangement instead of
+two across the channel-level notes, and links in a channel's description becoming clickable in
+Preview rather than sitting as bare URLs. What it costs is the reason to wait — a channel's
+description does not come from the feed `applyDescriptionUpdates` re-fetches, so extending drift
+tracking to it means an extra `channels.list` call on every apply, and `trackedTypes` in
+`description-sync.ts` would need the channel type only once that call exists. Revisit once the show
+note's arrangement has proven itself across a few feeds.
+
 ### Podcast Index API
 
 Search and discovery — finding a show by name instead of needing its feed URL. Users supply their
