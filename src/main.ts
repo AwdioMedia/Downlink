@@ -17,6 +17,7 @@ import { DownlinkFeedRegistry } from './feeds/feed-registry';
 import { DownlinkActivityLog } from './feeds/activity-log';
 import { refreshAllFeeds, refreshDueFeeds, SCHEDULER_TICK_MINUTES } from './feeds/refresh-scheduler';
 import { migrateChannelNotesIntoFeedFolders } from './feeds/migrate-folder-notes';
+import { syncNoteDates } from './feeds/note-dates';
 
 interface DownlinkData {
 	settings: DownlinkSettings;
@@ -194,6 +195,12 @@ export default class DownlinkPlugin extends Plugin {
 			id: 'repair-manifest',
 			name: 'Repair note tracking',
 			callback: () => void this.repairManifest(),
+		});
+
+		this.addCommand({
+			id: 'sync-created-dates',
+			name: 'Set note dates from publication dates',
+			callback: () => void syncNoteDates(this),
 		});
 
 		this.addCommand({

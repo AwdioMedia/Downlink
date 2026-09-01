@@ -99,6 +99,21 @@ note's arrangement has proven itself across a few feeds.
 Search and discovery — finding a show by name instead of needing its feed URL. Users supply their
 own API key, stored in Obsidian's keychain exactly as the YouTube key is (never in `data.json`).
 
+### Created dates on mobile
+
+Ingest stamps each note's filesystem creation time with its item's publication date, so the file
+explorer's "Created time" sort reads as release order. Obsidian does that through a bundled native
+`btime` addon that only covers Windows and macOS — Linux has the settled answer (the kernel exposes
+no way to set a birth time at all) and a shipped fallback, the Advanced setting that stamps the
+modified date instead.
+
+Mobile is the open question. `CAN_SET_CREATED_TIME` is false there because the addon never loads,
+but Obsidian's mobile adapter routes both stamps through Capacitor's `setTimes({ ctime, mtime })` —
+so a phone may well set a creation time fine, and nobody has checked. Worth an hour on a device
+before deciding anything: if it works, mobile needs nothing; if it doesn't, the Linux fallback
+already exists and only `NEEDS_MODIFIED_DATE_FALLBACK` has to widen to admit it. Offering the
+fallback now, for a problem that may not exist, would be the worse of the two mistakes.
+
 ### `<podcast:podping>`
 
 Notify users when a podcast they follow goes live, and surface it in a dashboard health section.

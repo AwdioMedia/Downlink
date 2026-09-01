@@ -230,3 +230,27 @@ function applyBadge(titleEl: HTMLElement, icon: string | undefined): void {
 	badge.dataset.icon = icon;
 	setIcon(badge, icon);
 }
+
+/**
+ * Asks every open file explorer to re-sort its listing.
+ *
+ * Needed after a batch of creation times move under it: the explorer sorts once and keeps the
+ * resulting order until something asks it to sort again, so notes that just changed position stay
+ * where they were — which reads as the repair having silently failed. Obsidian calls this itself
+ * from `setSortOrder`, so it's the same path picking a sort order from the menu takes.
+ *
+ * `sort()` is an undocumented internal, so it's called through a soft check and does nothing at all
+ * if a future Obsidian drops or renames it. The cost of that is a listing that catches up on the
+ * next restart rather than immediately — not a wrong result.
+ */
+export function resortFileExplorers(plugin: DownlinkPlugin): void {
+	for (const leaf of plugin.app.workspace.getLeavesOfType('file-explorer')) {
+		const view = leaf.view as Partial<{ sort: () => void }>;
+		if (typeof view.sort !== 'function') continue;
+		try {
+			view.sort();
+		} catch (error) {
+			console.error('Downlink: could not re-sort the file explorer', error);
+		}
+	}
+}

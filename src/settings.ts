@@ -1,6 +1,7 @@
 import { App, Notice, PluginSettingTab, SecretComponent, Setting } from 'obsidian';
 import DownlinkPlugin from './main';
 import { REFRESH_INTERVAL_OPTIONS } from './feeds/refresh-scheduler';
+import { NEEDS_MODIFIED_DATE_FALLBACK } from './utils/file-times';
 
 export interface DownlinkSettings {
 	preferStandardVideoOverHls: boolean;
@@ -13,12 +14,25 @@ export interface DownlinkSettings {
 	 * YouTube ingestion; see src/feeds/youtube-api.ts.
 	 */
 	youtubeApiKeySecretId: string;
+	/**
+	 * Whether a note's *modified* date is stamped with its item's publication date too.
+	 *
+	 * The fallback for platforms that can't set a creation date — Linux, in practice. Off by default,
+	 * and deliberately not switched on automatically there: it makes a note's modified date stop
+	 * meaning "when this last changed", which is a real cost and the user's to accept.
+	 *
+	 * Stored rather than derived, and honoured on every platform once it's on, because data.json syncs
+	 * with the vault: a Linux box and a Mac sharing one vault have to agree about what a note's
+	 * modified time should be, or each refresh on one machine undoes the other's.
+	 */
+	setModifiedDateFromPublished: boolean;
 }
 
 export const DEFAULT_SETTINGS: DownlinkSettings = {
 	preferStandardVideoOverHls: false,
 	refreshIntervalMinutes: 1440,
 	youtubeApiKeySecretId: '',
+	setModifiedDateFromPublished: false,
 };
 
 export class DownlinkSettingTab extends PluginSettingTab {
@@ -136,9 +150,50 @@ export class DownlinkSettingTab extends PluginSettingTab {
 					}),
 			);
 
+		this.addModifiedDateSetting(containerEl);
+
 		// TODO(download-to-disc): a future "Download content locally" toggle belongs here,
 		// under this same Advanced settings section, with a warning that it will consume
 		// disc space. Not implemented yet — see CLAUDE.md's Media Playback section.
+	}
+
+	/**
+	 * The modified-date fallback, shown only where it's any use — see NEEDS_MODIFIED_DATE_FALLBACK.
+	 *
+	 * Or where it's already on, which is the clause that matters. data.json syncs with the vault, so a
+	 * user who turns this on from their Linux machine carries it to their Mac, where the toggle would
+	 * otherwise be hidden while the behavior stayed active — a setting that is switched on and
+	 * unreachable at the same time. Where the platform alone doesn't explain its presence, the extra
+	 * line says where it came from.
+	 */
+	private addModifiedDateSetting(containerEl: HTMLElement): void {
+		const enabled = this.plugin.settings.setModifiedDateFromPublished;
+		if (!NEEDS_MODIFIED_DATE_FALLBACK && !enabled) return;
+
+		const setting = new Setting(containerEl)
+			.setName('Set modified dates from publication dates')
+			.setDesc(
+				"Downlink stamps every note with its episode or video's publication date, so sorting the " +
+					'file explorer by date puts a feed in release order. Linux cannot set a creation date at ' +
+					'all, so this uses the modified date instead — sort by "Modified time (new to old)" to ' +
+					'use it. Your notes will stop recording when you last edited them.',
+			)
+			.addToggle((toggle) =>
+				toggle.setValue(enabled).onChange(async (value) => {
+					this.plugin.settings.setModifiedDateFromPublished = value;
+					await this.plugin.saveSettings();
+					// Redrawn so switching it off on a machine that doesn't need it takes the control away
+					// with it, rather than leaving a toggle that no longer applies here sitting in Advanced.
+					this.display();
+				}),
+			);
+
+		if (!NEEDS_MODIFIED_DATE_FALLBACK) {
+			setting.descEl.createDiv({
+				cls: 'downlink-setting-warning',
+				text: 'Turned on from a Linux device sharing this vault. This device can set creation dates, so it has no need of it.',
+			});
+		}
 	}
 
 	/**

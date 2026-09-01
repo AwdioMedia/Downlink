@@ -25,6 +25,8 @@ import {
 	requireYouTubeApiKey,
 } from './youtube-api';
 import { formatDuration } from '../utils/duration';
+import { publicationWriteOptions } from '../utils/file-times';
+import { stampModifiedTime } from './note-dates';
 import {
 	DESCRIPTION_HEADING,
 	descriptionBody,
@@ -395,6 +397,9 @@ async function syncPlaylists(
 						DESCRIPTION_HEADING,
 						playlist.description ? escapeYouTubeDescription(playlist.description) : undefined,
 					),
+					// Same reasoning as an item note's, one level up: a channel's playlists sort by when
+					// they were made rather than by when Downlink first happened to see them.
+					publicationWriteOptions(playlist.publishedAt),
 				);
 				await assignDownlinkId(plugin.app, plugin.manifestStore, file, {
 					contentType: 'youtube-playlist',
@@ -441,6 +446,9 @@ async function syncPlaylists(
 				// being cleared by a refresh that deliberately didn't look it up.
 				if (videoLinks) fm.videos = videoLinks;
 			});
+
+			// Same stamp an item note gets, after the frontmatter for the same reason.
+			await stampModifiedTime(plugin, file, playlist.publishedAt);
 		}
 
 		await syncPlaylistsFolderNote(plugin, feed, folderPath, playlistPaths);
@@ -713,7 +721,17 @@ async function createItemNote(
 	// own pass; they'll get their own H1 sections the same way. Written once, here, at creation only
 	// — never touched again by updateItemNoteFrontmatter below, per CLAUDE.md's Note Content Safety
 	// section.
-	const file = await vault.create(notePath, descriptionSection(item, isEpisode));
+	//
+	// Stamped with the item's own publication date, so the file explorer's "Created time" sort puts
+	// this folder in release order. Left alone, a note's creation time is whenever the ingest loop
+	// reached it — which matches publication order for the first batch and never again, so every
+	// episode picked up later sorts below the entire back catalogue. See src/utils/file-times.ts.
+	const publishedAt = isEpisode ? (item as PodcastEpisode).pubDate : (item as YouTubeVideo).publishedAt;
+	const file = await vault.create(
+		notePath,
+		descriptionSection(item, isEpisode),
+		publicationWriteOptions(publishedAt),
+	);
 
 	const downlinkId = await assignDownlinkId(plugin.app, plugin.manifestStore, file, {
 		contentType: isEpisode ? 'podcast-episode' : 'youtube-video',
@@ -734,6 +752,10 @@ async function createItemNote(
 	await plugin.app.fileManager.processFrontMatter(file, (fm: Record<string, unknown>) =>
 		applyItemFrontmatter(fm, item, isEpisode, channelLink),
 	);
+
+	// After the frontmatter, never before it: writing the frontmatter is what bumps the modified time
+	// to now, so a stamp applied first would be undone a line later.
+	await stampModifiedTime(plugin, file, publishedAt);
 }
 
 /** Re-syncs an already-tracked item note's frontmatter on every refresh (a corrected <link>, an
@@ -762,6 +784,11 @@ async function updateItemNoteFrontmatter(
 			fm['description-last-changed'] = changes[changes.length - 1];
 		}
 	});
+
+	// Re-stamped after the pass above, because a refresh that did rewrite this note's frontmatter
+	// just moved its modified time to now. A refresh that changed nothing wrote nothing, so the time
+	// is still correct and this returns without a write.
+	await stampModifiedTime(plugin, file, isEpisode ? (item as PodcastEpisode).pubDate : (item as YouTubeVideo).publishedAt);
 }
 
 /**
