@@ -1,25 +1,45 @@
 // Plays one episode inside a host element, and switches between its audio and its video without
-// losing the listener's place. Owns both the hls.js lifecycle and the <audio>/<video> element itself
-// — the element type is part of what a track *is*, so it can't belong to the caller.
+// losing the listener's place. Owns the hls.js lifecycle, the <audio>/<video> element itself, and the
+// transport controls drawn under it.
 //
 // Not a View: the owning ItemView is responsible for calling destroy() (via Obsidian's
 // Component.register, since MediaPlayer has no DOM-attachment awareness of its own).
 //
-// **The element is rebuilt on a track switch rather than kept.** An <audio> element renders a
-// transport bar and nothing else, which is what an audio track should look like; a <video> element
-// fed an audio-only stream is a blank rectangle with controls somewhere in it. Chromium gives no way
-// to have one element be both, so continuity is delivered where the listener actually perceives it —
-// the playhead and the play state carry across (see mount), and an HLS switch resumes from
-// startPosition rather than refetching from zero.
+// **One stage, whatever is playing.** The picture, an audio track's cover art, and a YouTube embed
+// (which the view mounts itself) all fill the same fixed 16:9 box, so the panel doesn't resize itself
+// around what a given episode happens to publish. The controls under it are Downlink's own rather
+// than Chromium's `controls` attribute for the same reason: the native audio widget and the native
+// video overlay are two different shapes, two different heights, and neither one is themeable.
+//
+// **The media element is rebuilt on a track switch; the transport is not.** An <audio> element
+// renders a transport bar and nothing else, a <video> element fed an audio-only stream is a blank
+// rectangle, and Chromium gives no way to have one element be both — so the element goes and the
+// controls stay put, which is also part of what makes the switch read as continuous. The playhead and
+// the play state carry across (see mount), and an HLS switch resumes from startPosition rather than
+// refetching from zero.
 
 import Hls from 'hls.js';
+import { Menu, setIcon, setTooltip } from 'obsidian';
+import { formatTimecode } from '../utils/duration';
 import { PlaybackKind, PlaybackTracks, SelectedSource } from '../utils/enclosure-selection';
 
 const MAX_FATAL_RETRIES = 2;
 
-export interface MediaPlayerCallbacks {
+/** What the speed menu offers. The range podcast apps have settled on: half speed to double, in
+ *  quarter steps once past 1x, below which the difference stops being worth a menu entry. */
+const PLAYBACK_RATES = [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2];
+
+/** How far the jump buttons move, in seconds. Read at click time rather than captured, so a change
+ *  in settings reaches a player that's already open and playing. */
+export interface SkipIntervals {
+	back: number;
+	forward: number;
+}
+
+export interface MediaPlayerOptions {
 	/** Called when HLS playback fails and playback falls back to a standard source (or gives up). */
 	onFallback?: (reason: string) => void;
+	skipIntervals: () => SkipIntervals;
 }
 
 export class MediaPlayer {
@@ -29,15 +49,152 @@ export class MediaPlayer {
 	private trackKind?: PlaybackKind;
 	private fatalRetryCount = 0;
 
-	constructor(
-		private readonly hostEl: HTMLElement,
-		private readonly callbacks: MediaPlayerCallbacks = {},
-	) {}
+	/** The fullscreen target, so the transport goes fullscreen with the picture rather than leaving
+	 *  the viewer with Chromium's own overlay and none of these controls. */
+	private readonly rootEl: HTMLElement;
+	private readonly stageEl: HTMLElement;
+	private readonly posterEl: HTMLElement;
+
+	private readonly scrubberEl: HTMLInputElement;
+	private readonly elapsedEl: HTMLElement;
+	private readonly remainingEl: HTMLElement;
+	private readonly playEl: HTMLElement;
+	private readonly backEl: HTMLElement;
+	private readonly backLabelEl: HTMLElement;
+	private readonly forwardEl: HTMLElement;
+	private readonly forwardLabelEl: HTMLElement;
+	private readonly speedLabelEl: HTMLElement;
+	private readonly volumeEl: HTMLElement;
+	private readonly volumeSliderEl: HTMLInputElement;
+	private readonly fullscreenEl: HTMLElement;
+
+	/**
+	 * Playback state that belongs to the *listener* rather than to the element, so it survives the
+	 * element being rebuilt by a track switch or an HLS fallback. Someone who set 1.5x and half volume
+	 * for a show means it about the show; a switch to video quietly resetting both is the kind of
+	 * thing that makes a player feel broken.
+	 */
+	private playbackRate = 1;
+	private volume = 1;
+	private muted = false;
+	/** The last level the slider held above zero, so unmuting after dragging it all the way down comes
+	 *  back to something audible rather than to silence with an unmuted icon over it. */
+	private lastAudibleVolume = 1;
+
+	/** True between a scrub starting and the pointer being released. `timeupdate` stops writing to the
+	 *  scrubber while it's set, so the thumb doesn't jump back under the pointer dragging it. */
+	private scrubbing = false;
+	/** Whether the right-hand readout counts down or shows the total. Countdown by default — "how much
+	 *  is left" is the question a listener actually has — and it's click-to-swap for the other one. */
+	private showRemaining = true;
+
+	private readonly onFullscreenChange = (): void => this.syncFullscreen();
+
+	constructor(hostEl: HTMLElement, private readonly options: MediaPlayerOptions) {
+		this.rootEl = hostEl.createDiv({ cls: 'downlink-preview-player' });
+
+		// One fixed box for every kind of source. The media element and the poster are stacked in the
+		// same grid cell (see styles.css) rather than laid out in a flow, so switching between them
+		// changes nothing about the panel's height.
+		this.stageEl = this.rootEl.createDiv({ cls: 'downlink-preview-stage' });
+		this.posterEl = this.stageEl.createDiv({ cls: 'downlink-preview-stage-poster' });
+
+		const transportEl = this.rootEl.createDiv({ cls: 'downlink-preview-transport' });
+
+		this.scrubberEl = transportEl.createEl('input', {
+			cls: 'downlink-preview-scrubber',
+			attr: { type: 'range', min: '0', max: '0', step: '0.01', value: '0', 'aria-label': 'Seek' },
+		});
+		// The labels track the thumb while it moves; the seek itself waits for the release. Seeking on
+		// every input event issues a request per pixel dragged, which an HLS stream answers by fetching
+		// segments it is about to be asked to throw away.
+		this.scrubberEl.addEventListener('input', () => {
+			this.scrubbing = true;
+			this.renderTimes(Number(this.scrubberEl.value));
+		});
+		this.scrubberEl.addEventListener('change', () => {
+			this.scrubbing = false;
+			if (this.mediaEl) this.mediaEl.currentTime = Number(this.scrubberEl.value);
+		});
+
+		const timesEl = transportEl.createDiv({ cls: 'downlink-preview-times' });
+		this.elapsedEl = timesEl.createSpan({ cls: 'downlink-preview-time', text: '0:00' });
+		this.remainingEl = timesEl.createSpan({
+			cls: 'downlink-preview-time downlink-preview-time-remaining',
+			text: '0:00',
+		});
+		setTooltip(this.remainingEl, 'Show total length');
+		this.remainingEl.addEventListener('click', () => {
+			this.showRemaining = !this.showRemaining;
+			setTooltip(this.remainingEl, this.showRemaining ? 'Show total length' : 'Show time remaining');
+			this.syncTime();
+		});
+
+		const buttonsEl = transportEl.createDiv({ cls: 'downlink-preview-buttons' });
+		const startEl = buttonsEl.createDiv({ cls: 'downlink-preview-button-group is-start' });
+		const centerEl = buttonsEl.createDiv({ cls: 'downlink-preview-button-group is-center' });
+		const endEl = buttonsEl.createDiv({ cls: 'downlink-preview-button-group is-end' });
+
+		const speedEl = this.createButton(startEl, 'gauge', 'Playback speed', (evt) => this.showSpeedMenu(evt));
+		// The rate reads as a word beside the glyph rather than inside it: "1.25x" is five characters,
+		// where a jump interval is two and fits in the arrow it belongs to.
+		this.speedLabelEl = speedEl.createSpan({ cls: 'downlink-preview-speed-label' });
+
+		// The extra class is what the interval label positions against — see .downlink-preview-skip.
+		this.backEl = this.createButton(
+			centerEl,
+			'rotate-ccw',
+			'',
+			() => this.skip(-this.options.skipIntervals().back),
+			'downlink-preview-skip',
+		);
+		this.backLabelEl = this.backEl.createSpan({ cls: 'downlink-preview-skip-label' });
+
+		this.playEl = this.createButton(centerEl, 'play', 'Play', () => this.togglePlay(), 'downlink-preview-play');
+
+		this.forwardEl = this.createButton(
+			centerEl,
+			'rotate-cw',
+			'',
+			() => this.skip(this.options.skipIntervals().forward),
+			'downlink-preview-skip',
+		);
+		this.forwardLabelEl = this.forwardEl.createSpan({ cls: 'downlink-preview-skip-label' });
+
+		this.volumeEl = this.createButton(endEl, 'volume-2', 'Mute', () => this.toggleMute());
+		this.volumeSliderEl = endEl.createEl('input', {
+			cls: 'downlink-preview-volume',
+			attr: { type: 'range', min: '0', max: '1', step: '0.05', value: '1', 'aria-label': 'Volume' },
+		});
+		this.volumeSliderEl.addEventListener('input', () => this.setVolume(Number(this.volumeSliderEl.value)));
+
+		this.fullscreenEl = this.createButton(endEl, 'maximize', 'Fullscreen', () => this.toggleFullscreen());
+		this.fullscreenEl.hidden = true;
+
+		document.addEventListener('fullscreenchange', this.onFullscreenChange);
+
+		this.updateSkipIntervals();
+		this.syncRate();
+		this.syncVolume();
+		this.syncDuration();
+	}
+
+	/**
+	 * Where the caller draws the artwork that stands in for the picture on an audio track.
+	 *
+	 * The player doesn't choose that image: which level is the most specific one an episode has (its
+	 * chapter art, its own, the show's cover) is the view's question, and the same answer feeds the
+	 * lightbox. This is only the space it goes in. Filled and emptied by the caller, not here — a track
+	 * switch redraws the artwork either way.
+	 */
+	get posterHostEl(): HTMLElement {
+		return this.posterEl;
+	}
 
 	/** Loads an episode's tracks, starting on `kind`. Callers resolve `kind` against what the episode
 	 *  actually publishes first — see resolveTrackKind. */
 	load(tracks: PlaybackTracks, kind: PlaybackKind): void {
-		this.destroy();
+		this.teardown();
 
 		this.tracks = tracks;
 		const source = tracks[kind];
@@ -69,6 +226,130 @@ export class MediaPlayer {
 		this.mount(source, this.position(), this.isPlaying());
 	}
 
+	/** Redraws the numbers inside the jump arrows. Called when the settings change, so a player that's
+	 *  already open stops advertising an interval it no longer uses. */
+	updateSkipIntervals(): void {
+		const { back, forward } = this.options.skipIntervals();
+
+		this.backLabelEl.setText(String(back));
+		setTooltip(this.backEl, `Skip back ${back} seconds`);
+		this.backEl.setAttribute('aria-label', `Skip back ${back} seconds`);
+
+		this.forwardLabelEl.setText(String(forward));
+		setTooltip(this.forwardEl, `Skip forward ${forward} seconds`);
+		this.forwardEl.setAttribute('aria-label', `Skip forward ${forward} seconds`);
+	}
+
+	/**
+	 * One button in the transport: core's own `clickable-icon`, so it carries the vault's hover and
+	 * focus treatment rather than being the one control in the panel that doesn't.
+	 *
+	 * setIcon replaces the element's contents, so it runs here and callers append their labels after.
+	 */
+	private createButton(
+		parentEl: HTMLElement,
+		icon: string,
+		tooltip: string,
+		onClick: (evt: MouseEvent) => void,
+		cls?: string,
+	): HTMLElement {
+		const buttonEl = parentEl.createEl('button', {
+			cls: cls ? `clickable-icon downlink-preview-button ${cls}` : 'clickable-icon downlink-preview-button',
+			attr: { type: 'button' },
+		});
+		setIcon(buttonEl, icon);
+		if (tooltip) {
+			setTooltip(buttonEl, tooltip);
+			buttonEl.setAttribute('aria-label', tooltip);
+		}
+		buttonEl.addEventListener('click', onClick);
+		return buttonEl;
+	}
+
+	/** Swaps a button's glyph without disturbing any label span sitting inside it. */
+	private setButtonIcon(buttonEl: HTMLElement, icon: string, labelEl?: HTMLElement): void {
+		setIcon(buttonEl, icon);
+		if (labelEl) buttonEl.appendChild(labelEl);
+	}
+
+	private togglePlay(): void {
+		const mediaEl = this.mediaEl;
+		if (!mediaEl) return;
+
+		// The rejection is swallowed for the same reason resumeWhenReady's is: a refused play() must
+		// not surface as an unhandled rejection in the console.
+		if (mediaEl.paused) void mediaEl.play().catch(() => undefined);
+		else mediaEl.pause();
+	}
+
+	/** Jumps by `delta` seconds, clamped to the episode. A stream whose duration isn't known yet has
+	 *  no end to clamp against, so only the floor applies. */
+	private skip(delta: number): void {
+		const mediaEl = this.mediaEl;
+		if (!mediaEl) return;
+
+		const duration = mediaEl.duration;
+		const end = Number.isFinite(duration) && duration > 0 ? duration : Number.POSITIVE_INFINITY;
+		mediaEl.currentTime = Math.min(Math.max(mediaEl.currentTime + delta, 0), end);
+	}
+
+	private showSpeedMenu(evt: MouseEvent): void {
+		const menu = new Menu();
+		for (const rate of PLAYBACK_RATES) {
+			menu.addItem((item) =>
+				item
+					.setTitle(formatRate(rate))
+					.setChecked(rate === this.playbackRate)
+					.onClick(() => {
+						this.playbackRate = rate;
+						if (this.mediaEl) this.mediaEl.playbackRate = rate;
+						this.syncRate();
+					}),
+			);
+		}
+		menu.showAtMouseEvent(evt);
+	}
+
+	private toggleMute(): void {
+		const silent = this.muted || this.volume === 0;
+		this.muted = !silent;
+		// Dragging the slider to zero is the other way to be silent, and it leaves nothing to unmute
+		// *to* — so the button restores the last audible level rather than appearing to do nothing.
+		if (!this.muted && this.volume === 0) this.volume = this.lastAudibleVolume;
+
+		if (this.mediaEl) {
+			this.mediaEl.muted = this.muted;
+			this.mediaEl.volume = this.volume;
+		}
+		this.syncVolume();
+	}
+
+	/** Dragging the slider off zero unmutes: a slider that moves while the sound stays off reads as a
+	 *  broken control, and there's no separate gesture here that means "unmute". */
+	private setVolume(volume: number): void {
+		this.volume = volume;
+		if (volume > 0) this.lastAudibleVolume = volume;
+		this.muted = volume === 0;
+		if (this.mediaEl) {
+			this.mediaEl.volume = volume;
+			this.mediaEl.muted = this.muted;
+		}
+		this.syncVolume();
+	}
+
+	/**
+	 * Fullscreens the whole player rather than the video element, so the transport goes with it —
+	 * fullscreening the element alone hands the viewer Chromium's own overlay and none of these
+	 * controls.
+	 */
+	private toggleFullscreen(): void {
+		if (document.fullscreenElement === this.rootEl) {
+			void document.exitFullscreen().catch(() => undefined);
+			return;
+		}
+		void this.rootEl.requestFullscreen().catch(() => undefined);
+	}
+
 	/**
 	 * Replaces the current media element with one playing `source`, resuming at `position`.
 	 *
@@ -77,18 +358,37 @@ export class MediaPlayer {
 	 * later than the moment the switch that loaded it started.
 	 */
 	private mount(source: SelectedSource, position: number, playing: boolean): void {
-		this.teardown();
+		this.teardownMedia();
 
+		// No `controls` attribute on either: the transport below is Downlink's, and Chromium's would
+		// render a second set of them inside the stage. An <audio> element is invisible without it,
+		// which is exactly right — on an audio track the stage shows the artwork instead.
 		const mediaEl =
 			source.kind === 'video'
-				? this.hostEl.createEl('video', { attr: { controls: true, playsinline: true } })
-				: this.hostEl.createEl('audio', { attr: { controls: true } });
+				? this.stageEl.createEl('video', { attr: { playsinline: true } })
+				: this.stageEl.createEl('audio');
 		this.mediaEl = mediaEl;
+
+		mediaEl.volume = this.volume;
+		mediaEl.muted = this.muted;
+		mediaEl.playbackRate = this.playbackRate;
+
+		this.fullscreenEl.hidden = source.kind !== 'video';
+
+		// Clicking the picture plays and pauses it, as it does in every video player. Only the video:
+		// an audio track's stage is the artwork, where the view has already made a click open the
+		// lightbox.
+		if (source.kind === 'video') mediaEl.addEventListener('click', () => this.togglePlay());
+
+		this.bindMedia(mediaEl);
 
 		// Registered before the source is attached: loading is asynchronous either way, but a listener
 		// that goes on afterwards is one that can be beaten by a cached response.
 		this.resumeWhenReady(mediaEl, position, playing);
 		this.attach(source, mediaEl, position);
+
+		this.syncDuration();
+		this.syncPlayState();
 	}
 
 	/** Points the element at the source, natively or through hls.js. */
@@ -142,6 +442,103 @@ export class MediaPlayer {
 	}
 
 	/**
+	 * Keeps the transport reading what the element is actually doing — including when something other
+	 * than a button here changes it (a keyboard media key, an HLS fallback remounting mid-episode, the
+	 * track running out).
+	 *
+	 * Nothing is unregistered: every listener is on an element that teardownMedia() discards, so they
+	 * go with it.
+	 */
+	private bindMedia(mediaEl: HTMLMediaElement): void {
+		mediaEl.addEventListener('loadedmetadata', () => {
+			// Chromium resets playbackRate when a new source loads, so it's re-asserted here rather
+			// than only at mount — otherwise a track switch silently drops back to 1x.
+			mediaEl.playbackRate = this.playbackRate;
+			this.syncDuration();
+		});
+		mediaEl.addEventListener('durationchange', () => this.syncDuration());
+		mediaEl.addEventListener('timeupdate', () => this.syncTime());
+		mediaEl.addEventListener('seeked', () => this.syncTime());
+		mediaEl.addEventListener('play', () => this.syncPlayState());
+		mediaEl.addEventListener('pause', () => this.syncPlayState());
+		mediaEl.addEventListener('ended', () => this.syncPlayState());
+		mediaEl.addEventListener('volumechange', () => {
+			this.volume = mediaEl.volume;
+			if (mediaEl.volume > 0) this.lastAudibleVolume = mediaEl.volume;
+			this.muted = mediaEl.muted;
+			this.syncVolume();
+		});
+		mediaEl.addEventListener('ratechange', () => {
+			this.playbackRate = mediaEl.playbackRate;
+			this.syncRate();
+		});
+	}
+
+	private syncDuration(): void {
+		const duration = this.mediaEl?.duration;
+		const known = duration !== undefined && Number.isFinite(duration) && duration > 0;
+
+		// A stream with no known length has nothing to scrub against — the thumb would be pointing at a
+		// position on a line with no end.
+		this.scrubberEl.disabled = !known;
+		this.scrubberEl.max = String(known ? duration : 0);
+		this.syncTime();
+	}
+
+	private syncTime(): void {
+		const position = this.mediaEl?.currentTime ?? 0;
+		if (!this.scrubbing) this.scrubberEl.value = String(position);
+		this.renderTimes(position);
+	}
+
+	/** Split from syncTime so a scrub in progress can print the position under the thumb, which is not
+	 *  where the media element is yet — the seek happens on release. */
+	private renderTimes(position: number): void {
+		const duration = this.mediaEl?.duration;
+		const known = duration !== undefined && Number.isFinite(duration) && duration > 0;
+
+		this.elapsedEl.setText(formatTimecode(position));
+		if (!known) {
+			this.remainingEl.setText('--:--');
+			return;
+		}
+		this.remainingEl.setText(
+			this.showRemaining ? `-${formatTimecode(duration - position)}` : formatTimecode(duration),
+		);
+	}
+
+	private syncPlayState(): void {
+		const playing = this.isPlaying();
+		this.setButtonIcon(this.playEl, playing ? 'pause' : 'play');
+		const label = playing ? 'Pause' : 'Play';
+		setTooltip(this.playEl, label);
+		this.playEl.setAttribute('aria-label', label);
+	}
+
+	private syncRate(): void {
+		this.speedLabelEl.setText(formatRate(this.playbackRate));
+	}
+
+	private syncVolume(): void {
+		const silent = this.muted || this.volume === 0;
+		this.setButtonIcon(this.volumeEl, silent ? 'volume-off' : 'volume-2');
+		const label = silent ? 'Unmute' : 'Mute';
+		setTooltip(this.volumeEl, label);
+		this.volumeEl.setAttribute('aria-label', label);
+		// A muted player still remembers where the slider was, so unmuting comes back to that volume
+		// rather than to zero.
+		this.volumeSliderEl.value = String(silent ? 0 : this.volume);
+	}
+
+	private syncFullscreen(): void {
+		const isFullscreen = document.fullscreenElement === this.rootEl;
+		this.setButtonIcon(this.fullscreenEl, isFullscreen ? 'minimize' : 'maximize');
+		const label = isFullscreen ? 'Exit fullscreen' : 'Fullscreen';
+		setTooltip(this.fullscreenEl, label);
+		this.fullscreenEl.setAttribute('aria-label', label);
+	}
+
+	/**
 	 * Restores the playhead and, if it was playing, keeps it playing.
 	 *
 	 * play() is allowed here despite Chromium's autoplay policy: a track switch is a continuation of
@@ -166,7 +563,7 @@ export class MediaPlayer {
 
 	private handleUnrecoverable(source: SelectedSource, reason: string, position: number): void {
 		this.destroyHls();
-		this.callbacks.onFallback?.(reason);
+		this.options.onFallback?.(reason);
 
 		if (!source.fallback) return;
 
@@ -191,8 +588,8 @@ export class MediaPlayer {
 		this.hls = undefined;
 	}
 
-	/** Drops the current element and stream, leaving the host empty and ready to mount another. */
-	private teardown(): void {
+	/** Drops the current element and stream, leaving the stage ready to mount another. */
+	private teardownMedia(): void {
 		this.destroyHls();
 
 		if (!this.mediaEl) return;
@@ -205,10 +602,28 @@ export class MediaPlayer {
 		this.mediaEl = undefined;
 	}
 
-	/** Idempotent teardown. Safe to call even if load() was never called. */
-	destroy(): void {
-		this.teardown();
+	/** Back to a mounted-but-empty player: no source, controls reset, DOM still standing. */
+	private teardown(): void {
+		this.teardownMedia();
 		this.tracks = {};
 		this.trackKind = undefined;
+		this.fullscreenEl.hidden = true;
+		this.syncDuration();
+		this.syncPlayState();
 	}
+
+	/** Idempotent teardown, including the player's own DOM. Safe to call even if load() never was. */
+	destroy(): void {
+		this.teardown();
+		document.removeEventListener('fullscreenchange', this.onFullscreenChange);
+		// Leaving the panel while fullscreen would strand the viewer on a black screen with the player
+		// it belonged to already gone.
+		if (document.fullscreenElement === this.rootEl) void document.exitFullscreen().catch(() => undefined);
+		this.rootEl.remove();
+	}
+}
+
+/** "1x", "1.25x" — the way every podcast app labels a rate, and short enough to sit in the band. */
+function formatRate(rate: number): string {
+	return `${rate}x`;
 }

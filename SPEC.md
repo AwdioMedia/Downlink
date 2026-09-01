@@ -156,6 +156,69 @@ Non-fatal hls.js errors are ignored; the library recovers on its own. Fatal ones
 
 ---
 
+## One stage, one transport
+
+Everything playable fills the same fixed 16:9 stage (`.downlink-preview-stage`): a podcast video, an
+audio track's cover art, a YouTube embed. `object-fit: contain`, letterboxed against the stage's own
+background, so a square podcast cover centers in it rather than being cropped to fill it.
+
+This is what stops the panel changing height with whatever a given episode publishes. A native
+`<audio>` widget is a ~54px strip; a `<video>` element is a 16:9 rectangle; the two together made an
+audio episode and a video episode look like two different panels.
+
+The stage is a **grid with every child in the same cell**, not a flow. The media element and the
+poster stack rather than following each other, so an audio track's `<audio>` element — which has no
+`controls` attribute and is `display: none` — takes no space, and the artwork fills the box.
+
+### The controls are Downlink's
+
+`MediaPlayer` draws its own transport rather than setting `controls` on the element. Two reasons, and
+the first is the one above: the native audio widget and the native video overlay are different shapes
+and different heights. The second is that neither can be themed, so a vault's accent color stopped at
+the edge of the player.
+
+| Control | Icon | Notes |
+|---|---|---|
+| Scrubber | — | `accent-color` fills a native range's track up to the thumb, which is the filled-progress look, themed, without restyling a control core also uses |
+| Elapsed / remaining | — | Tabular figures. The right-hand readout is click-to-swap between time remaining and total length |
+| Skip back | `rotate-ccw` | Interval drawn inside the arrow |
+| Play / pause | `play` / `pause` | Larger than the rest — the one control anybody reaches for without looking |
+| Skip forward | `rotate-cw` | Interval drawn inside the arrow |
+| Speed | `gauge` | Obsidian `Menu`, 0.5x–2x, current rate checked and printed beside the glyph |
+| Volume | `volume-2` / `volume-off` | Button mutes; slider beside it sets the level, and moving it off zero unmutes |
+| Fullscreen | `maximize` / `minimize` | Video only |
+
+The scrubber seeks on **release**, not on `input`: seeking once per pixel dragged makes an HLS stream
+fetch segments it is about to be asked to throw away. The labels still track the thumb while it moves,
+so the drag reads as live.
+
+Fullscreen takes the **whole player**, transport included. Fullscreening the `<video>` element alone
+hands the viewer Chromium's own overlay and none of these controls.
+
+Playback rate, volume and mute live on the player rather than on the element, so they survive the
+element being rebuilt (see below). Chromium resets `playbackRate` when a new source loads, which is
+why it is re-asserted on `loadedmetadata` and not only at mount.
+
+### Skip intervals are settings
+
+`skipBackSeconds` (default **10**) and `skipForwardSeconds` (default **30**), each offering 5/10/15/30
+under Settings → Playback. The asymmetry is the podcast-app convention: back is for catching a
+sentence you missed, forward is for clearing an ad read.
+
+The player reads them through a callback (`MediaPlayerOptions.skipIntervals`) at click time rather
+than capturing them at load, and a change is pushed into an open panel by
+`plugin.refreshPreviewSkipIntervals()`. Both exist because the interval is drawn *inside* the button:
+a player still reading "30" while it jumps 10 reads as the setting not having taken.
+
+### YouTube keeps YouTube's controls
+
+A YouTube video is an iframe embed, and it fills the same stage — so the frame matches everything
+else. Nothing is drawn beneath it. Driving an embed from Downlink's transport means talking to it over
+an interface YouTube doesn't guarantee, and the failure mode is a player that goes dead the day they
+change it.
+
+---
+
 ## The audio/video toggle
 
 When an episode has **both** tracks, Preview draws a switch under the player and the artwork: an `ear`
@@ -173,10 +236,11 @@ switch and does nothing when pressed is a dead target sitting beside a live one.
 The control is never drawn for a single track. A control with one reachable state says nothing about
 the episode except that it isn't the other kind, which the player above it already shows.
 
-It shares a band with the panel's **lock** switch, which pins Preview to the current note so writing
-notes on an episode doesn't tear the player down. That one is drawn in every mode and is not
-HLS-specific — see `CLAUDE.md` → The Preview panel is a preview. Both are built by the same
-`renderSwitch` helper, so they can't drift apart in shape or behavior.
+It has the band to itself. The panel's **lock** — which pins Preview to the current note so writing
+notes on an episode doesn't tear the player down — is an icon button in the panel's top-right corner
+instead: it governs the panel rather than playback, it's drawn in every mode, and it isn't
+HLS-specific. See `CLAUDE.md` → The Preview panel is a preview. The `renderSwitch` helper that builds
+the toggle stays shared, so the next switch matches this one rather than being invented again.
 
 > **`ToggleComponent.setValue` fires `onChange`.** Verified against the installed `obsidian.asar`: it
 > is guarded by `this.on !== e` and then calls `changeCallback`. So the handler carries its own
@@ -211,13 +275,15 @@ to `data.json` and syncing across the user's devices.
 A remembered preference outlives the episodes that can't honor it: choosing video and then hitting an
 audio-only episode plays the audio without forgetting the choice.
 
-### Switching rebuilds the element
+### Switching rebuilds the element, not the transport
 
-An `<audio>` element renders a transport bar and nothing else, which is what an audio track should
-look like. A `<video>` element fed an audio-only stream is a blank rectangle with the controls
-somewhere in it, and Chromium offers no way to make one element be both. So `MediaPlayer` owns the
-element — it takes a **host** element, not a media element, because the element type is part of what a
-track *is* — and rebuilds it on every switch.
+A `<video>` element fed an audio-only stream is a blank rectangle, and Chromium offers no way to make
+one element be both. So `MediaPlayer` owns the element — it takes a **host** element, not a media
+element, because the element type is part of what a track *is* — and rebuilds it on every switch.
+
+The stage and the transport around it are built once and stay put, which is part of what makes the
+switch read as continuous: the controls don't flicker out and back, and the only thing that changes is
+what's inside the stage.
 
 Continuity is delivered where a listener actually perceives it:
 
@@ -233,18 +299,20 @@ It does rebuffer. It is continuous, not gapless.
 
 ### Artwork follows the track
 
-Switching also redraws the episode's artwork, because the two tracks need different things from it:
+Switching also redraws the episode's artwork, because the two tracks want different things in the
+stage:
 
-- **Video** — the episode art is demoted to a 64px thumbnail, stacked above the show cover in the
-  details band. The picture is already playing; a large still of that same episode shows the reader
-  what they're watching and pushes the title and facts below the fold to do it. Both levels stay
-  reachable, and both still open the lightbox at full size.
-- **Audio** — the episode art stays the large primary image, with the cover as a thumbnail beneath it.
-  It's the only thing on screen identifying what's playing, which is the job artwork does in every
-  podcast app.
+- **Video** — the picture is in the stage, so the episode art is demoted to a 64px thumbnail stacked
+  above the show cover in the details band. A large still of the same episode would be showing the
+  reader what they're already watching. Both levels stay reachable, and both still open the lightbox
+  at full size.
+- **Audio** — the most specific artwork level *is* the stage. It's the only thing on screen
+  identifying what's playing, which is the job artwork does in every podcast app, and putting it where
+  the picture would be is what makes the two tracks the same size.
 
-`renderArtwork`'s `thumbnailsOnly` option is the mechanism; `renderEpisodeArtwork` picks it per track.
-The episode's artwork candidates are therefore held on the view (`episodeArtwork`) rather than being
+`renderArtwork` does both: `thumbnailsOnly` drops the promoted image for video, and `primary`
+redirects it into `MediaPlayer.posterHostEl` for audio. `renderEpisodeArtwork` picks per track. The
+episode's artwork candidates are therefore held on the view (`episodeArtwork`) rather than being
 consumed at load — a track switch has to be able to redraw them.
 
 ---
@@ -335,19 +403,22 @@ Against the reference feed, after adding it and letting the refresh land:
    one-entry lists. **If these are missing, stop here** — it's an ingestion or namespace problem, and
    nothing downstream can be right.
 2. Opening the note shows the switch thrown right, the `eye` icon accented, and the episode art
-   stacked as a thumbnail above the cover rather than drawn large.
+   stacked as a thumbnail above the cover rather than filling the stage.
 3. Video plays through hls.js. The Chromium devtools network panel should show `.m3u8` and segment
    requests, not one long media request.
 4. Play to ~30s, then click `ear` (or throw the switch left — both paths must work, and must not
-   double-fire). Playback continues from roughly where it was, still playing, now in an `<audio>`
-   element with no video frame, and the episode art grows back to the large primary image.
+   double-fire). Playback continues from roughly where it was, still playing, and the episode art
+   takes the stage the picture was in. **The panel must not change height.**
 5. Click `eye` again. Same, in reverse.
-6. Navigate to another episode and back. The switch honors the last choice rather than resetting.
-7. With video playing, throw the **lock** switch right, then open an unrelated tracked note. The panel
-   must not change — same player, same playhead, same metadata. Throw it back left: the panel catches
-   up to the active note immediately, without needing another navigation.
-8. Toggle **Prefer standard video over HLS** on. This feed has no standard video, so nothing should
-   change — the setting picks between video sources, it doesn't turn video off.
+6. Set the speed to 1.5x and drag the volume down, then switch tracks. Both survive the switch.
+7. Navigate to another episode and back. The switch honors the last choice rather than resetting.
+8. Change **Skip forward** in Settings → Playback while the panel is open. The number inside the
+   forward arrow changes with it, without reloading the episode.
+9. With video playing, click the **lock** in the panel's top-right corner, then open an unrelated
+   tracked note. The panel must not change — same player, same playhead, same metadata. Click it
+   again: the panel catches up to the active note immediately, without needing another navigation.
+10. Toggle **Prefer standard video over HLS** on. This feed has no standard video, so nothing should
+    change — the setting picks between video sources, it doesn't turn video off.
 
 ---
 

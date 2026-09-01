@@ -202,12 +202,6 @@ interface SwitchSpec {
 const AUDIO_END: SwitchEnd = { icon: 'ear', tooltip: 'Listen to the audio' };
 const VIDEO_END: SwitchEnd = { icon: 'eye', tooltip: 'Watch the video' };
 
-// `lock-open`, not `open-lock` — verified against the icon registry in the installed obsidian.asar,
-// where `open-lock` doesn't exist. setIcon fails silently on an unknown id, drawing nothing at all,
-// so a wrong name here is an invisible control rather than an error.
-const UNLOCKED_END: SwitchEnd = { icon: 'lock-open', tooltip: 'Follow whichever note is active' };
-const LOCKED_END: SwitchEnd = { icon: 'lock', tooltip: 'Stay on this note' };
-
 /**
  * What an internal link inside a rendered body points at.
  *
@@ -285,11 +279,18 @@ export class PreviewView extends ItemView {
 		container.empty();
 		container.addClass('downlink-preview-view');
 
-		// Media host comes first in the flow deliberately: it's sticky-pinned to the top of the pane
-		// (see .downlink-preview-media in styles.css) so the transport controls stay reachable however
-		// short the pane gets. Sticky can only hold an element within its own place in the flow, so
-		// anything created before it here would push the controls below the fold at scroll-top.
-		this.mediaHostEl = container.createDiv({ cls: 'downlink-preview-media' });
+		// The lock and the player share one sticky band, and it comes first in the flow deliberately:
+		// sticky can only hold an element within its own place in the flow, so a sibling created before
+		// it would push both below the fold at scroll-top. Pinning them together is also what keeps the
+		// lock in the corner rather than scrolling away with the artwork — it's a control over the
+		// panel, and a panel control that has to be scrolled back to is one the user assumes is gone.
+		const topEl = container.createDiv({ cls: 'downlink-preview-top' });
+
+		// Top right, above everything, in every mode: the lock is the one control that isn't about what
+		// the panel is showing, so it sits apart from the band of controls that are.
+		this.renderLockButton(topEl.createDiv({ cls: 'downlink-preview-topbar' }));
+
+		this.mediaHostEl = topEl.createDiv({ cls: 'downlink-preview-media' });
 
 		// Holds the primary artwork — the most specific image available (see renderArtwork). Scrolls
 		// under the pinned player above it.
@@ -376,6 +377,12 @@ export class PreviewView extends ItemView {
 
 		this.mediaPlayer = new MediaPlayer(this.mediaHostEl, {
 			onFallback: (reason) => new Notice(`Downlink: ${reason}`),
+			// Read through rather than copied in: a change in settings has to reach the player that's
+			// already open, since the interval is drawn inside the button it moves.
+			skipIntervals: () => ({
+				back: this.plugin.settings.skipBackSeconds,
+				forward: this.plugin.settings.skipForwardSeconds,
+			}),
 		});
 		this.mediaPlayer.load(tracks, track);
 
@@ -398,16 +405,14 @@ export class PreviewView extends ItemView {
 	}
 
 	/**
-	 * The control band under the player: what's playing, and whether the panel follows the editor.
+	 * The control band under the player: what's playing, when there's a choice about it.
 	 *
-	 * The lock is drawn in every mode — it's a control over the panel rather than over playback, and a
-	 * user reading a show's card has the same reason to pin it as one listening to an episode. The
-	 * audio/video switch is drawn only when there's a choice to make, so a single-track episode shows
-	 * the lock alone.
+	 * Only the audio/video switch lives here now — the lock moved to the panel's top-right corner, where
+	 * it reads as a control over the panel rather than as a third playback control. So the band is drawn
+	 * only for an episode publishing both tracks, and collapses to nothing everywhere else.
 	 */
-	private renderControls(playback?: { tracks: PlaybackTracks; active: PlaybackKind }): void {
-		if (playback?.tracks.audio && playback.tracks.video) this.renderTrackSwitch(playback.active);
-		this.renderLockSwitch();
+	private renderControls(playback: { tracks: PlaybackTracks; active: PlaybackKind }): void {
+		if (playback.tracks.audio && playback.tracks.video) this.renderTrackSwitch(playback.active);
 	}
 
 	/**
@@ -438,22 +443,47 @@ export class PreviewView extends ItemView {
 	/**
 	 * The lock, which stops the panel following the active note.
 	 *
+	 * A single icon button rather than one of the band's two-ended switches: in a corner there's no room
+	 * for a glyph either side of a toggle, and one closed padlock says the whole state. `lock-open`, not
+	 * `open-lock` — verified against the icon registry in the installed obsidian.asar, where
+	 * `open-lock` doesn't exist. setIcon fails silently on an unknown id, drawing nothing at all, so a
+	 * wrong name here is an invisible control rather than an error.
+	 *
+	 * Built once, in onOpen, and never re-rendered: the lock is a mode the panel is in rather than part
+	 * of what it's showing, so it has to survive the resetView() that clears everything else.
+	 *
 	 * Unlocking resumes immediately rather than waiting for the next navigation: the user is looking at
 	 * a panel that has been ignoring where they are, and leaving it stale until they happen to open
 	 * something would make unlocking look like it did nothing.
 	 */
-	private renderLockSwitch(): void {
-		this.renderSwitch({
-			label: 'Lock the preview to this note',
-			tooltip: 'Keep this note in the preview while you navigate',
-			off: UNLOCKED_END,
-			on: LOCKED_END,
-			value: this.locked,
-			onChange: (on) => {
-				this.locked = on;
-				if (!on) this.plugin.syncPreviewToActiveNote();
-			},
+	private renderLockButton(parentEl: HTMLElement): void {
+		const buttonEl = parentEl.createEl('button', {
+			cls: 'clickable-icon downlink-preview-lock',
+			attr: { type: 'button' },
 		});
+
+		const draw = (): void => {
+			setIcon(buttonEl, this.locked ? 'lock' : 'lock-open');
+			const label = this.locked ? 'Unlock: follow the active note' : 'Lock the preview to this note';
+			setTooltip(buttonEl, label);
+			buttonEl.setAttribute('aria-label', label);
+			buttonEl.setAttribute('aria-pressed', String(this.locked));
+			buttonEl.toggleClass('is-active', this.locked);
+		};
+
+		draw();
+		buttonEl.addEventListener('click', () => {
+			this.locked = !this.locked;
+			draw();
+			if (!this.locked) this.plugin.syncPreviewToActiveNote();
+		});
+	}
+
+	/** Re-reads the skip intervals into the open player, so a settings change lands on the episode
+	 *  that's already playing rather than on the next one. Called by the settings tab through the
+	 *  plugin, which is what keeps the import between them one-way. */
+	updateSkipIntervals(): void {
+		this.mediaPlayer?.updateSkipIntervals();
 	}
 
 	/**
@@ -522,22 +552,30 @@ export class PreviewView extends ItemView {
 	/**
 	 * Draws the episode's artwork for the track that's playing, and redraws it when the track changes.
 	 *
-	 * **Video demotes the episode art to a thumbnail.** With the picture playing above, a large still
-	 * of that same episode is showing the reader something they're already watching, and pushing the
-	 * title and facts below the fold to do it. Stacked with the show cover in the details band it stays
-	 * reachable — and still opens the lightbox at full size — without claiming the pane for it.
+	 * Both tracks fill the same stage, which is what keeps the panel from resizing itself around what a
+	 * given episode publishes: **the picture on video, the most specific artwork level on audio**. On
+	 * audio that image is the only thing on screen identifying what's playing, which is the job artwork
+	 * does in every podcast app; on video a large still of the same episode would be showing the reader
+	 * what they're already watching.
 	 *
-	 * Audio keeps the large primary image: it's the only thing on screen identifying what's playing,
-	 * which is exactly the job artwork does in every podcast app.
+	 * The broader levels are thumbnails beside the details either way, so every level stays reachable
+	 * and still opens the lightbox at full size.
 	 */
 	private renderEpisodeArtwork(track: PlaybackKind): void {
 		if (!this.episodeArtwork) return;
 
+		// The player owns the stage, so the poster host is emptied through it rather than by clearing
+		// the stage — the media element is in there too, and it is not this method's to remove.
+		const posterHostEl = this.mediaPlayer?.posterHostEl;
+		posterHostEl?.empty();
 		this.artEl.empty();
 		this.thumbsHostEl.empty();
 
 		const { candidates, alt } = this.episodeArtwork;
-		this.renderArtwork(candidates, alt, { thumbnailsOnly: track === 'video' });
+		this.renderArtwork(candidates, alt, {
+			thumbnailsOnly: track === 'video' || !posterHostEl,
+			primary: posterHostEl ? { hostEl: posterHostEl, cls: 'downlink-preview-stage-art' } : undefined,
+		});
 	}
 
 	/**
@@ -586,7 +624,13 @@ export class PreviewView extends ItemView {
 	): void {
 		this.resetView();
 
-		this.mediaHostEl.createEl('iframe', {
+		// The same stage a podcast episode plays in, so a YouTube video is the same size on screen as
+		// everything else. What's *inside* it stays YouTube's: the embed brings its own transport bar,
+		// and driving it from Downlink's would mean talking to the iframe over an interface YouTube
+		// doesn't guarantee — a player that goes dead the day they change it.
+		const stageEl = this.mediaHostEl.createDiv({ cls: 'downlink-preview-stage' });
+
+		stageEl.createEl('iframe', {
 			cls: 'downlink-preview-youtube-embed',
 			attr: {
 				src: `https://www.youtube.com/embed/${video.videoId}`,
@@ -599,8 +643,6 @@ export class PreviewView extends ItemView {
 		if (options?.channelImageUrl) {
 			this.renderThumbnails([{ url: options.channelImageUrl, label: 'Channel', shape: 'round' }], video.title);
 		}
-
-		this.renderControls();
 
 		// A styled title element rather than setText on the container: the plain text node this
 		// replaced couldn't carry the title styling the other two cards use, and left nothing for the
@@ -616,8 +658,6 @@ export class PreviewView extends ItemView {
 		this.resetView();
 
 		this.renderArtwork(info.artwork ?? [], info.title);
-
-		this.renderControls();
 
 		this.renderTitle(info.title, info.kind);
 
@@ -965,8 +1005,16 @@ export class PreviewView extends ItemView {
 	 * `thumbnailsOnly` drops the promotion and stacks every level in the thumbnail column instead, for
 	 * when something above is already showing the picture (a playing video — see renderEpisodeArtwork).
 	 * The stack keeps its order, so the level that would have been primary is simply the top thumbnail.
+	 *
+	 * `primary` redirects the promoted image somewhere other than the panel's own artwork block: an
+	 * episode on its audio track draws it inside the player's stage, where the picture would be. The
+	 * info cards leave it unset and get the block, which is the only place they have for it.
 	 */
-	private renderArtwork(candidates: ArtworkCandidate[], alt: string, options?: { thumbnailsOnly?: boolean }): void {
+	private renderArtwork(
+		candidates: ArtworkCandidate[],
+		alt: string,
+		options?: { thumbnailsOnly?: boolean; primary?: { hostEl: HTMLElement; cls: string } },
+	): void {
 		// Dropping duplicates keeps an episode that simply reuses the show's cover from rendering
 		// the same image twice. Walking most-specific-first means the survivor of a duplicate pair
 		// is the more specific level, so it's the one that gets promoted to primary below.
@@ -998,7 +1046,10 @@ export class PreviewView extends ItemView {
 			...artwork.filter((art) => art.viewerOnly),
 		].map((art) => ({ url: art.url, label: art.label, alt: `${art.label}: ${alt}` }));
 
-		if (primary) this.createArtImage(this.artEl, primary, alt, images, 'downlink-preview-art-primary');
+		if (primary) {
+			const host = options?.primary;
+			this.createArtImage(host?.hostEl ?? this.artEl, primary, alt, images, host?.cls ?? 'downlink-preview-art-primary');
+		}
 		this.renderThumbnails(thumbnails, alt, images);
 	}
 

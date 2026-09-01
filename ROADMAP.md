@@ -157,11 +157,14 @@ without touching the timeline at all. Two things are in the way, and neither is 
 - **It can't be known in advance.** Whether a manifest has an audio-only rendition is only visible
   after `MANIFEST_PARSED`, so the toggle would have to appear mid-playback on some episodes and not
   others — a control that materializes a second after the user hits play.
-- **The element problem is unsolved, not deferred.** Staying seamless means staying in the same
-  `<video>` element, which then has no video track to show. Collapsing it to its control bar depends
-  on how Chromium sizes native media controls in a short element, which is undocumented and has no
-  guarantee across Electron versions; an `<audio>` element is the only thing that reliably renders a
-  transport bar alone.
+- **The element problem got smaller, and is still a problem.** Staying seamless means staying in the
+  same `<video>` element, which then has no video track to show. That used to be the harder half:
+  collapsing a `<video>` element to its control bar depended on how Chromium sizes native media
+  controls in a short element, which is undocumented and has no guarantee across Electron versions.
+  The transport is now Downlink's own and lives outside the stage, so a video element with nothing to
+  show could simply be covered by the episode's artwork the way an audio track already is. What's left
+  is the discovery blocker above, plus the question of what an audio-only rendition does to hls.js's
+  own recovery paths — enough that this still isn't a small change.
 
 Worth revisiting if podcast hosts start publishing combined manifests — today they publish separate
 alternate enclosures, which is the shape the toggle already handles.

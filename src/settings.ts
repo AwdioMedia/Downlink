@@ -3,8 +3,22 @@ import DownlinkPlugin from './main';
 import { REFRESH_INTERVAL_OPTIONS } from './feeds/refresh-scheduler';
 import { NEEDS_MODIFIED_DATE_FALLBACK } from './utils/file-times';
 
+/**
+ * The jump-back/jump-forward intervals offered in settings, in seconds.
+ *
+ * Four fixed values rather than a free-text number: these are the durations podcast apps have
+ * converged on, and a box that accepts 7 seconds invites a choice nobody wants to make. The
+ * asymmetric defaults come from the same convention — back is for catching a sentence you missed,
+ * forward is for clearing an ad read.
+ */
+export const SKIP_INTERVAL_OPTIONS = [5, 10, 15, 30] as const;
+
 export interface DownlinkSettings {
 	preferStandardVideoOverHls: boolean;
+	/** Seconds the player's jump-back button rewinds by. */
+	skipBackSeconds: number;
+	/** Seconds the player's jump-forward button skips by. */
+	skipForwardSeconds: number;
 	/** Default minutes between automatic feed refreshes; individual feeds can override this. */
 	refreshIntervalMinutes: number;
 	/**
@@ -30,6 +44,8 @@ export interface DownlinkSettings {
 
 export const DEFAULT_SETTINGS: DownlinkSettings = {
 	preferStandardVideoOverHls: false,
+	skipBackSeconds: 10,
+	skipForwardSeconds: 30,
 	refreshIntervalMinutes: 1440,
 	youtubeApiKeySecretId: '',
 	setModifiedDateFromPublished: false,
@@ -65,6 +81,26 @@ export class DownlinkSettingTab extends PluginSettingTab {
 					await this.plugin.saveSettings();
 				});
 			});
+
+		new Setting(containerEl).setName('Playback').setHeading();
+
+		this.addSkipIntervalSetting(containerEl, {
+			name: 'Skip back',
+			desc: "How far the player's jump-back button rewinds.",
+			value: this.plugin.settings.skipBackSeconds,
+			apply: (seconds) => {
+				this.plugin.settings.skipBackSeconds = seconds;
+			},
+		});
+
+		this.addSkipIntervalSetting(containerEl, {
+			name: 'Skip forward',
+			desc: "How far the player's jump-forward button skips ahead.",
+			value: this.plugin.settings.skipForwardSeconds,
+			apply: (seconds) => {
+				this.plugin.settings.skipForwardSeconds = seconds;
+			},
+		});
 
 		new Setting(containerEl).setName('YouTube').setHeading();
 
@@ -194,6 +230,31 @@ export class DownlinkSettingTab extends PluginSettingTab {
 				text: 'Turned on from a Linux device sharing this vault. This device can set creation dates, so it has no need of it.',
 			});
 		}
+	}
+
+	/**
+	 * One of the two skip-interval dropdowns — the same control over a different field, so both are
+	 * built from one place rather than written twice.
+	 *
+	 * An open Preview panel is told to catch up rather than picking the change up on the next episode:
+	 * the interval is drawn *inside* the button's arrow, and a player still reading "30" while it
+	 * jumps 10 reads as the setting not having taken.
+	 */
+	private addSkipIntervalSetting(
+		containerEl: HTMLElement,
+		options: { name: string; desc: string; value: number; apply: (seconds: number) => void },
+	): void {
+		new Setting(containerEl)
+			.setName(options.name)
+			.setDesc(options.desc)
+			.addDropdown((dropdown) => {
+				for (const seconds of SKIP_INTERVAL_OPTIONS) dropdown.addOption(String(seconds), `${seconds} seconds`);
+				dropdown.setValue(String(options.value)).onChange(async (value) => {
+					options.apply(Number(value));
+					await this.plugin.saveSettings();
+					this.plugin.refreshPreviewSkipIntervals();
+				});
+			});
 	}
 
 	/**

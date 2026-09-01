@@ -354,6 +354,19 @@ export default class DownlinkPlugin extends Plugin {
 		if (activeFile) syncNoteToPreview(this, activeFile);
 	}
 
+	/**
+	 * Pushes changed skip intervals into any open Preview panel.
+	 *
+	 * On the plugin for the same reason syncPreviewToActiveNote is: the settings tab already holds a
+	 * reference here, and routing through it keeps settings.ts from importing the view. Every leaf of
+	 * the type, not just the first — a user can have the preview open in more than one sidebar.
+	 */
+	refreshPreviewSkipIntervals(): void {
+		for (const leaf of this.app.workspace.getLeavesOfType(PREVIEW_VIEW_TYPE)) {
+			if (leaf.view instanceof PreviewView) leaf.view.updateSkipIntervals();
+		}
+	}
+
 	private async activatePreviewView(): Promise<WorkspaceLeaf | null> {
 		// Captured before any reveal/focus changes below, so it reflects what the user was
 		// actually looking at when they asked for the preview, not wherever focus lands after.

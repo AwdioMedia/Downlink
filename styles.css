@@ -41,6 +41,10 @@
  * the sticky player and scrolls under it; the broader levels render as thumbnails in the details
  * band below (.downlink-preview-details).
  *
+ * In practice this is the info cards' image. A playable episode puts its primary image in the player's
+ * stage instead (.downlink-preview-stage-poster) — on audio it stands in for the picture, and on video
+ * the picture is already there — so this block is empty for both and collapses.
+ *
  * Artwork is the only part of the panel that gives up space — it's sized off the pane's height
  * (see .downlink-preview-art-primary), shrinking toward a floor so the transport controls above
  * and details below are never clipped. It is never hidden, however short the pane gets. */
@@ -242,29 +246,48 @@ img.downlink-preview-art-round {
 	font-size: var(--font-ui-small);
 }
 
-/* Pinned to the top of the pane, so the transport controls are always reachable no matter how
- * short the pane gets (a user dragging a sibling sidebar panel taller) or how far the artwork and
- * meta below have been scrolled. The artwork and title scroll underneath it; the background keeps
- * that scrolled content from showing through while it's pinned, and z-index keeps it on top.
+/* The lock and the player, pinned to the top of the pane together, so both the transport controls and
+ * the lock stay reachable no matter how short the pane gets (a user dragging a sibling sidebar panel
+ * taller) or how far the artwork and meta below have been scrolled. Everything else scrolls underneath;
+ * the background keeps that scrolled content from showing through while it's pinned, and z-index keeps
+ * it on top.
  *
- * This depends on the media host being the FIRST child of .downlink-preview-view (see
- * preview-view.ts's onOpen) — sticky only holds an element within its own place in the flow,
- * so any sibling created before it would sit above the pinned player and push it below the fold
- * at scroll-top, which is exactly the disappearing-controls bug this replaced.
+ * This depends on the band being the FIRST child of .downlink-preview-view (see preview-view.ts's
+ * onOpen) — sticky only holds an element within its own place in the flow, so any sibling created
+ * before it would sit above the pinned player and push it below the fold at scroll-top, which is
+ * exactly the disappearing-controls bug this replaced.
  *
  * The background must be --background-secondary, not --background-primary: Obsidian only paints
  * .view-content with --background-primary under .workspace-split.mod-root (the main editor area)
  * and leaves it transparent in the sidebars, where the pane instead shows --background-secondary.
- * Using the primary color here painted a lighter rectangle over the sidebar, which was visible
- * through the native audio widget's rounded corners. */
-.downlink-preview-media {
+ * Using the primary color here painted a lighter rectangle over the sidebar. */
+.downlink-preview-top {
 	position: sticky;
 	top: 0;
 	z-index: 1;
 	background-color: var(--background-secondary);
+	display: flex;
+	flex-direction: column;
+	gap: var(--size-4-1);
 	/* Never give up height — a cramped pane shrinks the artwork below instead of clipping the
 	 * playhead/transport controls. */
 	flex-shrink: 0;
+}
+
+/* The corner the lock sits in. Right-aligned rather than centered because it governs the panel, not
+ * what's playing in it — the corner is where an app puts the control over the surface itself, and the
+ * band below is where the controls over the content live. */
+.downlink-preview-topbar {
+	display: flex;
+	justify-content: flex-end;
+	align-items: center;
+}
+
+/* Locked is a state the user has to be able to see without hovering: the panel deliberately stops
+ * responding to navigation, and the padlock is the only thing on screen saying why. Accent is the same
+ * "this is the live state" signal the switches in the band use. */
+.downlink-preview-lock.is-active {
+	color: var(--text-accent);
 }
 
 /* No player in this mode (the channel/show info card is non-playable) — collapse so the flex gap
@@ -274,36 +297,273 @@ img.downlink-preview-art-round {
 	display: none;
 }
 
-/* Fixed aspect ratio, unlike the art square below — video shouldn't shrink just because a
- * sibling pane is crowding this one vertically; it should stay a consistent, predictable size
- * and let the panel scroll instead. */
-/* display: block on both media elements matters: <audio>/<video> are inline replaced elements by
- * default, so they sit on the text baseline and the line box reserves descender space underneath.
- * That strip shows this container's background and reads as a stray dark bar below the transport
- * controls. Going block removes the line box entirely. */
-.downlink-preview-media video {
-	display: block;
-	width: min(100%, 720px);
+/* One stage for everything playable: a podcast video, an audio track's cover art, a YouTube embed.
+ * A fixed 16:9 box is what stops the panel resizing itself around whatever a given episode happens to
+ * publish — the native <audio> widget and a <video> element are two entirely different heights, which
+ * is the inconsistency this replaced.
+ *
+ * Grid rather than a flow, with every child in the one cell: the media element and the poster stack
+ * instead of following each other, so an audio track's <audio> element (invisible, no controls) takes
+ * no space and the artwork fills the stage.
+ *
+ * Fixed aspect ratio rather than shrinking with the pane: the artwork block below is the part that
+ * gives up space, and it does that so these controls never get clipped. */
+/* The width is capped off the pane's own height as well as its width, the same trick
+ * .downlink-preview-art-primary uses and for a sharper reason: this band is sticky, and a sticky box
+ * taller than the pane pins its own bottom edge out of reach — which would be the transport controls.
+ * The subtracted reserve is what the rest of the band needs (the lock row, the scrubber, the times,
+ * the buttons, and the gaps between them); max() keeps a floor so a short pane shrinks the stage
+ * rather than erasing it. */
+.downlink-preview-stage {
+	display: grid;
+	place-items: center;
+	width: min(100%, 720px, max(160px, calc((100cqh - 150px) * 16 / 9)));
 	margin: 0 auto;
+	aspect-ratio: 16 / 9;
+	background-color: var(--background-secondary-alt);
 	border-radius: var(--radius-m);
+	overflow: hidden;
 }
 
-.downlink-preview-media audio {
+.downlink-preview-stage > * {
+	grid-area: 1 / 1;
+	max-width: 100%;
+	max-height: 100%;
+}
+
+/* contain, not cover: the stage is 16:9 and a podcast cover is square, so cropping to fill would cut
+ * the top and bottom off the one image identifying what's playing. Letterboxing against the stage's
+ * own background is what a player does. */
+.downlink-preview-stage video {
 	display: block;
+	width: 100%;
+	height: 100%;
+	object-fit: contain;
+}
+
+/* An <audio> element with no controls attribute can still occupy a line box. Nothing about it is meant
+ * to be seen — on an audio track the stage shows the artwork instead. */
+.downlink-preview-stage audio {
+	display: none;
+}
+
+/* The wrapper the view draws an audio track's artwork into. Empty on a video track (and on anything
+ * with no artwork at all), where it must take no space and swallow no clicks meant for the picture. */
+.downlink-preview-stage-poster:empty {
+	display: none;
+}
+
+/* Sized to the stage cell explicitly, which the artwork inside it depends on: the stage centers its
+ * children rather than stretching them, so an auto-height wrapper gives a percentage height nothing to
+ * resolve against — the image falls back to its intrinsic size and the stage's overflow crops it. */
+.downlink-preview-stage-poster {
+	width: 100%;
+	height: 100%;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+}
+
+/* Sized off the stage rather than off the pane, unlike .downlink-preview-art-primary: this one is
+ * filling a box that already has a shape.
+ *
+ * max-width and max-height rather than a fixed dimension: whichever of the two the artwork runs out of
+ * first is the one that binds, so a square cover and a 16:9 still both fit whole inside the stage
+ * instead of one of them being cropped to it. */
+.downlink-preview-stage-art {
+	max-width: 100%;
+	max-height: 100%;
+	width: auto;
+	height: auto;
+	object-fit: contain;
+	cursor: zoom-in;
+}
+
+/* Downlink's own transport, not Chromium's `controls`. Two reasons it's worth the code: the native
+ * audio widget and the native video overlay are different shapes and different heights, which is the
+ * inconsistency the stage above exists to fix; and neither one can be themed, so a vault's accent
+ * color stops at the edge of the player. */
+.downlink-preview-transport {
+	display: flex;
+	flex-direction: column;
+	gap: var(--size-4-1);
+	padding: var(--size-4-1) 0;
+}
+
+/* Hiding a button by property rather than by class (the fullscreen button, which only a video track
+ * has any use for). Obsidian's stylesheet doesn't carry the [hidden] rule, and a flex item's display
+ * would otherwise win over it. */
+.downlink-preview-player [hidden] {
+	display: none;
+}
+
+/* accent-color rather than a hand-built track: Chromium fills a range's track up to the thumb with it,
+ * which is the filled-progress look this needs, and it takes the vault's accent without a plugin
+ * reimplementing a control the browser already draws.
+ *
+ * Which is also why there's no `appearance: none` here — that switches the native rendering off, and
+ * accent-color along with it, leaving an invisible slider. The native control is the point. */
+.downlink-preview-scrubber,
+.downlink-preview-volume {
+	accent-color: var(--interactive-accent);
+	cursor: pointer;
+	margin: 0;
+}
+
+.downlink-preview-scrubber {
 	width: 100%;
 }
 
-/* The control band: audio/video when the episode publishes both, and the lock, which every mode gets.
- * Sits under the player and the artwork, so these read as controls over what's showing above them
- * rather than as more facts in the details band below.
+.downlink-preview-scrubber:disabled {
+	cursor: default;
+	opacity: 0.5;
+}
+
+/* Tabular figures so the readout doesn't jitter sideways as the digits change — at this size a
+ * shifting timecode is more distracting than the number is useful. */
+.downlink-preview-times {
+	display: flex;
+	justify-content: space-between;
+	font-size: var(--font-ui-smaller);
+	color: var(--text-faint);
+	font-variant-numeric: tabular-nums;
+}
+
+/* The right-hand readout swaps between time remaining and total length, so it's a control and says
+ * so — the left one is just a number and stays plain. */
+.downlink-preview-time-remaining {
+	cursor: pointer;
+}
+
+.downlink-preview-time-remaining:hover {
+	color: var(--text-muted);
+}
+
+/* Transport controls read outward from the middle: the play button is the target the eye goes to, the
+ * jump arrows flank it, and the two things that aren't about *this* moment in the episode (how fast it
+ * plays, how loud, and where it plays) sit out at the edges.
  *
- * The generous column gap is doing real work — these are two unrelated controls sharing a line, and at
- * the switches' own spacing they'd read as one four-icon widget. It wraps because two switches plus
- * four icons is most of the panel's 180px floor, and a control that runs off the edge is worse than
- * one on a second line.
+ * It wraps because the whole row is wider than the panel's 180px floor, and controls that run off the
+ * edge are worse than controls on a second line. */
+.downlink-preview-buttons {
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	flex-wrap: wrap;
+	gap: var(--size-4-1);
+}
+
+.downlink-preview-button-group {
+	display: flex;
+	align-items: center;
+	gap: var(--size-4-1);
+}
+
+/* The outer groups split the leftover width evenly (`flex: 1 1 0` — a zero basis is what makes them
+ * equal regardless of what's in them), which is what puts the play button in the middle of the row
+ * rather than in the middle of whatever the speed and volume controls left over. */
+.downlink-preview-button-group.is-start,
+.downlink-preview-button-group.is-end {
+	flex: 1 1 0;
+	min-width: 0;
+}
+
+.downlink-preview-button-group.is-start {
+	justify-content: flex-start;
+}
+
+.downlink-preview-button-group.is-end {
+	justify-content: flex-end;
+}
+
+.downlink-preview-button-group.is-center {
+	flex: 0 0 auto;
+}
+
+/* Bigger than the rest, because it's the one control anybody reaches for without looking. */
+.downlink-preview-play {
+	--icon-size: var(--icon-l);
+	--icon-stroke: var(--icon-l-stroke-width);
+}
+
+/* The jump interval, printed inside the arrow it belongs to — the shape every podcast app uses, and
+ * the only place the number can sit without adding a word to a row this narrow. Not a click target of
+ * its own: it's part of the button under it. */
+.downlink-preview-skip {
+	position: relative;
+	/* A size up from the default icon button, because this glyph is carrying a two-digit number in the
+	 * middle of it — at 16px the arrow leaves nothing legible to put it in. */
+	--icon-size: var(--icon-m);
+	--icon-stroke: var(--icon-m-stroke-width);
+}
+
+.downlink-preview-skip-label {
+	position: absolute;
+	inset: 0;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	font-size: 8px;
+	line-height: 1;
+	font-weight: var(--font-medium);
+	pointer-events: none;
+}
+
+/* "1.25x" is too wide to sit inside the gauge the way a jump interval sits inside its arrow, so it
+ * reads as a word beside it. The button is sized for a glyph, so the label needs the room back. */
+.downlink-preview-speed-label {
+	font-size: var(--font-ui-smaller);
+	font-variant-numeric: tabular-nums;
+	margin-left: var(--size-2-1);
+}
+
+.downlink-preview-volume {
+	width: 56px;
+	flex-shrink: 1;
+	min-width: 0;
+}
+
+/* Narrow pane: the slider goes, the mute button stays. A slider squeezed to 20px is a control nobody
+ * can set a level with, and it would be taking that width from the row it shares with the transport —
+ * where every remaining control still does its whole job. Volume is also the one thing here the system
+ * offers elsewhere; muting is not. */
+@container downlink-preview (max-width: 260px) {
+	.downlink-preview-volume {
+		display: none;
+	}
+}
+
+/* Fullscreen takes the whole player, transport included — fullscreening the video element alone hands
+ * the viewer Chromium's own overlay and none of these controls. The stage stops being 16:9 and simply
+ * takes the room that's left, so the picture is as large as the display allows. */
+.downlink-preview-player:fullscreen {
+	display: flex;
+	flex-direction: column;
+	background-color: var(--background-primary);
+	padding: var(--size-4-3);
+}
+
+.downlink-preview-player:fullscreen .downlink-preview-stage {
+	flex: 1;
+	width: 100%;
+	aspect-ratio: auto;
+	min-height: 0;
+	background-color: transparent;
+}
+
+.downlink-preview-player:fullscreen .downlink-preview-transport {
+	width: min(100%, 720px);
+	margin: 0 auto;
+}
+
+/* The control band: the audio/video switch, for an episode that publishes both. Sits under the player
+ * and the artwork, so it reads as a control over what's showing above it rather than as another fact in
+ * the details band below. (The lock used to share this row and now sits in the panel's top-right
+ * corner — it's a control over the panel itself, not over what's playing.)
  *
- * `:empty` collapses it in the empty state (nothing to lock onto), so the panel's flex gap doesn't
- * leave a band of dead space. resetView() empties it before every render, so that tracks exactly. */
+ * `:empty` collapses it for everything else — a single-track episode, an info card, the empty state —
+ * so the panel's flex gap doesn't leave a band of dead space where no control is. resetView() empties
+ * it before every render, so that tracks exactly. */
 .downlink-preview-controls-host {
 	display: flex;
 	flex-wrap: wrap;
@@ -372,13 +632,13 @@ img.downlink-preview-art-round {
 	flex-shrink: 0;
 }
 
+/* Fills the stage, which is what gives it its size and shape — see .downlink-preview-stage. The embed
+ * brings YouTube's own transport bar inside the frame, so no Downlink transport is drawn beneath it. */
 .downlink-preview-youtube-embed {
-	width: min(100%, 720px);
-	aspect-ratio: 16 / 9;
-	border-radius: var(--radius-m);
+	width: 100%;
+	height: 100%;
 	border: none;
 	display: block;
-	margin: 0 auto;
 }
 
 /* What the panel is showing — "Podcast network", "Episode" — directly above the title.
