@@ -177,6 +177,26 @@ will consume disc space.
 
 ---
 
+## Docs
+
+### Recommend against stacking Preview with another sidebar panel
+
+Preview wants a sidebar tab of its own. Stacked above or below another panel, the two split the
+sidebar's height, and Preview spends its height on a 16:9 stage, a transport and a details band before
+it shows a word of the note — so a stack is where it looks worst and where the layout is doing the most
+work to stay usable.
+
+It already degrades rather than breaking: the controls step down under 520px and 420px of pane height,
+the volume slider drops, the scroll region gives up its floor so the transport is never pushed below
+the fold, and the stage shrinks from `100cqh` minus what everything else needs. That's a floor, not the
+intended arrangement — no amount of stepping down makes a 300px-tall player good.
+
+The work is user-facing guidance rather than code: a line in the README's FAQ and in the docs site,
+saying to give Preview its own tab. Worth writing once the panel's layout has settled, so the
+recommendation doesn't need rewording a week later.
+
+---
+
 ## New feed types
 
 Downlink ingests podcasts and YouTube today. The same machinery — one folder per feed, a folder

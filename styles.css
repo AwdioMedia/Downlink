@@ -246,26 +246,24 @@ img.downlink-preview-art-round {
 	font-size: var(--font-ui-small);
 }
 
-/* The lock and the player, pinned to the top of the pane together, so both the transport controls and
- * the lock stay reachable no matter how short the pane gets (a user dragging a sibling sidebar panel
- * taller) or how far the artwork and meta below have been scrolled. Everything else scrolls underneath;
- * the background keeps that scrolled content from showing through while it's pinned, and z-index keeps
- * it on top.
- *
- * This depends on the band being the FIRST child of .downlink-preview-view (see preview-view.ts's
- * onOpen) — sticky only holds an element within its own place in the flow, so any sibling created
- * before it would sit above the pinned player and push it below the fold at scroll-top, which is
- * exactly the disappearing-controls bug this replaced.
- *
- * The background must be --background-secondary, not --background-primary: Obsidian only paints
- * .view-content with --background-primary under .workspace-split.mod-root (the main editor area)
- * and leaves it transparent in the sidebars, where the pane instead shows --background-secondary.
- * Using the primary color here painted a lighter rectangle over the sidebar. */
+/* The lock, the player and its controls. It stays on screen because it sits **outside** the panel's
+ * scroll region (.downlink-preview-scroll) rather than by pinning itself to the top of one — an
+ * earlier build made this sticky, which kept it in place but left the details band sliding underneath
+ * it, showing through and clipping against it on the way past. Nothing scrolls under it now, so there
+ * is nothing to show through. */
 .downlink-preview-top {
-	position: sticky;
-	top: 0;
-	z-index: 1;
-	background-color: var(--background-secondary);
+	/* The width the stage takes, declared here rather than on the player because the row above it lines
+	 * up against the same edge — see .downlink-preview-topbar.
+	 *
+	 * Derived from the pane's **height** as well as its width, because a 16:9 box sized off width alone
+	 * is a box that grows taller as the pane gets wider — and a pane can be wide and short at once, which
+	 * is exactly what a sidebar panel stacked above or below this one produces. The subtraction is
+	 * everything else that has to fit on screen with it: the lock row, the transport, the details band,
+	 * and the padding and gaps between them. It's a heuristic — a title that wraps to three lines makes
+	 * the details band taller than any constant can predict — so it's generous rather than exact, and
+	 * the panel's own overflow is what catches the rest. max() keeps a floor so a short pane shrinks the
+	 * stage rather than erasing it. */
+	--downlink-stage-width: min(100%, 720px, max(160px, calc((100cqh - 300px) * 16 / 9)));
 	display: flex;
 	flex-direction: column;
 	gap: var(--size-4-1);
@@ -274,20 +272,51 @@ img.downlink-preview-art-round {
 	flex-shrink: 0;
 }
 
-/* The corner the lock sits in. Right-aligned rather than centered because it governs the panel, not
- * what's playing in it — the corner is where an app puts the control over the surface itself, and the
- * band below is where the controls over the content live. */
-.downlink-preview-topbar {
+/* The one part of the panel that scrolls: the card grid and the body copy. Everything above it — the
+ * player, the artwork, the title and the facts — is fixed, so reading to the bottom of an hour-long
+ * episode's show notes never takes the episode itself off screen.
+ *
+ * min-height keeps it from being squeezed out of existence by a short pane: past that the panel's own
+ * overflow takes over, which is the one case where the fixed part scrolls too. flex-basis: 0 so it
+ * claims the leftover height rather than its content's height, which for a long set of notes would be
+ * most of the pane before anything else got a say. */
+.downlink-preview-scroll {
 	display: flex;
-	justify-content: flex-end;
-	align-items: center;
+	flex-direction: column;
+	gap: var(--size-4-2);
+	flex: 1 1 0;
+	min-height: 120px;
+	overflow-y: auto;
 }
 
-/* Locked is a state the user has to be able to see without hovering: the panel deliberately stops
- * responding to navigation, and the padlock is the only thing on screen saying why. Accent is the same
- * "this is the live state" signal the switches in the band use. */
-.downlink-preview-lock.is-active {
-	color: var(--text-accent);
+/* The row the panel's own controls sit in: the audio/video switch at the left, the lock at the right.
+ * They're up here rather than in with the transport because they govern the panel rather than the
+ * episode — what it plays, and whether it follows you.
+ *
+ * The switch is inset to start where the stage starts, so it reads as belonging to the media below it
+ * rather than floating in the corner of the pane; the lock keeps the pane's own corner, which is where
+ * a control over the surface belongs. The padding is the stage's own margin restated — half of
+ * whatever the stage isn't using. */
+.downlink-preview-topbar {
+	display: flex;
+	align-items: center;
+	gap: var(--size-4-3);
+	padding-inline-start: calc((100% - var(--downlink-stage-width, 100%)) / 2);
+}
+
+/* The lock, and only the lock: it's the topbar's direct child, where the audio/video switch sits in a
+ * host of its own. An auto margin rather than space-between on the row, because that host collapses
+ * whenever there's no switch to show — and space-between with one item left would send the lock to the
+ * *left* edge, which is the one place it must never be. */
+.downlink-preview-topbar > .downlink-preview-switch {
+	margin-left: auto;
+}
+
+/* Emptied by resetView() — the switch belongs to the loaded episode, unlike the lock beside it. Its
+ * :empty collapse is what stops the gap above indenting the lock away from the corner when there's no
+ * switch to show. */
+.downlink-preview-topbar-controls:empty {
+	display: none;
 }
 
 /* No player in this mode (the channel/show info card is non-playable) — collapse so the flex gap
@@ -308,16 +337,16 @@ img.downlink-preview-art-round {
  *
  * Fixed aspect ratio rather than shrinking with the pane: the artwork block below is the part that
  * gives up space, and it does that so these controls never get clipped. */
-/* The width is capped off the pane's own height as well as its width, the same trick
- * .downlink-preview-art-primary uses and for a sharper reason: this band is sticky, and a sticky box
- * taller than the pane pins its own bottom edge out of reach — which would be the transport controls.
- * The subtracted reserve is what the rest of the band needs (the lock row, the scrubber, the times,
- * the buttons, and the gaps between them); max() keeps a floor so a short pane shrinks the stage
- * rather than erasing it. */
+/* The stage and the transport under it take the same width, so the scrubber is exactly as long as the
+ * media it scrubs and the buttons stay tight underneath rather than spreading across a wide pane. That
+ * width is --downlink-stage-width, declared on .downlink-preview-top above. */
+
+
 .downlink-preview-stage {
+	position: relative;
 	display: grid;
 	place-items: center;
-	width: min(100%, 720px, max(160px, calc((100cqh - 150px) * 16 / 9)));
+	width: var(--downlink-stage-width);
 	margin: 0 auto;
 	aspect-ratio: 16 / 9;
 	background-color: var(--background-secondary-alt);
@@ -353,12 +382,15 @@ img.downlink-preview-art-round {
 	display: none;
 }
 
-/* Sized to the stage cell explicitly, which the artwork inside it depends on: the stage centers its
- * children rather than stretching them, so an auto-height wrapper gives a percentage height nothing to
- * resolve against — the image falls back to its intrinsic size and the stage's overflow crops it. */
+/* Absolutely positioned against the stage, which is the point: the artwork inside needs a box with a
+ * **definite** height to fit itself into, and a grid item doesn't reliably give it one. The stage
+ * centers its children rather than stretching them, and its row is auto-sized, so a percentage height
+ * here resolves to auto — leaving the image at its intrinsic size for the stage's overflow to crop,
+ * which is exactly the bug this replaced. `inset: 0` against a positioned ancestor has no such
+ * ambiguity. */
 .downlink-preview-stage-poster {
-	width: 100%;
-	height: 100%;
+	position: absolute;
+	inset: 0;
 	display: flex;
 	align-items: center;
 	justify-content: center;
@@ -382,12 +414,26 @@ img.downlink-preview-art-round {
 /* Downlink's own transport, not Chromium's `controls`. Two reasons it's worth the code: the native
  * audio widget and the native video overlay are different shapes and different heights, which is the
  * inconsistency the stage above exists to fix; and neither one can be themed, so a vault's accent
- * color stops at the edge of the player. */
+ * color stops at the edge of the player.
+ *
+ * It takes the stage's width, so the scrubber spans the media it scrubs and the buttons stay tight
+ * underneath rather than spreading across a wide pane — except when a short pane has squeezed the
+ * stage, where max() keeps the controls usable and lets the picture be the thing that gives up width.
+ * min(100%, …) so that floor can never exceed the pane itself. */
 .downlink-preview-transport {
+	/* One set of sizes for the panel and for fullscreen — a transport that shrinks the moment it isn't
+	 * fullscreen is a transport that's too small in the place it's used most. They're custom properties
+	 * so the narrow-pane step-down below (and fullscreen's re-assert) change one value each rather than
+	 * restating every rule that reads them. */
+	--downlink-button-size: 24px;
+	--downlink-skip-size: 30px;
+	--downlink-play-size: 36px;
 	display: flex;
 	flex-direction: column;
-	gap: var(--size-4-1);
-	padding: var(--size-4-1) 0;
+	gap: var(--size-4-2);
+	width: max(var(--downlink-stage-width), min(100%, 260px));
+	margin: 0 auto;
+	padding: var(--size-4-2) 0 var(--size-4-1);
 }
 
 /* Hiding a button by property rather than by class (the fullscreen button, which only a video track
@@ -397,24 +443,40 @@ img.downlink-preview-art-round {
 	display: none;
 }
 
-/* accent-color rather than a hand-built track: Chromium fills a range's track up to the thumb with it,
- * which is the filled-progress look this needs, and it takes the vault's accent without a plugin
- * reimplementing a control the browser already draws.
+/* Both sliders are Obsidian's, deliberately: it styles every `input[type='range']` in the app — track,
+ * thumb, hover, focus — so these inherit the vault's theme instead of being the one control in the
+ * panel that doesn't. Three things follow from that, and all three have bitten:
  *
- * Which is also why there's no `appearance: none` here — that switches the native rendering off, and
- * accent-color along with it, leaving an invisible slider. The native control is the point. */
-.downlink-preview-scrubber,
-.downlink-preview-volume {
-	accent-color: var(--interactive-accent);
+ * 1. That rule is `input[type='range']` — specificity (0,1,1), which **beats a bare class**. Anything
+ *    it sets (width: 100px, background) has to be overridden from a selector that outranks it, hence
+ *    `.downlink-preview-transport input.…` rather than the class alone.
+ * 2. It sets `-webkit-appearance: none`, so `accent-color` does nothing — that only applies to a
+ *    natively-rendered control. The played portion is drawn here instead, as a gradient hard-stopped
+ *    at --downlink-track-fill (set by MediaPlayer.paintTrack).
+ * 3. The element is only `--slider-track-height` (3px) tall while the thumb is
+ *    `--slider-thumb-height` (18px), so the thumb overhangs its own box by ~7px top and bottom. Every
+ *    gap around a slider has to pay for that before it reads as a gap at all, which is what the
+ *    margins below are for — without them the playhead sits on the video and on the timecodes. */
+.downlink-preview-transport input.downlink-preview-scrubber,
+.downlink-preview-transport input.downlink-preview-volume {
 	cursor: pointer;
-	margin: 0;
+	background: linear-gradient(
+		to right,
+		var(--interactive-accent) 0 var(--downlink-track-fill, 0%),
+		var(--slider-track-background) var(--downlink-track-fill, 0%) 100%
+	);
 }
 
-.downlink-preview-scrubber {
+/* 8px of margin either side, on top of the transport's own 8px above and the column gap of 8px below.
+ * The thumb eats ~7px of each before anything reads as space at all, which leaves ~8px of real
+ * clearance from the picture above and the timecodes below — symmetric, and enough that the playhead
+ * belongs to the scrubber rather than to whatever it's nearest. */
+.downlink-preview-transport input.downlink-preview-scrubber {
 	width: 100%;
+	margin: var(--size-4-2) 0;
 }
 
-.downlink-preview-scrubber:disabled {
+.downlink-preview-transport input.downlink-preview-scrubber:disabled {
 	cursor: default;
 	opacity: 0.5;
 }
@@ -424,7 +486,7 @@ img.downlink-preview-art-round {
 .downlink-preview-times {
 	display: flex;
 	justify-content: space-between;
-	font-size: var(--font-ui-smaller);
+	font-size: var(--font-ui-small);
 	color: var(--text-faint);
 	font-variant-numeric: tabular-nums;
 }
@@ -439,51 +501,58 @@ img.downlink-preview-art-round {
 	color: var(--text-muted);
 }
 
-/* Transport controls read outward from the middle: the play button is the target the eye goes to, the
- * jump arrows flank it, and the two things that aren't about *this* moment in the episode (how fast it
- * plays, how loud, and where it plays) sit out at the edges.
+/* Three columns with play alone in the middle one, which is the only arrangement that centers the
+ * **play button** on the media rather than centering the group it sits in — as one flex row, the rate
+ * button on the end pulled play left of center by half its own width.
  *
- * It wraps because the whole row is wider than the panel's 180px floor, and controls that run off the
- * edge are worse than controls on a second line. */
+ * `1fr auto 1fr` is what does it: the outer columns are equal whatever they hold, so the middle one
+ * lands on the row's midpoint, and the transport above is already the width of the stage. */
 .downlink-preview-buttons {
-	display: flex;
+	display: grid;
+	grid-template-columns: 1fr auto 1fr;
 	align-items: center;
-	justify-content: center;
-	flex-wrap: wrap;
-	gap: var(--size-4-1);
+	gap: var(--size-4-3);
 }
 
 .downlink-preview-button-group {
 	display: flex;
 	align-items: center;
-	gap: var(--size-4-1);
+	gap: var(--size-4-2);
 }
 
-/* The outer groups split the leftover width evenly (`flex: 1 1 0` — a zero basis is what makes them
- * equal regardless of what's in them), which is what puts the play button in the middle of the row
- * rather than in the middle of whatever the speed and volume controls left over. */
 .downlink-preview-button-group.is-start,
 .downlink-preview-button-group.is-end {
-	flex: 1 1 0;
 	min-width: 0;
 }
 
-.downlink-preview-button-group.is-start {
-	justify-content: flex-start;
+/* Fullscreen to the far right of its column, leaving the rate to settle midway (see
+ * .downlink-preview-speed, which claims the other half of the same free space). It costs nothing on an
+ * audio track, where that last child is the hidden fullscreen button and a display:none box has no
+ * margins to contribute. */
+.downlink-preview-button-group.is-end > :last-child {
+	margin-left: auto;
 }
 
-.downlink-preview-button-group.is-end {
-	justify-content: flex-end;
-}
-
-.downlink-preview-button-group.is-center {
-	flex: 0 0 auto;
+.downlink-preview-button {
+	--icon-size: var(--downlink-button-size);
+	--icon-stroke: 2px;
 }
 
 /* Bigger than the rest, because it's the one control anybody reaches for without looking. */
 .downlink-preview-play {
-	--icon-size: var(--icon-l);
-	--icon-stroke: var(--icon-l-stroke-width);
+	--icon-size: var(--downlink-play-size);
+}
+
+/* Parked midway between the forward arrow and the fullscreen button, rather than at a fixed distance
+ * from either. Two auto left margins in one flex row — this and the fullscreen button's — split the
+ * free space evenly between them, so the rate lands halfway however wide the row gets. It belongs out
+ * there: everything to its left moves the playhead, and this is a setting.
+ *
+ * On an audio track, where the fullscreen button is hidden and contributes no margin, this one takes
+ * all the free space and the rate sits at the right edge instead — which is the same idea with nothing
+ * to be halfway to. */
+.downlink-preview-speed {
+	margin-left: auto;
 }
 
 /* The jump interval, printed inside the arrow it belongs to — the shape every podcast app uses, and
@@ -491,19 +560,22 @@ img.downlink-preview-art-round {
  * its own: it's part of the button under it. */
 .downlink-preview-skip {
 	position: relative;
-	/* A size up from the default icon button, because this glyph is carrying a two-digit number in the
-	 * middle of it — at 16px the arrow leaves nothing legible to put it in. */
-	--icon-size: var(--icon-m);
-	--icon-stroke: var(--icon-m-stroke-width);
+	/* A size up from the buttons either side, because this glyph is carrying a two-digit number in the
+	 * middle of it and the arc has to leave somewhere legible to put it. */
+	--icon-size: var(--downlink-skip-size);
 }
 
+/* Sized off the glyph it sits in rather than in fixed pixels, so it stays in proportion wherever the
+ * button is scaled — fullscreen being the case where a fixed size showed up as two digits crammed into
+ * an arrow that hadn't grown with them. The tightened tracking is what keeps "30" inside the arc. */
 .downlink-preview-skip-label {
 	position: absolute;
 	inset: 0;
 	display: flex;
 	align-items: center;
 	justify-content: center;
-	font-size: 8px;
+	font-size: calc(var(--icon-size, 18px) * 0.46);
+	letter-spacing: -0.04em;
 	line-height: 1;
 	font-weight: var(--font-medium);
 	pointer-events: none;
@@ -512,22 +584,142 @@ img.downlink-preview-art-round {
 /* "1.25x" is too wide to sit inside the gauge the way a jump interval sits inside its arrow, so it
  * reads as a word beside it. The button is sized for a glyph, so the label needs the room back. */
 .downlink-preview-speed-label {
-	font-size: var(--font-ui-smaller);
+	font-size: var(--font-ui-small);
 	font-variant-numeric: tabular-nums;
 	margin-left: var(--size-2-1);
 }
 
-.downlink-preview-volume {
+.downlink-preview-transport input.downlink-preview-volume {
 	width: 56px;
 	flex-shrink: 1;
 	min-width: 0;
+	margin: 0;
 }
 
-/* Narrow pane: the slider goes, the mute button stays. A slider squeezed to 20px is a control nobody
- * can set a level with, and it would be taking that width from the row it shares with the transport —
- * where every remaining control still does its whole job. Volume is also the one thing here the system
- * offers elsewhere; muting is not. */
-@container downlink-preview (max-width: 260px) {
+/* Short pane, which is what a sidebar panel stacked above or below this one produces: the same
+ * step-down the narrow rule below applies, because height is just the other axis the pane gets squeezed
+ * on and the controls were only ever watching one of them.
+ *
+ * The scroll region gives up its floor here too. Its min-height exists so a short pane can't squeeze
+ * the notes out of existence, but held against a pane this short it pushes the transport off the
+ * bottom instead — and a player whose controls are below the fold is worse than one with no room for
+ * show notes. */
+@container downlink-preview (max-height: 520px) {
+	.downlink-preview-transport {
+		--downlink-button-size: 18px;
+		--downlink-skip-size: 20px;
+		--downlink-play-size: 26px;
+	}
+
+	.downlink-preview-buttons,
+	.downlink-preview-button-group {
+		gap: var(--size-4-1);
+	}
+
+	.downlink-preview-times,
+	.downlink-preview-speed-label {
+		font-size: var(--font-ui-smaller);
+	}
+
+	.downlink-preview-scroll {
+		min-height: 0;
+	}
+}
+
+/* Shorter still: the slider goes and the mute button stays, for the reason it does in a narrow pane —
+ * volume is the one thing here the system offers elsewhere, and muting is not. */
+@container downlink-preview (max-height: 420px) {
+	.downlink-preview-volume {
+		display: none;
+	}
+}
+
+/* Narrower than the controls at full size can sit side by side in. A grid row can't wrap, so the
+ * alternative is the row running off the edge and the whole panel scrolling sideways to reach the
+ * fullscreen button. Everything steps down together — sizes, gaps, and the type beside them — rather
+ * than one control being singled out to shrink. */
+@container downlink-preview (max-width: 380px) {
+	.downlink-preview-transport {
+		--downlink-button-size: 18px;
+		--downlink-skip-size: 20px;
+		--downlink-play-size: 26px;
+	}
+
+	.downlink-preview-buttons {
+		gap: var(--size-4-1);
+	}
+
+	.downlink-preview-button-group {
+		gap: var(--size-4-1);
+	}
+
+	.downlink-preview-times,
+	.downlink-preview-speed-label {
+		font-size: var(--font-ui-smaller);
+	}
+}
+
+/* Narrower than the controls can sit on one line at all, even stepped down. Both rows wrap here rather
+ * than run off the edge — a control pushed past the right edge is gone, where a control on a second
+ * line is merely lower down.
+ *
+ * This is the only width where nothing protects the panel: Obsidian clamps a **sidebar** drag to 200px
+ * (verified in obsidian.asar), but a popped-out window has no floor at all, and that's where the
+ * fullscreen button was being clipped and then the lock after it.
+ *
+ * The grid goes back to a wrapping flex row, which costs the play button its centering — the one thing
+ * three columns bought — because a centered play button is worth less than a reachable fullscreen one.
+ * The auto margins go with it: they exist to push controls to opposite edges of a row that no longer
+ * has room to have edges. */
+@container downlink-preview (max-width: 300px) {
+	.downlink-preview-buttons {
+		display: flex;
+		flex-wrap: wrap;
+		justify-content: center;
+	}
+
+	/* The transport takes the whole first line — `flex-basis: 100%` is what forces the break, rather
+	 * than leaving it to whether volume happens to fit beside it — and the controls that frame it drop
+	 * to the second in reading order: volume, rate, fullscreen. */
+	.downlink-preview-button-group.is-center {
+		order: 1;
+		flex-basis: 100%;
+		justify-content: center;
+	}
+
+	.downlink-preview-button-group.is-start {
+		order: 2;
+	}
+
+	.downlink-preview-button-group.is-end {
+		order: 3;
+	}
+
+	/* Auto margins push controls to opposite edges of a row, and a wrapped row has no edges left to
+	 * push to — they'd only strand the rate button somewhere arbitrary. */
+	.downlink-preview-button-group.is-end > :last-child,
+	.downlink-preview-speed {
+		margin-left: 0;
+	}
+
+	/* The lock drops below the audio/video switch rather than off the side of the pane, and the switch
+	 * gives up its alignment with the stage — there's no width left to spend on lining it up. */
+	.downlink-preview-topbar {
+		flex-wrap: wrap;
+		padding-inline-start: 0;
+	}
+
+	.downlink-preview-topbar > .downlink-preview-switch {
+		margin-left: 0;
+	}
+}
+
+/* Narrower still: the slider goes, the mute button stays. The threshold is where the row stops fitting
+ * volume, transport and fullscreen side by side and starts shrinking the only item that can shrink —
+ * the slider. A slider squeezed to 20px is a control nobody can set a level with, and it would be
+ * taking that width from a row where everything else still does its whole job. Volume is also the one
+ * thing here the system offers elsewhere; muting is not. */
+@container downlink-preview (max-width: 320px) {
 	.downlink-preview-volume {
 		display: none;
 	}
@@ -537,6 +729,9 @@ img.downlink-preview-art-round {
  * the viewer Chromium's own overlay and none of these controls. The stage stops being 16:9 and simply
  * takes the room that's left, so the picture is as large as the display allows. */
 .downlink-preview-player:fullscreen {
+	/* The stage stops being width-derived here — it takes the room that's left after the transport,
+	 * which is what makes the picture as large as the display allows. */
+	--downlink-stage-width: 100%;
 	display: flex;
 	flex-direction: column;
 	background-color: var(--background-primary);
@@ -551,30 +746,40 @@ img.downlink-preview-art-round {
 	background-color: transparent;
 }
 
-.downlink-preview-player:fullscreen .downlink-preview-transport {
-	width: min(100%, 720px);
-	margin: 0 auto;
-}
-
-/* The control band: the audio/video switch, for an episode that publishes both. Sits under the player
- * and the artwork, so it reads as a control over what's showing above it rather than as another fact in
- * the details band below. (The lock used to share this row and now sits in the panel's top-right
- * corner — it's a control over the panel itself, not over what's playing.)
+/* Fullscreen doesn't scale the controls up any more — they're this size everywhere. What it does is
+ * put the full-size values back, because the container query above measures the **sidebar the player
+ * came from**, which hasn't changed size just because the player left it: a narrow sidebar would
+ * otherwise hand a whole display the step-down meant for a cramped pane.
  *
- * `:empty` collapses it for everything else — a single-track episode, an info card, the empty state —
- * so the panel's flex gap doesn't leave a band of dead space where no control is. resetView() empties
- * it before every render, so that tracks exactly. */
-.downlink-preview-controls-host {
-	display: flex;
-	flex-wrap: wrap;
-	justify-content: center;
-	align-items: center;
-	gap: var(--size-4-2) var(--size-4-5);
-	flex-shrink: 0;
+ * The sizes are in real pixels, not the icon-size variables, because `--icon-m` and `--icon-l` are
+ * **both 18px** in Obsidian (verified in obsidian.asar) — stepping between them scaled nothing at all,
+ * which showed up as skip labels growing inside arrows that hadn't. */
+.downlink-preview-player:fullscreen .downlink-preview-transport {
+	--downlink-button-size: 24px;
+	--downlink-skip-size: 30px;
+	--downlink-play-size: 36px;
+	width: min(100%, 1400px);
+	margin: 0 auto;
+	gap: var(--size-4-3);
+	padding: var(--size-4-3) 0 var(--size-4-2);
 }
 
-.downlink-preview-controls-host:empty {
-	display: none;
+.downlink-preview-player:fullscreen .downlink-preview-buttons,
+.downlink-preview-player:fullscreen .downlink-preview-button-group {
+	gap: var(--size-4-3);
+}
+
+.downlink-preview-player:fullscreen .downlink-preview-times,
+.downlink-preview-player:fullscreen .downlink-preview-speed-label {
+	font-size: var(--font-ui-small);
+}
+
+/* The narrow-pane rule below hides this, and in fullscreen it would still be hiding it — the container
+ * it measures is the sidebar the player came from, which hasn't changed size just because the player
+ * left it. Here there is room for it several times over. */
+.downlink-preview-player:fullscreen input.downlink-preview-volume {
+	display: inline-block;
+	width: 120px;
 }
 
 /* One switch with an icon at each end, the shape a two-state control takes everywhere else in
@@ -588,7 +793,7 @@ img.downlink-preview-art-round {
 	gap: var(--size-4-2);
 }
 
-/* The glyphs flanking a switch (`ear`/`eye`, `lock-open`/`lock`). They're the label — which is why
+/* The glyphs flanking a switch (`ear`/`eye`). They're the label — which is why
  * they're clickable too: an icon that names one end of a switch and does nothing when pressed is a
  * dead target sitting right beside a live one.
  *
@@ -948,17 +1153,31 @@ a.downlink-preview-card:hover {
  * Collapsed with max-height rather than the -webkit-line-clamp used for channel descriptions above:
  * line-clamp only works on a single text run, and rendered notes are a tree of block children
  * (paragraphs, link lists, credits, sometimes an image), which it clamps unreliably or not at all. */
+/* No margin-top: the panel's own flex gap already separates this band from the details above it, and
+ * stacking a margin on top of that gap just reintroduces dead space. The rule that divides the two
+ * belongs to the heading below rather than to this box — see .downlink-preview-show-notes-label. */
 .downlink-preview-show-notes {
 	display: flex;
 	flex-direction: column;
-	gap: var(--size-4-1);
-	/* No margin-top: the panel's own flex gap already separates this band from the details above it,
-	 * and stacking a margin on top of that gap just reintroduces dead space. */
-	border-top: 1px solid var(--background-modifier-border);
-	padding-top: var(--size-4-2);
 }
 
+/* Pinned to the top of the scroll region, so the prose always says what it is — a wall of links and
+ * timestamps with no heading over it reads as part of whatever was above it. The background is what
+ * makes it a heading rather than an overlay: --background-secondary is what the pane paints in a
+ * sidebar (Obsidian only fills .view-content with --background-primary under .workspace-split.mod-root,
+ * the main editor area), so text passing underneath disappears cleanly.
+ *
+ * The divider rides on this element rather than on the section around it, which is the whole reason it
+ * survives a scroll: a border on the section is part of a box that scrolls away, and the rule marking
+ * where the fixed panel ends and the scrolling prose begins is exactly the rule that has to stay put. */
 .downlink-preview-show-notes-label {
+	position: sticky;
+	top: 0;
+	z-index: 1;
+	background-color: var(--background-secondary);
+	border-top: 1px solid var(--background-modifier-border);
+	padding-top: var(--size-4-2);
+	padding-bottom: var(--size-4-1);
 	color: var(--text-faint);
 	font-size: var(--font-ui-smaller);
 	text-transform: uppercase;
@@ -1018,7 +1237,10 @@ a.downlink-preview-card:hover {
 
 /* A link-styled control rather than a button-styled one: it sits inside a block of prose, and
  * Obsidian's default button chrome would read as the section's primary action. */
+/* The section lost its column gap when the heading became sticky (the heading carries its own padding
+ * instead, so the two together would have doubled it), so the button spaces itself off the prose. */
 .downlink-preview-show-notes-toggle {
+	margin-top: var(--size-4-1);
 	align-self: flex-start;
 	background: none;
 	border: none;

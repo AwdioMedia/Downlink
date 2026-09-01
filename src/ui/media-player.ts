@@ -29,6 +29,21 @@ const MAX_FATAL_RETRIES = 2;
  *  quarter steps once past 1x, below which the difference stops being worth a menu entry. */
 const PLAYBACK_RATES = [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2];
 
+/** How far one press of an arrow key moves the volume. Matches the slider's own step, so holding the
+ *  key and dragging the thumb travel at the same rate. */
+const VOLUME_KEY_STEP = 0.05;
+
+/**
+ * The jump intervals on offer, in seconds — in the settings dropdown and in the menu on the buttons
+ * themselves, from here so the two can't drift.
+ *
+ * Four fixed values rather than a free-text number: these are the durations podcast apps have
+ * converged on, and a box that accepts 7 seconds invites a choice nobody wants to make. The
+ * asymmetric defaults (10 back, 30 forward) come from the same convention — back is for catching a
+ * sentence you missed, forward is for clearing an ad read.
+ */
+export const SKIP_INTERVAL_OPTIONS = [5, 10, 15, 30] as const;
+
 /** How far the jump buttons move, in seconds. Read at click time rather than captured, so a change
  *  in settings reaches a player that's already open and playing. */
 export interface SkipIntervals {
@@ -36,10 +51,21 @@ export interface SkipIntervals {
 	forward: number;
 }
 
+/** Which jump button an interval belongs to. */
+export type SkipDirection = keyof SkipIntervals;
+
 export interface MediaPlayerOptions {
 	/** Called when HLS playback fails and playback falls back to a standard source (or gives up). */
 	onFallback?: (reason: string) => void;
 	skipIntervals: () => SkipIntervals;
+	/**
+	 * Persists a new interval chosen from a jump button's own menu.
+	 *
+	 * The player doesn't write settings itself — it doesn't know what it's plugged into — so the
+	 * caller stores the value and pushes it back through updateSkipIntervals(). Optional, so a player
+	 * mounted somewhere without settings behind it simply offers no menu.
+	 */
+	setSkipInterval?: (direction: SkipDirection, seconds: number) => void;
 }
 
 export class MediaPlayer {
@@ -90,6 +116,28 @@ export class MediaPlayer {
 
 	private readonly onFullscreenChange = (): void => this.syncFullscreen();
 
+	/**
+	 * Keyboard control, **only while this player is fullscreen**.
+	 *
+	 * Fullscreen is the one state where the player is the whole screen and there's nothing else the
+	 * keys could reasonably mean — in the sidebar they belong to the note you're writing in, and a
+	 * space bar that paused an episode instead of typing a space would be a bug, not a shortcut.
+	 *
+	 * Registered in the **capture** phase and stopped there, so Obsidian's own hotkeys never see the
+	 * keys this handles. Bubbling would leave, say, a vault-wide binding on `m` firing alongside the
+	 * mute — and preventDefault alone wouldn't stop it, since core's handler is a separate listener on
+	 * a shared target rather than a default action.
+	 */
+	private readonly onKeyDown = (evt: KeyboardEvent): void => {
+		if (document.fullscreenElement !== this.rootEl) return;
+		// A modified arrow is somebody else's shortcut, not a volume change.
+		if (evt.ctrlKey || evt.metaKey || evt.altKey) return;
+		if (!this.handleKey(evt)) return;
+
+		evt.preventDefault();
+		evt.stopPropagation();
+	};
+
 	constructor(hostEl: HTMLElement, private readonly options: MediaPlayerOptions) {
 		this.rootEl = hostEl.createDiv({ cls: 'downlink-preview-player' });
 
@@ -135,10 +183,20 @@ export class MediaPlayer {
 		const centerEl = buttonsEl.createDiv({ cls: 'downlink-preview-button-group is-center' });
 		const endEl = buttonsEl.createDiv({ cls: 'downlink-preview-button-group is-end' });
 
-		const speedEl = this.createButton(startEl, 'gauge', 'Playback speed', (evt) => this.showSpeedMenu(evt));
-		// The rate reads as a word beside the glyph rather than inside it: "1.25x" is five characters,
-		// where a jump interval is two and fits in the arrow it belongs to.
-		this.speedLabelEl = speedEl.createSpan({ cls: 'downlink-preview-speed-label' });
+		// Three grid columns: volume, the transport, then rate and fullscreen. The middle one is the
+		// `auto` column of a `1fr auto 1fr` grid, so it lands on the row's midpoint — and since the jump
+		// arrows either side of play are the same width, play itself is centered on the media above.
+		//
+		// The grouping is also what the row wraps into when the pane is too narrow to hold it on one
+		// line: the transport stays together on top, and the controls that frame it — how loud, how
+		// fast, how big — fall to a second line. Splitting an arrow away from play across that break
+		// would leave the two halves of one control on different rows.
+		this.volumeEl = this.createButton(startEl, 'volume-2', 'Mute', () => this.toggleMute());
+		this.volumeSliderEl = startEl.createEl('input', {
+			cls: 'downlink-preview-volume',
+			attr: { type: 'range', min: '0', max: '1', step: '0.05', value: '1', 'aria-label': 'Volume' },
+		});
+		this.volumeSliderEl.addEventListener('input', () => this.setVolume(Number(this.volumeSliderEl.value)));
 
 		// The extra class is what the interval label positions against — see .downlink-preview-skip.
 		this.backEl = this.createButton(
@@ -149,6 +207,7 @@ export class MediaPlayer {
 			'downlink-preview-skip',
 		);
 		this.backLabelEl = this.backEl.createSpan({ cls: 'downlink-preview-skip-label' });
+		this.wireSkipMenu(this.backEl, 'back');
 
 		this.playEl = this.createButton(centerEl, 'play', 'Play', () => this.togglePlay(), 'downlink-preview-play');
 
@@ -160,18 +219,24 @@ export class MediaPlayer {
 			'downlink-preview-skip',
 		);
 		this.forwardLabelEl = this.forwardEl.createSpan({ cls: 'downlink-preview-skip-label' });
+		this.wireSkipMenu(this.forwardEl, 'forward');
 
-		this.volumeEl = this.createButton(endEl, 'volume-2', 'Mute', () => this.toggleMute());
-		this.volumeSliderEl = endEl.createEl('input', {
-			cls: 'downlink-preview-volume',
-			attr: { type: 'range', min: '0', max: '1', step: '0.05', value: '1', 'aria-label': 'Volume' },
-		});
-		this.volumeSliderEl.addEventListener('input', () => this.setVolume(Number(this.volumeSliderEl.value)));
+		const speedEl = this.createButton(
+			endEl,
+			'gauge',
+			'Playback speed',
+			(evt) => this.showSpeedMenu(evt),
+			'downlink-preview-speed',
+		);
+		// The rate reads as a word beside the glyph rather than inside it: "1.25x" is five characters,
+		// where a jump interval is two and fits in the arrow it belongs to.
+		this.speedLabelEl = speedEl.createSpan({ cls: 'downlink-preview-speed-label' });
 
-		this.fullscreenEl = this.createButton(endEl, 'maximize', 'Fullscreen', () => this.toggleFullscreen());
+		this.fullscreenEl = this.createButton(endEl, 'maximize-2', 'Fullscreen', () => this.toggleFullscreen());
 		this.fullscreenEl.hidden = true;
 
 		document.addEventListener('fullscreenchange', this.onFullscreenChange);
+		document.addEventListener('keydown', this.onKeyDown, true);
 
 		this.updateSkipIntervals();
 		this.syncRate();
@@ -232,12 +297,50 @@ export class MediaPlayer {
 		const { back, forward } = this.options.skipIntervals();
 
 		this.backLabelEl.setText(String(back));
-		setTooltip(this.backEl, `Skip back ${back} seconds`);
-		this.backEl.setAttribute('aria-label', `Skip back ${back} seconds`);
+		this.labelSkipButton(this.backEl, `Skip back ${back} seconds`);
 
 		this.forwardLabelEl.setText(String(forward));
-		setTooltip(this.forwardEl, `Skip forward ${forward} seconds`);
-		this.forwardEl.setAttribute('aria-label', `Skip forward ${forward} seconds`);
+		this.labelSkipButton(this.forwardEl, `Skip forward ${forward} seconds`);
+	}
+
+	/**
+	 * Names a jump button, and says the interval can be changed on it.
+	 *
+	 * A right-click menu nobody can see is a right-click menu nobody finds — and this one is worth
+	 * finding, since the alternative is a trip to the settings tab to change a number you're looking
+	 * at. The hint rides on the tooltip that has to exist anyway; the accessible name stays the plain
+	 * one, because a screen reader announcing a mouse gesture on every focus is noise.
+	 */
+	private labelSkipButton(buttonEl: HTMLElement, label: string): void {
+		buttonEl.setAttribute('aria-label', label);
+		setTooltip(buttonEl, this.options.setSkipInterval ? `${label} (right-click to change)` : label);
+	}
+
+	/** Right-click on a jump button picks its interval, the way the gauge picks the rate. */
+	private wireSkipMenu(buttonEl: HTMLElement, direction: SkipDirection): void {
+		buttonEl.addEventListener('contextmenu', (evt) => {
+			const setSkipInterval = this.options.setSkipInterval;
+			if (!setSkipInterval) return;
+
+			// Nothing else would claim this event, but a right-click that opens a menu *and* leaves the
+			// browser's own behind is worse than either.
+			evt.preventDefault();
+
+			const current = this.options.skipIntervals()[direction];
+			const menu = new Menu();
+			for (const seconds of SKIP_INTERVAL_OPTIONS) {
+				menu.addItem((item) =>
+					item
+						.setTitle(`${seconds} seconds`)
+						.setChecked(seconds === current)
+						// The caller persists it and calls back through updateSkipIntervals(), so the number
+						// inside the arrow, the tooltip, and the settings dropdown all move together.
+						.onClick(() => setSkipInterval(direction, seconds)),
+				);
+			}
+			menu.showAtMouseEvent(evt);
+			this.keepMenuVisible(menu);
+		});
 	}
 
 	/**
@@ -270,6 +373,60 @@ export class MediaPlayer {
 	private setButtonIcon(buttonEl: HTMLElement, icon: string, labelEl?: HTMLElement): void {
 		setIcon(buttonEl, icon);
 		if (labelEl) buttonEl.appendChild(labelEl);
+	}
+
+	/**
+	 * What each key does, and whether this player claims it.
+	 *
+	 * Claiming is separate from acting: a held space bar returns true without toggling anything, so the
+	 * key is still swallowed rather than falling through to the app underneath and firing something
+	 * else halfway through an episode. Seeking and volume repeat happily — holding an arrow is how you
+	 * scrub or fade — but play and mute are states, and a key repeat would flap them.
+	 */
+	private handleKey(evt: KeyboardEvent): boolean {
+		switch (evt.key) {
+			case 'ArrowUp':
+				this.nudgeVolume(VOLUME_KEY_STEP);
+				return true;
+			case 'ArrowDown':
+				this.nudgeVolume(-VOLUME_KEY_STEP);
+				return true;
+			// The configured intervals, not a fixed step: these are the same jumps the buttons make, and
+			// the numbers are printed on screen inside the arrows.
+			case 'ArrowLeft':
+				this.skip(-this.options.skipIntervals().back);
+				return true;
+			case 'ArrowRight':
+				this.skip(this.options.skipIntervals().forward);
+				return true;
+			case ' ':
+				if (!evt.repeat) this.togglePlay();
+				return true;
+			case 'm':
+			case 'M':
+				if (!evt.repeat) this.toggleMute();
+				return true;
+			default:
+				return false;
+		}
+	}
+
+	/**
+	 * Moves the volume by one step, rounded because 0.05 doesn't add up cleanly in binary and a slider
+	 * reading 0.15000000000000002 is a slider that stops landing on its own step.
+	 *
+	 * Raising from silence returns to the level the listener had, exactly as unmuting does — stepping up
+	 * from zero would hand someone who muted at 80% a 5% episode. Lowering from silence has nowhere to
+	 * go, so it does nothing rather than quietly unmuting.
+	 */
+	private nudgeVolume(delta: number): void {
+		if (this.muted || this.volume === 0) {
+			if (delta > 0) this.setVolume(this.lastAudibleVolume);
+			return;
+		}
+
+		const next = Math.min(Math.max(this.volume + delta, 0), 1);
+		this.setVolume(Math.round(next * 100) / 100);
 	}
 
 	private togglePlay(): void {
@@ -308,6 +465,28 @@ export class MediaPlayer {
 			);
 		}
 		menu.showAtMouseEvent(evt);
+		this.keepMenuVisible(menu);
+	}
+
+	/**
+	 * Moves a just-shown menu inside the fullscreen element, where it can actually be seen.
+	 *
+	 * `Menu.showAtPosition` appends the menu to `document.body` (verified against the installed
+	 * obsidian.asar). A fullscreen element renders in the browser's **top layer**, which covers
+	 * everything in the normal layers — so in fullscreen the menu opens correctly, positioned
+	 * correctly, and is drawn behind the player. Re-parenting it into the fullscreen element puts it
+	 * back in front; its `left`/`top` are viewport coordinates and nothing here creates a containing
+	 * block, so the position it already computed still holds.
+	 *
+	 * `dom` and `bgEl` are undocumented internals (not in obsidian.d.ts), so a missing one degrades to
+	 * what happens today — the menu opens where it can't be seen — rather than throwing.
+	 */
+	private keepMenuVisible(menu: Menu): void {
+		if (document.fullscreenElement !== this.rootEl) return;
+
+		const { dom, bgEl } = menu as Menu & { dom?: HTMLElement; bgEl?: HTMLElement };
+		if (bgEl) this.rootEl.appendChild(bgEl);
+		if (dom) this.rootEl.appendChild(dom);
 	}
 
 	private toggleMute(): void {
@@ -341,6 +520,12 @@ export class MediaPlayer {
 	 * Fullscreens the whole player rather than the video element, so the transport goes with it —
 	 * fullscreening the element alone hands the viewer Chromium's own overlay and none of these
 	 * controls.
+	 */
+	/**
+	 * Fullscreen renders the player in the browser's top layer, above everything in the document. Core's
+	 * menus are re-parented into it (see keepMenuVisible); **tooltips and Notices are not**, because
+	 * core owns where those are rendered and there's no hook to move them. Both are supplementary —
+	 * every control here is labelled by its own glyph — so fullscreen loses hover text and nothing else.
 	 */
 	private toggleFullscreen(): void {
 		if (document.fullscreenElement === this.rootEl) {
@@ -491,12 +676,27 @@ export class MediaPlayer {
 		this.renderTimes(position);
 	}
 
+	/**
+	 * Paints the played portion of a slider's track.
+	 *
+	 * Obsidian styles every `input[type='range']` in the app with `-webkit-appearance: none` and draws
+	 * the track as the element's own background — which means `accent-color` does nothing (it only
+	 * applies to a natively-rendered control) and there is no filled portion at all. A scrubber whose
+	 * track reads the same either side of the thumb is a scrubber that doesn't say how far in you are,
+	 * so the fill is a gradient hard-stopped at the current position, fed from here.
+	 */
+	private paintTrack(el: HTMLInputElement, fraction: number): void {
+		const percent = Math.min(Math.max(fraction, 0), 1) * 100;
+		el.style.setProperty('--downlink-track-fill', `${percent}%`);
+	}
+
 	/** Split from syncTime so a scrub in progress can print the position under the thumb, which is not
 	 *  where the media element is yet — the seek happens on release. */
 	private renderTimes(position: number): void {
 		const duration = this.mediaEl?.duration;
 		const known = duration !== undefined && Number.isFinite(duration) && duration > 0;
 
+		this.paintTrack(this.scrubberEl, known ? position / duration : 0);
 		this.elapsedEl.setText(formatTimecode(position));
 		if (!known) {
 			this.remainingEl.setText('--:--');
@@ -521,18 +721,21 @@ export class MediaPlayer {
 
 	private syncVolume(): void {
 		const silent = this.muted || this.volume === 0;
-		this.setButtonIcon(this.volumeEl, silent ? 'volume-off' : 'volume-2');
+		// Three levels, because two can't tell "quiet" from "loud" — and the glyph is the only readout
+		// the slider has when a narrow pane has dropped it (see the container query in styles.css).
+		this.setButtonIcon(this.volumeEl, volumeIcon(silent ? 0 : this.volume));
 		const label = silent ? 'Unmute' : 'Mute';
 		setTooltip(this.volumeEl, label);
 		this.volumeEl.setAttribute('aria-label', label);
 		// A muted player still remembers where the slider was, so unmuting comes back to that volume
 		// rather than to zero.
 		this.volumeSliderEl.value = String(silent ? 0 : this.volume);
+		this.paintTrack(this.volumeSliderEl, silent ? 0 : this.volume);
 	}
 
 	private syncFullscreen(): void {
 		const isFullscreen = document.fullscreenElement === this.rootEl;
-		this.setButtonIcon(this.fullscreenEl, isFullscreen ? 'minimize' : 'maximize');
+		this.setButtonIcon(this.fullscreenEl, isFullscreen ? 'minimize-2' : 'maximize-2');
 		const label = isFullscreen ? 'Exit fullscreen' : 'Fullscreen';
 		setTooltip(this.fullscreenEl, label);
 		this.fullscreenEl.setAttribute('aria-label', label);
@@ -616,11 +819,21 @@ export class MediaPlayer {
 	destroy(): void {
 		this.teardown();
 		document.removeEventListener('fullscreenchange', this.onFullscreenChange);
+		document.removeEventListener('keydown', this.onKeyDown, true);
 		// Leaving the panel while fullscreen would strand the viewer on a black screen with the player
 		// it belonged to already gone.
 		if (document.fullscreenElement === this.rootEl) void document.exitFullscreen().catch(() => undefined);
 		this.rootEl.remove();
 	}
+}
+
+/**
+ * Which speaker glyph a level reads as. Silent, quiet, loud — the same three states every system
+ * volume indicator uses, because a single "on" glyph says nothing about how loud "on" is.
+ */
+function volumeIcon(volume: number): string {
+	if (volume <= 0) return 'volume-off';
+	return volume < 0.5 ? 'volume-1' : 'volume-2';
 }
 
 /** "1x", "1.25x" — the way every podcast app labels a rate, and short enough to sit in the band. */

@@ -1,17 +1,10 @@
 import { App, Notice, PluginSettingTab, SecretComponent, Setting } from 'obsidian';
 import DownlinkPlugin from './main';
 import { REFRESH_INTERVAL_OPTIONS } from './feeds/refresh-scheduler';
+// The player owns the list, the way refresh-scheduler owns the refresh intervals: the same four values
+// fill this dropdown and the menu on the jump buttons themselves, so neither can drift from the other.
+import { SKIP_INTERVAL_OPTIONS } from './ui/media-player';
 import { NEEDS_MODIFIED_DATE_FALLBACK } from './utils/file-times';
-
-/**
- * The jump-back/jump-forward intervals offered in settings, in seconds.
- *
- * Four fixed values rather than a free-text number: these are the durations podcast apps have
- * converged on, and a box that accepts 7 seconds invites a choice nobody wants to make. The
- * asymmetric defaults come from the same convention — back is for catching a sentence you missed,
- * forward is for clearing an ad read.
- */
-export const SKIP_INTERVAL_OPTIONS = [5, 10, 15, 30] as const;
 
 export interface DownlinkSettings {
 	preferStandardVideoOverHls: boolean;

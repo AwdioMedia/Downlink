@@ -174,7 +174,7 @@ export interface PreviewCardDisplay {
 }
 
 /**
- * One end of a switch in the control band: the icon labelling it, and what that end means.
+ * One end of a switch in the panel's corner controls: the icon labelling it, and what that end means.
  *
  * Icons rather than words, because in a pane this narrow a pair of glyphs says it better than a pair
  * of labels, and because the switch between them is already carrying the state.
@@ -202,6 +202,12 @@ interface SwitchSpec {
 const AUDIO_END: SwitchEnd = { icon: 'ear', tooltip: 'Listen to the audio' };
 const VIDEO_END: SwitchEnd = { icon: 'eye', tooltip: 'Watch the video' };
 
+// `lock-open`, not `open-lock` — verified against the icon registry in the installed obsidian.asar,
+// where `open-lock` doesn't exist. setIcon fails silently on an unknown id, drawing nothing at all,
+// so a wrong name here is an invisible control rather than an error.
+const UNLOCKED_END: SwitchEnd = { icon: 'lock-open', tooltip: 'Follow whichever note is active' };
+const LOCKED_END: SwitchEnd = { icon: 'lock', tooltip: 'Stay on this note' };
+
 /**
  * What an internal link inside a rendered body points at.
  *
@@ -218,7 +224,9 @@ export class PreviewView extends ItemView {
 	private mediaPlayer?: MediaPlayer;
 	private artEl!: HTMLElement;
 	private mediaHostEl!: HTMLElement;
-	private controlsHostEl!: HTMLElement;
+	/** Holds the audio/video switch, beside the lock in the corner. Its own element because the switch
+	 *  belongs to the loaded episode and the lock beside it outlives every render. */
+	private trackSwitchHostEl!: HTMLElement;
 	private thumbsHostEl!: HTMLElement;
 	private metaEl!: HTMLElement;
 	private cardsEl!: HTMLElement;
@@ -286,21 +294,20 @@ export class PreviewView extends ItemView {
 		// panel, and a panel control that has to be scrolled back to is one the user assumes is gone.
 		const topEl = container.createDiv({ cls: 'downlink-preview-top' });
 
-		// Top right, above everything, in every mode: the lock is the one control that isn't about what
-		// the panel is showing, so it sits apart from the band of controls that are.
-		this.renderLockButton(topEl.createDiv({ cls: 'downlink-preview-topbar' }));
+		// Above everything, in every mode: the panel's own controls, kept out of the reading order of
+		// what it's showing. The audio/video switch sits at the left, lined up with the edge of the stage
+		// below it; the lock holds the right-hand corner. The lock is drawn once here and outlives every
+		// render, where the switch belongs to the episode currently loaded — hence a host of its own for
+		// resetView() to empty.
+		const topBarEl = topEl.createDiv({ cls: 'downlink-preview-topbar' });
+		this.trackSwitchHostEl = topBarEl.createDiv({ cls: 'downlink-preview-topbar-controls' });
+		this.renderLockSwitch(topBarEl);
 
 		this.mediaHostEl = topEl.createDiv({ cls: 'downlink-preview-media' });
 
 		// Holds the primary artwork — the most specific image available (see renderArtwork). Scrolls
 		// under the pinned player above it.
 		this.artEl = container.createDiv({ cls: 'downlink-preview-art' });
-
-		// Below the player and the artwork, above the facts: these are controls over what's showing
-		// above them, so they belong with the playback surface rather than in among the detail rows —
-		// and putting them under the artwork keeps them out of the sticky band, where they would eat
-		// height the transport controls need in a short pane.
-		this.controlsHostEl = container.createDiv({ cls: 'downlink-preview-controls-host' });
 
 		// The broader artwork levels and the detail rows share one horizontal band: thumbnails in a
 		// narrow left column, facts filling the width to their right. Stacked vertically (as they
@@ -309,14 +316,20 @@ export class PreviewView extends ItemView {
 		this.thumbsHostEl = detailsEl.createDiv({ cls: 'downlink-preview-details-thumbs' });
 		this.metaEl = detailsEl.createDiv({ cls: 'downlink-preview-meta' });
 
+		// Everything above this point is fixed; everything below it scrolls. That split is what keeps the
+		// player, the artwork and the facts on screen while a long set of show notes is read — the panel
+		// used to scroll as one, so reading to the bottom of an episode's notes took the title and the
+		// metadata off screen, and left them passing behind the player on the way.
+		const scrollEl = container.createDiv({ cls: 'downlink-preview-scroll' });
+
 		// Mini cards get the full pane width for the same reason the notes below them do: each one is
 		// already a compressed card, and narrowing the grid by a thumbnail column it doesn't use would
 		// cost it the second column a widened pane earns.
-		this.cardsEl = container.createDiv({ cls: 'downlink-preview-cards-host' });
+		this.cardsEl = scrollEl.createDiv({ cls: 'downlink-preview-cards-host' });
 
-		// Show notes stay out of that band and run the full pane width — prose in a column narrowed
-		// by a 64px thumbnail beside it would trade the whitespace above for worse line lengths.
-		this.notesEl = container.createDiv({ cls: 'downlink-preview-notes' });
+		// Show notes stay out of the details band and run the full pane width — prose in a column
+		// narrowed by a 64px thumbnail beside it would trade the whitespace above for worse line lengths.
+		this.notesEl = scrollEl.createDiv({ cls: 'downlink-preview-notes' });
 
 		this.renderEmptyState();
 
@@ -383,6 +396,15 @@ export class PreviewView extends ItemView {
 				back: this.plugin.settings.skipBackSeconds,
 				forward: this.plugin.settings.skipForwardSeconds,
 			}),
+			// Choosing an interval on the button changes the setting itself, rather than this episode
+			// only: it's the same number the settings tab holds, and a jump distance that reverted on the
+			// next episode would be a preference that didn't take. Every open panel is refreshed, this
+			// one included, which is what redraws the number inside the arrow.
+			setSkipInterval: (direction, seconds) => {
+				if (direction === 'back') this.plugin.settings.skipBackSeconds = seconds;
+				else this.plugin.settings.skipForwardSeconds = seconds;
+				void this.plugin.saveSettings().then(() => this.plugin.refreshPreviewSkipIntervals());
+			},
 		});
 		this.mediaPlayer.load(tracks, track);
 
@@ -405,11 +427,15 @@ export class PreviewView extends ItemView {
 	}
 
 	/**
-	 * The control band under the player: what's playing, when there's a choice about it.
+	 * The audio/video switch, drawn beside the lock in the panel's top-right corner.
 	 *
-	 * Only the audio/video switch lives here now — the lock moved to the panel's top-right corner, where
-	 * it reads as a control over the panel rather than as a third playback control. So the band is drawn
-	 * only for an episode publishing both tracks, and collapses to nothing everywhere else.
+	 * It sits with the lock rather than under the player because the two are the same kind of thing —
+	 * controls over what the panel is doing, as opposed to the transport, which acts on the episode in
+	 * front of you. Keeping them together also means the space under the player is the episode's, all
+	 * the way down.
+	 *
+	 * Drawn only for an episode that publishes both tracks: a control with one reachable state says
+	 * nothing the player above it isn't already showing.
 	 */
 	private renderControls(playback: { tracks: PlaybackTracks; active: PlaybackKind }): void {
 		if (playback.tracks.audio && playback.tracks.video) this.renderTrackSwitch(playback.active);
@@ -424,7 +450,7 @@ export class PreviewView extends ItemView {
 	 * which is where the continuity a listener actually notices lives.
 	 */
 	private renderTrackSwitch(active: PlaybackKind): void {
-		this.renderSwitch({
+		this.renderSwitch(this.trackSwitchHostEl, {
 			label: 'Play as audio or video',
 			tooltip: 'Switch between audio and video',
 			off: AUDIO_END,
@@ -443,11 +469,9 @@ export class PreviewView extends ItemView {
 	/**
 	 * The lock, which stops the panel following the active note.
 	 *
-	 * A single icon button rather than one of the band's two-ended switches: in a corner there's no room
-	 * for a glyph either side of a toggle, and one closed padlock says the whole state. `lock-open`, not
-	 * `open-lock` — verified against the icon registry in the installed obsidian.asar, where
-	 * `open-lock` doesn't exist. setIcon fails silently on an unknown id, drawing nothing at all, so a
-	 * wrong name here is an invisible control rather than an error.
+	 * The same two-ended switch as the audio/video control beside it, through the same builder — these
+	 * are the two controls over what the panel is doing, and a pair that reads as a pair is worth more
+	 * than either being individually optimal for its corner.
 	 *
 	 * Built once, in onOpen, and never re-rendered: the lock is a mode the panel is in rather than part
 	 * of what it's showing, so it has to survive the resetView() that clears everything else.
@@ -456,26 +480,17 @@ export class PreviewView extends ItemView {
 	 * a panel that has been ignoring where they are, and leaving it stale until they happen to open
 	 * something would make unlocking look like it did nothing.
 	 */
-	private renderLockButton(parentEl: HTMLElement): void {
-		const buttonEl = parentEl.createEl('button', {
-			cls: 'clickable-icon downlink-preview-lock',
-			attr: { type: 'button' },
-		});
-
-		const draw = (): void => {
-			setIcon(buttonEl, this.locked ? 'lock' : 'lock-open');
-			const label = this.locked ? 'Unlock: follow the active note' : 'Lock the preview to this note';
-			setTooltip(buttonEl, label);
-			buttonEl.setAttribute('aria-label', label);
-			buttonEl.setAttribute('aria-pressed', String(this.locked));
-			buttonEl.toggleClass('is-active', this.locked);
-		};
-
-		draw();
-		buttonEl.addEventListener('click', () => {
-			this.locked = !this.locked;
-			draw();
-			if (!this.locked) this.plugin.syncPreviewToActiveNote();
+	private renderLockSwitch(parentEl: HTMLElement): void {
+		this.renderSwitch(parentEl, {
+			label: 'Lock the preview to this note',
+			tooltip: 'Keep this note in the preview while you navigate',
+			off: UNLOCKED_END,
+			on: LOCKED_END,
+			value: this.locked,
+			onChange: (on) => {
+				this.locked = on;
+				if (!on) this.plugin.syncPreviewToActiveNote();
+			},
 		});
 	}
 
@@ -487,7 +502,7 @@ export class PreviewView extends ItemView {
 	}
 
 	/**
-	 * Draws one labelled switch into the control band: icon, toggle, icon.
+	 * Draws one labelled switch into `parentEl`: icon, toggle, icon.
 	 *
 	 * Obsidian's own ToggleComponent rather than a hand-rolled switch, so it inherits the vault's theme
 	 * — including whatever a user's snippet does to toggles everywhere else in the app. A plugin drawing
@@ -496,8 +511,8 @@ export class PreviewView extends ItemView {
 	 * The flanking icons are the label, and they're clickable too: an icon naming one end of a switch
 	 * that does nothing when pressed is a dead target sitting right beside a live one.
 	 */
-	private renderSwitch(spec: SwitchSpec): void {
-		const rowEl = this.controlsHostEl.createDiv({
+	private renderSwitch(parentEl: HTMLElement, spec: SwitchSpec): void {
+		const rowEl = parentEl.createDiv({
 			cls: 'downlink-preview-switch',
 			// Grouped and labelled because the switch alone doesn't say what it switches — the two icons
 			// flanking it are the label, and a screen reader has no way to read them as one.
@@ -1198,7 +1213,7 @@ export class PreviewView extends ItemView {
 		// have called this is exactly what the lock stops.)
 		this.mediaHostEl.empty();
 		this.artEl.empty();
-		this.controlsHostEl.empty();
+		this.trackSwitchHostEl.empty();
 		this.thumbsHostEl.empty();
 		this.metaEl.empty();
 		this.cardsEl.empty();

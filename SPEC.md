@@ -179,21 +179,93 @@ the edge of the player.
 
 | Control | Icon | Notes |
 |---|---|---|
-| Scrubber | — | `accent-color` fills a native range's track up to the thumb, which is the filled-progress look, themed, without restyling a control core also uses |
+| Scrubber | — | Obsidian's own range styling, spanning the width of the media above it; the played portion is a gradient fill (see below) |
 | Elapsed / remaining | — | Tabular figures. The right-hand readout is click-to-swap between time remaining and total length |
-| Skip back | `rotate-ccw` | Interval drawn inside the arrow |
+| Skip back | `rotate-ccw` | Interval drawn inside the arrow; right-click to change it |
 | Play / pause | `play` / `pause` | Larger than the rest — the one control anybody reaches for without looking |
-| Skip forward | `rotate-cw` | Interval drawn inside the arrow |
-| Speed | `gauge` | Obsidian `Menu`, 0.5x–2x, current rate checked and printed beside the glyph |
-| Volume | `volume-2` / `volume-off` | Button mutes; slider beside it sets the level, and moving it off zero unmutes |
-| Fullscreen | `maximize` / `minimize` | Video only |
+| Skip forward | `rotate-cw` | Interval drawn inside the arrow; right-click to change it |
+| Speed | `gauge` | Obsidian `Menu`, 0.5x–2x, current rate checked and printed beside the glyph. Parked midway between the forward arrow and the fullscreen button (paired auto margins), out where a setting belongs — everything to its left moves the playhead |
+| Volume | `volume-off` / `volume-1` / `volume-2` | Three levels: silent, under half, half and up. Button mutes; slider beside it sets the level, and moving it off zero unmutes. Sits flush left with the stage |
+| Fullscreen | `maximize-2` / `minimize-2` | Video only. The diagonal arrows, as YouTube's player uses — not the corner brackets of `maximize`/`minimize` |
 
 The scrubber seeks on **release**, not on `input`: seeking once per pixel dragged makes an HLS stream
 fetch segments it is about to be asked to throw away. The labels still track the thumb while it moves,
 so the drag reads as live.
 
+Three thresholds keep the row usable as the pane narrows: under **380px** everything steps down a
+size, under **320px** the volume slider goes (the mute button stays), and under **300px** both rows
+wrap instead of running off the edge — which costs the play button its centering, worth less than a
+reachable fullscreen button. Only the last matters in a sidebar rarely: Obsidian clamps a sidebar drag
+to 200px. A **popped-out window** has no floor at all, and that's what these serve.
+
+The controls are **one size everywhere** — 24px buttons, 30px jump arrows, 36px play, from
+`--downlink-button-size`/`--downlink-skip-size`/`--downlink-play-size` on the transport. A player only
+comfortable in fullscreen is the wrong way round; the panel is where it's used. They step down once, in
+a pane under 380px, because a grid row can't wrap and the alternative is the row running off the edge.
+Fullscreen puts the full-size values back, since that container query measures the sidebar the player
+came from rather than the screen it's now filling.
+
+The button row is three grid columns — `1fr auto 1fr`, with play alone in the middle. That's what
+centers the **play button** on the media, rather than centering the group it belongs to: as one flex
+row, the rate button on the end pulled play left of center by half its own width. The jump arrows hug
+play from either side; volume sits flush left with the stage and fullscreen flush right, the two
+controls that are about how you're watching framing the ones that act on the episode.
+
+The transport takes the **stage's width** (a shared `--downlink-stage-width` on the player), so the
+scrubber is exactly as long as the media it maps and the buttons stay tight underneath instead of
+spreading across a wide pane. Its own floor — `max(…, min(100%, 260px))` — keeps the controls usable
+when a short pane has squeezed the stage.
+
+> **Both sliders are Obsidian's `input[type='range']`**, which it styles app-wide, so they carry the
+> vault's theme rather than being the one control in the panel that doesn't. Three things follow, and
+> all three have bitten:
+>
+> 1. The rule is `input[type='range']` — **specificity (0,1,1), which beats a bare class**. Its
+>    `width: 100px` silently won until the override became `.downlink-preview-transport input.…`.
+> 2. It sets `-webkit-appearance: none`, so **`accent-color` does nothing** — that only applies to a
+>    natively-rendered control. The played portion is a gradient hard-stopped at
+>    `--downlink-track-fill`, which `MediaPlayer.paintTrack` sets from the playhead and the volume.
+> 3. The element is `--slider-track-height` (**3px**) tall while the thumb is `--slider-thumb-height`
+>    (**18px**), so the thumb overhangs its own box by ~7px top and bottom. Every gap around a slider
+>    pays that before it reads as a gap at all.
+
+### Keys, in fullscreen only
+
+| Key | Does |
+|---|---|
+| Space | Play / pause |
+| ← / → | Skip back / forward, by the **configured intervals** |
+| ↑ / ↓ | Volume, in 0.05 steps (the slider's own step) |
+| `m` | Mute / unmute |
+
+Fullscreen is the only state that binds them. It's the one where the player is the whole screen and
+there's nothing else the keys could mean — in the sidebar they belong to the note you're writing in,
+and a space bar that paused an episode instead of typing a space would be a bug, not a shortcut.
+
+The listener sits on `document` in the **capture** phase and stops the event there, so Obsidian's own
+hotkeys never see the keys it handles. `preventDefault` alone wouldn't be enough: core's handler is a
+separate listener on a shared target, not a default action. A modified arrow (Ctrl/Alt/Meta) is left
+alone as somebody else's shortcut, and Escape is never touched — exiting fullscreen is the browser's.
+
+Holding a key repeats for volume and seeking, which is how you fade or scrub. Play and mute are states,
+so a repeat is swallowed without acting rather than flapping them. Raising the volume from silence
+returns to the level the listener had, exactly as unmuting does; lowering from silence does nothing.
+
 Fullscreen takes the **whole player**, transport included. Fullscreening the `<video>` element alone
-hands the viewer Chromium's own overlay and none of these controls.
+hands the viewer Chromium's own overlay and none of these controls. The controls scale up there — the
+same transport at the size a full display asks for, sized in **real pixels**: `--icon-m` and `--icon-l`
+are both 18px in Obsidian, so stepping between them scaled nothing and left the skip labels crammed
+into arrows that hadn't grown with them. The labels themselves are `calc(var(--icon-size) * 0.46)`, so
+they stay in proportion wherever the button is scaled.
+
+> **A fullscreen element renders in the browser's top layer**, which covers everything in the normal
+> layers. Core's `Menu` appends itself to `document.body` (verified against the installed
+> `obsidian.asar`: `showAtPosition` does `body.appendChild(this.dom)`), so in fullscreen the speed menu
+> opened correctly, positioned correctly, and drawn behind the player. `keepMenuVisible` re-parents
+> `menu.dom` into the fullscreen element, where its viewport-coordinate `left`/`top` still hold.
+> `dom`/`bgEl` are undocumented, so a future rename degrades to the old behavior rather than throwing.
+> **Tooltips and Notices have the same problem and no such hook** — core decides where those render —
+> so fullscreen loses hover text. Every control is labelled by its own glyph, so that's all it loses.
 
 Playback rate, volume and mute live on the player rather than on the element, so they survive the
 element being rebuilt (see below). Chromium resets `playbackRate` when a new source loads, which is
@@ -210,6 +282,13 @@ than capturing them at load, and a change is pushed into an open panel by
 `plugin.refreshPreviewSkipIntervals()`. Both exist because the interval is drawn *inside* the button:
 a player still reading "30" while it jumps 10 reads as the setting not having taken.
 
+**Right-clicking a jump button** opens the same four values as a menu, and choosing one writes the
+setting — not a per-episode override, since it's the same number the settings tab holds and a jump
+distance that reverted on the next episode would be a preference that didn't take. The player doesn't
+write settings itself: `setSkipInterval` is the caller's, and optional, so a player mounted without
+settings behind it offers no menu at all. `SKIP_INTERVAL_OPTIONS` lives in `media-player.ts` and
+`settings.ts` imports it, so the dropdown and the menu are the same list.
+
 ### YouTube keeps YouTube's controls
 
 A YouTube video is an iframe embed, and it fills the same stage — so the frame matches everything
@@ -221,10 +300,13 @@ change it.
 
 ## The audio/video toggle
 
-When an episode has **both** tracks, Preview draws a switch under the player and the artwork: an `ear`
-glyph on the left for audio, Obsidian's own `ToggleComponent` in the middle, an `eye` glyph on the
-right for video. Off is audio, on is video. The playing end's icon is drawn in `--text-accent`,
-matching the color the switch's knob carries when it's on.
+When an episode has **both** tracks, Preview draws a switch at the left of the panel's top row, opposite
+the lock: an `ear` glyph on the left for audio, Obsidian's own `ToggleComponent` in the middle, an
+`eye` glyph on the right for video. Off is audio, on is video. The playing end's icon is drawn in
+`--text-accent`, matching the color the switch's knob carries when it's on.
+
+It's inset to start where the stage below it starts, so it reads as belonging to the media rather than
+floating in the corner of the pane.
 
 It is core's component rather than a hand-rolled switch so that it inherits the vault's theme —
 including whatever a user's snippet does to toggles app-wide. Nothing in `styles.css` touches
@@ -236,11 +318,12 @@ switch and does nothing when pressed is a dead target sitting beside a live one.
 The control is never drawn for a single track. A control with one reachable state says nothing about
 the episode except that it isn't the other kind, which the player above it already shows.
 
-It has the band to itself. The panel's **lock** — which pins Preview to the current note so writing
-notes on an episode doesn't tear the player down — is an icon button in the panel's top-right corner
-instead: it governs the panel rather than playback, it's drawn in every mode, and it isn't
-HLS-specific. See `CLAUDE.md` → The Preview panel is a preview. The `renderSwitch` helper that builds
-the toggle stays shared, so the next switch matches this one rather than being invented again.
+It shares that row with the panel's **lock** — an identical switch holding the right-hand corner, which
+pins Preview to the current note so writing notes on an episode doesn't tear the player down. The two
+belong together because they're the same kind of control: they govern what the panel does, where the
+transport acts on the episode in front of you. Both are built by `renderSwitch`, so they can't drift
+apart in shape or behavior. The lock is drawn in every mode and isn't HLS-specific; see `CLAUDE.md` →
+The Preview panel is a preview.
 
 > **`ToggleComponent.setValue` fires `onChange`.** Verified against the installed `obsidian.asar`: it
 > is guarded by `this.on !== e` and then calls `changeCallback`. So the handler carries its own
@@ -413,11 +496,21 @@ Against the reference feed, after adding it and letting the refresh land:
 6. Set the speed to 1.5x and drag the volume down, then switch tracks. Both survive the switch.
 7. Navigate to another episode and back. The switch honors the last choice rather than resetting.
 8. Change **Skip forward** in Settings → Playback while the panel is open. The number inside the
-   forward arrow changes with it, without reloading the episode.
-9. With video playing, click the **lock** in the panel's top-right corner, then open an unrelated
+   forward arrow changes with it, without reloading the episode. Then right-click the back arrow and
+   pick a different interval: the number in *that* arrow changes, and Settings → Playback now shows
+   the value you picked.
+9. Expand a long set of show notes and scroll to the bottom of them. The player, the artwork, the
+   title and every metadata row stay on screen, and the `SHOW NOTES` heading stays pinned above the
+   prose scrolling under it.
+10. Fullscreen the video. The controls scale up, and the speed menu opens **in front of** the player
+   rather than behind it.
+11. In fullscreen, press space, the arrows, and `m`. Play/pause, seek by the intervals printed in the
+    arrows, volume, and mute all respond, and none of them also fires an Obsidian hotkey. Leave
+    fullscreen: the same keys now do nothing to the player.
+12. With video playing, throw the **lock** switch in the panel's top-right corner, then open an unrelated
    tracked note. The panel must not change — same player, same playhead, same metadata. Click it
    again: the panel catches up to the active note immediately, without needing another navigation.
-10. Toggle **Prefer standard video over HLS** on. This feed has no standard video, so nothing should
+13. Toggle **Prefer standard video over HLS** on. This feed has no standard video, so nothing should
     change — the setting picks between video sources, it doesn't turn video off.
 
 ---
