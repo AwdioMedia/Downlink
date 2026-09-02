@@ -1,6 +1,10 @@
 // Namespace-aware XPath helpers for querying parsed RSS/Podcasting 2.0 XML documents.
 
-const NAMESPACES: Record<string, string> = {
+/**
+ * The URI each prefix is *supposed* to carry. Consulted only where the document declares nothing
+ * for that prefix — see `resolverFor` for why that's a fallback rather than the answer.
+ */
+const FALLBACK_NAMESPACES: Record<string, string> = {
 	itunes: 'http://www.itunes.com/dtds/podcast-1.0.dtd',
 	podcast: 'https://podcastindex.org/namespace/1.0',
 	content: 'http://purl.org/rss/1.0/modules/content/',
@@ -9,15 +13,59 @@ const NAMESPACES: Record<string, string> = {
 	media: 'http://search.yahoo.com/mrss/',
 };
 
-function resolveNamespace(prefix: string | null): string | null {
-	return (prefix && NAMESPACES[prefix]) ?? null;
+const resolvers = new WeakMap<XMLDocument, XPathNSResolver>();
+
+/**
+ * **A feed's own `xmlns:` declarations beat the canonical URIs above**, because XPath matches on
+ * namespace URI and a publisher's declaration is what actually puts their elements in one.
+ *
+ * Podcasting 2.0 is the case that forced this. The namespace is
+ * `https://podcastindex.org/namespace/1.0`, but Sovereign Feeds — the generator behind No Agenda,
+ * Podcasting 2.0 and every other show hosted on it — declares
+ * `https://github.com/Podcastindex-org/podcast-namespace/blob/main/docs/1.0.md`: the docs page
+ * rather than the namespace it documents. Resolving `podcast` to the canonical URI regardless
+ * matched nothing in those feeds, so chapters, funding, transcripts, persons, `<podcast:locked>`
+ * and the alternate enclosures all read as absent from feeds carrying hundreds of them. **And it
+ * failed silently** — a namespace that doesn't match isn't a parse error, it's an empty node set,
+ * indistinguishable from a publisher who simply didn't use the tag.
+ *
+ * Hard-coding that one variant would fix the two feeds that reported it; reading the declaration
+ * fixes whatever the next generator invents, and costs nothing when a feed is spelled correctly.
+ *
+ * The fallback still earns its place in the mirror-image case: a feed that declares the namespace
+ * under a different prefix (`xmlns:pc="https://podcastindex.org/namespace/1.0"`) leaves *our*
+ * `podcast` prefix undeclared, and the canonical URI is then exactly what its elements match.
+ *
+ * Only the root element's declarations are read — that's where `<rss>` carries them, and it's what
+ * `parseNamespaces` already reports as the feed's capabilities. Cached per document because a
+ * resolver runs once per prefix per XPath evaluation, and a feed is evaluated a few dozen times
+ * per item.
+ */
+function resolverFor(doc: XMLDocument): XPathNSResolver {
+	const cached = resolvers.get(doc);
+	if (cached) return cached;
+
+	const declared = new Map<string, string>();
+	const root = doc.documentElement;
+	if (root) {
+		for (const attr of Array.from(root.attributes)) {
+			if (attr.name.startsWith('xmlns:') && attr.value) {
+				declared.set(attr.name.slice('xmlns:'.length), attr.value);
+			}
+		}
+	}
+
+	const resolver = (prefix: string | null): string | null =>
+		(prefix && (declared.get(prefix) ?? FALLBACK_NAMESPACES[prefix])) ?? null;
+	resolvers.set(doc, resolver);
+	return resolver;
 }
 
 export function queryNodes(doc: XMLDocument, context: Node, expr: string): Node[] {
 	const result = doc.evaluate(
 		expr,
 		context,
-		resolveNamespace,
+		resolverFor(doc),
 		XPathResult.ORDERED_NODE_SNAPSHOT_TYPE,
 		null,
 	);
@@ -30,7 +78,7 @@ export function queryNodes(doc: XMLDocument, context: Node, expr: string): Node[
 }
 
 export function queryText(doc: XMLDocument, context: Node, expr: string): string | undefined {
-	const result = doc.evaluate(expr, context, resolveNamespace, XPathResult.STRING_TYPE, null);
+	const result = doc.evaluate(expr, context, resolverFor(doc), XPathResult.STRING_TYPE, null);
 	const value = result.stringValue.trim();
 	return value.length > 0 ? value : undefined;
 }
