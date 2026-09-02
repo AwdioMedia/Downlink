@@ -17,7 +17,17 @@
 import { Notice, TFile } from 'obsidian';
 import DownlinkPlugin from '../main';
 import { DownlinkFeed, DownlinkManifestEntry, PodcastChapter, PodcastEpisode } from '../types';
-import { CHAPTERS_HEADING, ChaptersFetch, chaptersSection, chaptersTable, fetchChapters, hashChapters } from './chapters';
+import {
+	CHAPTERS_CSS_CLASS,
+	CHAPTERS_HEADING,
+	ChaptersFetch,
+	chaptersSection,
+	chaptersTable,
+	ensureChaptersCssClass,
+	fetchChapters,
+	hashChapters,
+} from './chapters';
+import { hasListEntry } from '../utils/frontmatter';
 import { replaceSection } from './description-sync';
 import { fetchFeedXml } from './fetch-feed';
 import { parsePodcastFeed } from './podcast-rss-parser';
@@ -151,6 +161,7 @@ export async function applyChapterUpdates(plugin: DownlinkPlugin, feedId: string
 		}
 
 		await replaceSection(plugin, file, CHAPTERS_HEADING, table);
+		await claimChaptersCssClass(plugin, file);
 		entry.chaptersHash = hashChapters(result.chapters);
 		entry.sourceChaptersHash = entry.chaptersHash;
 		updated++;
@@ -170,6 +181,21 @@ async function appendChapters(plugin: DownlinkPlugin, file: TFile, chapters: Pod
 		const separator = content.length === 0 || content.endsWith('\n') ? '' : '\n';
 		return `${content}${separator}\n${section}`;
 	});
+	await claimChaptersCssClass(plugin, file);
+}
+
+/**
+ * Marks a note as carrying a chapters table, for the stylesheet's benefit — see CHAPTERS_CSS_CLASS.
+ *
+ * Called wherever a table is written, and skipped where the class is already there: processFrontMatter
+ * rewrites the file whether or not the callback changed anything, and a no-op write is a bumped
+ * modified time and a sync upload for nothing.
+ */
+export async function claimChaptersCssClass(plugin: DownlinkPlugin, file: TFile): Promise<void> {
+	const frontmatter = plugin.app.metadataCache.getFileCache(file)?.frontmatter;
+	if (hasListEntry(frontmatter, 'cssclasses', CHAPTERS_CSS_CLASS)) return;
+
+	await plugin.app.fileManager.processFrontMatter(file, ensureChaptersCssClass);
 }
 
 /** Whether a note already has a `# Chapters` H1. Read off the metadata cache rather than scanned for,

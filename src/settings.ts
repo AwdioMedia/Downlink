@@ -56,6 +56,15 @@ export interface DownlinkSettings {
 	 * modified time should be, or each refresh on one machine undoes the other's.
 	 */
 	setModifiedDateFromPublished: boolean;
+	/**
+	 * Whether the one-time pass that gives existing chaptered notes their `cssclasses` entry has run.
+	 *
+	 * Internal bookkeeping with no control in this tab, the way `feedSort` above is set from
+	 * elsewhere: it records something Downlink did, not something the user chose. It lives in
+	 * settings because that's the part of data.json persisted wholesale. See
+	 * src/feeds/claim-chapters-css-class.ts.
+	 */
+	chaptersCssClassClaimed: boolean;
 }
 
 export const DEFAULT_SETTINGS: DownlinkSettings = {
@@ -67,6 +76,7 @@ export const DEFAULT_SETTINGS: DownlinkSettings = {
 	feedSort: 'name-asc',
 	youtubeApiKeySecretId: '',
 	setModifiedDateFromPublished: false,
+	chaptersCssClassClaimed: false,
 };
 
 export class DownlinkSettingTab extends PluginSettingTab {

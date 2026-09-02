@@ -1432,6 +1432,56 @@ button.downlink-preview-section-tab {
 	height: auto;
 }
 
+/* An episode note's chapters table, at readable line length.
+ *
+ * Auto table layout hands width out in proportion to what a column's content demands, and a bare
+ * chapter URL demands a great deal of it — so with "Readable line length" on (700px) the `Link`
+ * column took most of the table and the chapter titles collapsed onto Obsidian's own 6ch floor, a
+ * word per line. Turn the setting off and the same table reads fine, which is what made it look
+ * like Downlink's bug rather than a layout constraint.
+ *
+ * Capping the cells that hold a URL is what gives the title its width back. The note carries
+ * `cssclasses: [downlink-chapters]` (see CHAPTERS_CSS_CLASS in src/feeds/chapters.ts), which
+ * Obsidian puts on `.markdown-preview-view` in reading view and `.markdown-source-view` in Live
+ * Preview — one class for both, and the reason the hook is per-note rather than per-table is that a
+ * Live Preview table is a CodeMirror widget no markdown post-processor ever sees.
+ *
+ * Keyed on the cell holding a link rather than on which column it is: the columns have been
+ * reordered once already, and notes written by that build still sit in vaults with `Link` third.
+ *
+ * A **descendant** anchor, not a child one. Live Preview moves a cell's rendered content into a
+ * `div.table-cell-wrapper` of its own (verified in app.js), so `td > a` matches in reading view and
+ * nothing at all in the editor — which is exactly how this shipped broken the first time. The three
+ * `cm-*` classes cover the other state: the cell being edited swaps that content for a nested
+ * CodeMirror, where a link is a token rather than an element, and those are the classes core's own
+ * click handler tests for one. Matching several costs nothing here — the only other thing in a
+ * chapters row is a title and a timecode.
+ *
+ * `--table-column-max-width` is core's own variable, consumed as `max-width` by `.markdown-rendered
+ * th, td` — which Live Preview's table widget matches too, since its container carries
+ * `markdown-rendered`. Setting the variable rather than the property leaves core's own declaration
+ * to do the work, so there's no specificity to fight. Chromium does honour `max-width` on a cell in
+ * auto table layout — it clamps the column's max-content contribution — which is the whole
+ * mechanism here; 28ch is where a long chapter URL stops taking the title's width without becoming
+ * a column of eight-line cells itself. */
+.downlink-chapters td:has(a[href]),
+.downlink-chapters td:has(.cm-url),
+.downlink-chapters td:has(.cm-link),
+.downlink-chapters td:has(.cm-underline) {
+	--table-column-max-width: 28ch;
+	/* A URL has no spaces to break at, and core sets `word-break: normal` on rendered tables. */
+	overflow-wrap: anywhere;
+}
+
+/* The same, one level in. Live Preview renders each cell as its own editor and sets `overflow-wrap:
+ * normal` on it at (0,5,0) — so the wrap has to be re-asserted at more than that, or the URL sails
+ * straight past the cap above. */
+.markdown-source-view.downlink-chapters .cm-table-widget td:has(.cm-url) .cm-content.cm-lineWrapping,
+.markdown-source-view.downlink-chapters .cm-table-widget td:has(.cm-link) .cm-content.cm-lineWrapping,
+.markdown-source-view.downlink-chapters .cm-table-widget td:has(.cm-underline) .cm-content.cm-lineWrapping {
+	overflow-wrap: anywhere;
+}
+
 /* Inline setting-description warning (e.g. "No API keys found in your keychain") — an ordinary
  * description line reads as neutral prose and gets skimmed past, which is the opposite of useful
  * for the one line explaining why the control next to it isn't a picker. */

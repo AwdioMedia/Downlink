@@ -171,7 +171,7 @@ Create databases
 
 **Do you support chapters? Chapter artwork?**
 > Yes, but only via the `<podcast:chapters>` tag. Downlink does not support embedded ID3 tags for chapters or chapter artwork.
-> The chapters file becomes a `# Chapters` table in the note body — number, title, start time, link, and image URL — and the note is then the record. Editing a title or deleting a row in that table changes what Downlink shows you.
+> The chapters file becomes a `# Chapters` table in the note body — number, title and start time, plus a link and an image URL where the chapters carry them — and the note is then the record. Editing a title or deleting a row in that table changes what Downlink shows you.
 > Episodes with chapters get a **Chapters** tab in the Preview panel beside their show notes. Selecting a chapter jumps the player to it (it won't start playback on its own), the chapter you're in is highlighted, and chapter artwork appears on the player while that chapter plays.
 > Episodes ingested before chapters existed pick them up on the next refresh, as long as they're still inside the feed's window — anything older than that has no `<podcast:chapters>` URL left in the feed for Downlink to follow.
 

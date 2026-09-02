@@ -18,6 +18,7 @@ import { DownlinkActivityLog } from './feeds/activity-log';
 import { refreshAllFeeds, refreshDueFeeds, SCHEDULER_TICK_MINUTES } from './feeds/refresh-scheduler';
 import { migrateChannelNotesIntoFeedFolders } from './feeds/migrate-folder-notes';
 import { backfillFeedAddedDates } from './feeds/backfill-added-dates';
+import { claimChaptersCssClasses } from './feeds/claim-chapters-css-class';
 import { syncNoteDates } from './feeds/note-dates';
 
 interface DownlinkData {
@@ -138,6 +139,11 @@ export default class DownlinkPlugin extends Plugin {
 				// filled in, and before the refresh, so the dashboard's "Date added" sort is right
 				// the first time it's drawn rather than after the next startup.
 				await backfillFeedAddedDates(this);
+				// Also before the refresh, and for a related reason: a refresh reaches only the
+				// episodes still inside a feed's window, so this is the only thing that will ever
+				// give the back catalogue's chapters tables the class styles.css reaches them
+				// through. Runs at most once per vault.
+				await claimChaptersCssClasses(this);
 				await refreshDueFeeds(this);
 			})();
 			this.closeLegacyPlayerLeaves();

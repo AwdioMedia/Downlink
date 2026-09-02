@@ -24,6 +24,7 @@
 import { requestUrl } from 'obsidian';
 import { PodcastChapter } from '../types';
 import { formatTimecode, parseTimecode } from '../utils/duration';
+import { ensureListEntry } from '../utils/frontmatter';
 import { hashText } from '../utils/hash';
 import { httpUrl } from '../utils/urls';
 
@@ -31,7 +32,7 @@ import { httpUrl } from '../utils/urls';
 export const CHAPTERS_HEADING = 'Chapters';
 
 /**
- * The table's columns, in order.
+ * The table's columns, in order — every column that can be written, not every column that is.
  *
  * `Start` sits directly beside `Chapter` because those two are what anyone actually reads across —
  * a title and where it begins. The two URL columns go last: most chapters carry neither, so putting
@@ -40,9 +41,31 @@ export const CHAPTERS_HEADING = 'Chapters';
  */
 const COLUMNS = ['#', 'Chapter', 'Start', 'Link', 'Image'] as const;
 
-/** The counter column, which is written but never read back — a chapter's number is its position,
- *  so a hand-renumbered table still reads correctly. */
-const NUMBER_COLUMN = COLUMNS.indexOf('#');
+type Column = (typeof COLUMNS)[number];
+
+/**
+ * Added to the `cssclasses` of a note that carries a chapters table, so styles.css can reach the
+ * table without a rule that applies to every table in the vault.
+ *
+ * A column of URLs is what makes this necessary: auto table layout hands width out in proportion to
+ * what a column's content demands, so at readable line width (700px) a bare URL takes the room the
+ * chapter titles need and crushes them to Obsidian's 6ch floor. Obsidian applies `cssclasses` to
+ * the reading view's `.markdown-preview-view` and Live Preview's `.markdown-source-view` alike —
+ * and to a published note — which is why the hook is per-note rather than per-table: a table in
+ * Live Preview is a CodeMirror widget that no markdown post-processor ever sees.
+ */
+export const CHAPTERS_CSS_CLASS = 'downlink-chapters';
+
+/**
+ * Claims Downlink's entry in the `cssclasses` of a note that carries a chapters table.
+ *
+ * Add-only, like every other list this touches. A publisher who removes their chapters doesn't get
+ * to blank the table (see applyChapterUpdates), so the note still holds one and still needs the
+ * class — and a class a user has since styled themselves isn't a refresh's to take away.
+ */
+export function ensureChaptersCssClass(fm: Record<string, unknown>): void {
+	ensureListEntry(fm, 'cssclasses', CHAPTERS_CSS_CLASS);
+}
 
 /** Where each field sits in a row, when the table has no header to say otherwise. Derived from
  *  COLUMNS rather than written out, so reordering the table above moves the reader with it. */
@@ -196,10 +219,11 @@ export function parseChaptersJson(text: string): PodcastChapter[] {
 /**
  * The `# Chapters` block written into an episode note's body, or nothing when there are no chapters.
  *
- * A markdown table rather than a list: a chapter is five facts, and five facts per row is a table
- * everywhere else in the world. It renders in reading view, in Live Preview, and on Obsidian
- * Publish, and it's the shape a reader can edit a title in without needing to know anything about
- * Downlink.
+ * A markdown table rather than a list: a chapter is a handful of facts, and a handful of facts per
+ * row is a table everywhere else in the world. It renders in reading view, in Live Preview, and on
+ * Obsidian Publish, and it's the shape a reader can edit a title in without needing to know
+ * anything about Downlink. Which columns it has depends on what the chapters carry — see
+ * columnsFor.
  *
  * Start times are written as timecodes rather than raw seconds — this is a note a person reads, and
  * "1:09:21" is the form the same number takes in the transport bar a few pixels away. parseTimecode
@@ -222,20 +246,46 @@ export function chaptersSection(chapters: PodcastChapter[]): string {
 export function chaptersTable(chapters: PodcastChapter[]): string {
 	if (chapters.length === 0) return '';
 
-	const rows = chapters.map((chapter, index) => tableRow(tableCells(chapter, index)));
-	return [tableRow([...COLUMNS]), tableRow(COLUMNS.map(() => '---')), ...rows].join('\n');
+	const columns = columnsFor(chapters);
+	const rows = chapters.map((chapter, index) => tableRow(tableCells(chapter, index, columns)));
+	return [tableRow([...columns]), tableRow(columns.map(() => '---')), ...rows].join('\n');
 }
 
-/** One chapter's cells, placed by the same layout the reader uses rather than listed in order — so
- *  reordering COLUMNS moves the writer and the reader together, and can't put a start time in the
- *  column the reader looks for a URL in. */
-function tableCells(chapter: PodcastChapter, index: number): string[] {
-	const cells = COLUMNS.map(() => '');
-	cells[NUMBER_COLUMN] = String(index + 1);
-	cells[DEFAULT_LAYOUT.title] = chapter.title ?? '';
-	cells[DEFAULT_LAYOUT.start] = formatTimecode(chapter.startSeconds);
-	cells[DEFAULT_LAYOUT.url] = chapter.url ?? '';
-	cells[DEFAULT_LAYOUT.image] = chapter.imageUrl ?? '';
+/**
+ * The columns this particular chapter set is written with: the three every chapter has, plus a URL
+ * column only where some chapter actually carries one.
+ *
+ * A column nothing fills still costs the width the chapter titles need. Most episodes publish no
+ * chapter artwork and many no links, so writing the full five would leave the common table with a
+ * column or two of blanks squeezing the one thing anybody reads — and unlike the stylesheet's own
+ * answer to that, this one reaches Obsidian Publish, exports, and any other renderer of the note.
+ */
+function columnsFor(chapters: PodcastChapter[]): Column[] {
+	return COLUMNS.filter((column) => {
+		if (column === 'Link') return chapters.some((chapter) => chapter.url !== undefined);
+		if (column === 'Image') return chapters.some((chapter) => chapter.imageUrl !== undefined);
+		return true;
+	});
+}
+
+/** One chapter's cells, placed by the columns this table is being written with rather than listed in
+ *  order — so reordering COLUMNS moves the writer and the reader together, and can't put a start
+ *  time in the column the reader looks for a URL in. A field whose column isn't being written has
+ *  nowhere to go, which is exactly the case columnsFor has already established is empty. */
+function tableCells(chapter: PodcastChapter, index: number, columns: Column[]): string[] {
+	const cells = columns.map(() => '');
+	const place = (column: Column, value: string): void => {
+		const at = columns.indexOf(column);
+		if (at !== -1) cells[at] = value;
+	};
+
+	// Written but never read back — a chapter's number is its position, so a hand-renumbered table
+	// still reads correctly.
+	place('#', String(index + 1));
+	place('Chapter', chapter.title ?? '');
+	place('Start', formatTimecode(chapter.startSeconds));
+	place('Link', chapter.url ?? '');
+	place('Image', chapter.imageUrl ?? '');
 	return cells;
 }
 
@@ -279,13 +329,14 @@ export function parseChaptersTable(markdown: string): PodcastChapter[] {
 /**
  * Works out which cell holds which field, by reading the table's own header row.
  *
- * Positions are not a safe assumption across time: the columns have been reordered once already, and
- * a note written by an earlier build still sits in the vault with its own order and its own header
- * saying so. Reading the header is what lets both be understood, rather than a reorder silently
+ * Positions are not a safe assumption across time: the columns have been reordered once already, a
+ * note written by an earlier build still sits in the vault with its own order and its own header
+ * saying so, and a table written today carries only the columns its chapters filled. Reading the
+ * header is what lets all of them be understood, rather than a change on this side silently
  * emptying the chapters tab on every note written before it.
  *
- * A table with no recognizable header — the user renamed the columns — falls back to the current
- * order, which is the best guess available and the behavior this replaced.
+ * A table with no recognizable header — the user renamed the columns — falls back to the full
+ * five-column order, which is the best guess available and the behavior this replaced.
  */
 function columnLayout(rows: string[][]): ColumnLayout {
 	for (const cells of rows) {

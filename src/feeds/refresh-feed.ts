@@ -38,7 +38,7 @@ import {
 	syncShowDescription,
 	trackDescriptionDrift,
 } from './description-sync';
-import { chaptersSection, fetchChapters } from './chapters';
+import { chaptersSection, ensureChaptersCssClass, fetchChapters } from './chapters';
 import { seedChapterHashes, syncChapters } from './chapter-sync';
 import { flattenHtmlToText } from '../utils/html-text';
 import {
@@ -762,9 +762,12 @@ async function createItemNote(
 	}
 
 	const channelLink = channelNoteLink(plugin, feed, file.path);
-	await plugin.app.fileManager.processFrontMatter(file, (fm: Record<string, unknown>) =>
-		applyItemFrontmatter(fm, item, isEpisode, channelLink),
-	);
+	await plugin.app.fileManager.processFrontMatter(file, (fm: Record<string, unknown>) => {
+		applyItemFrontmatter(fm, item, isEpisode, channelLink);
+		// Only where a table was actually written — the class is what styles.css reaches the table
+		// through, and it says nothing about a note that hasn't got one.
+		if (chapters && chapters.length > 0) ensureChaptersCssClass(fm);
+	});
 
 	// After the frontmatter, never before it: writing the frontmatter is what bumps the modified time
 	// to now, so a stamp applied first would be undone a line later.
