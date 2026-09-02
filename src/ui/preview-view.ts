@@ -223,6 +223,18 @@ const UNLOCKED_END: SwitchEnd = { icon: 'lock-open', tooltip: 'Follow whichever 
 const LOCKED_END: SwitchEnd = { icon: 'lock', tooltip: 'Stay on this note' };
 
 /**
+ * How wide a chapter list's timecode column has to be, in characters.
+ *
+ * The longest timecode is the last chapter's — they ascend — but it is taken off the whole list
+ * rather than off that one, since a hand-edited table is free to be in any order. `ch` is the width
+ * of a digit, so a colon comes in under budget and the column is a shade wider than it needs to be:
+ * the harmless direction, since the alternative is a timecode that doesn't fit its own column.
+ */
+function timecodeWidth(chapters: PodcastChapter[]): number {
+	return chapters.reduce((widest, chapter) => Math.max(widest, formatTimecode(chapter.startSeconds).length), 0);
+}
+
+/**
  * What an internal link inside a rendered body points at.
  *
  * `data-href` is the linktext as written, which is what `openLinkText` and the context menu both
@@ -800,6 +812,12 @@ export class PreviewView extends ItemView {
 		});
 
 		const listEl = paneEl.createDiv({ cls: 'downlink-preview-chapters' });
+		// Every timecode gets the width of the longest one in the list, so they end on one edge and the
+		// link icons before them form a column instead of tracking the width of each row's own time.
+		// Counted off the strings rather than measured: a panel in a background tab isn't laid out, and a
+		// measurement there comes back zero — the same trap the activity list's row height documents.
+		// An hour-long episode is `1:02:04` against another's `3:10`, which is three characters of drift.
+		listEl.style.setProperty('--downlink-chapter-time-width', `${timecodeWidth(chapters)}ch`);
 		this.chapterEls = chapters.map((chapter, index) => this.renderChapter(listEl, chapter, index));
 
 		// The list can land well after playback started — it waits on a disk read, and the panel may
@@ -823,7 +841,7 @@ export class PreviewView extends ItemView {
 		rowEl.createSpan({ cls: 'downlink-preview-chapter-number', text: String(index + 1) });
 		rowEl.createSpan({ cls: 'downlink-preview-chapter-title', text: chapter.title ?? '' });
 
-		if (chapter.url) this.renderChapterLink(rowEl, chapter.url);
+		this.renderChapterLink(rowEl, chapter.url);
 
 		rowEl.createSpan({ cls: 'downlink-preview-chapter-time', text: start });
 
@@ -852,9 +870,18 @@ export class PreviewView extends ItemView {
 	 *
 	 * The click is stopped from reaching the row, which would otherwise seek as well as navigate: one
 	 * gesture doing two unrelated things, one of them silently.
+	 *
+	 * The slot around it is drawn on every row, linked or not. A row is a flex line, so an icon only
+	 * some rows carry sits wherever that row's own content happens to end — a scattering of chain
+	 * glyphs down the list rather than a column, which is what the timecode's own fixed width is
+	 * about too. Reserving the space is what makes it a column; it costs an icon's width on the rows
+	 * with nothing to put in it.
 	 */
-	private renderChapterLink(rowEl: HTMLElement, url: string): void {
-		const anchor = rowEl.createEl('a', {
+	private renderChapterLink(rowEl: HTMLElement, url?: string): void {
+		const slotEl = rowEl.createSpan({ cls: 'downlink-preview-chapter-link-slot' });
+		if (!url) return;
+
+		const anchor = slotEl.createEl('a', {
 			cls: 'downlink-preview-chapter-link',
 			href: url,
 			// The URL as tooltip, as every other external link in the panel carries: a link icon says

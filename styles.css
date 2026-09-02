@@ -1365,10 +1365,24 @@ button.downlink-preview-section-tab {
 	overflow-wrap: anywhere;
 }
 
+/* A column, not a trailing value. The width is the longest timecode in this list, set as a variable
+ * by renderChapters — timecodes run from `0:00` to `1:02:04`, so left to their own widths they end on
+ * a ragged edge and drag the link icons before them along with it. */
 .downlink-preview-chapter-time {
 	flex-shrink: 0;
+	min-width: var(--downlink-chapter-time-width, 0);
+	text-align: right;
 	color: var(--text-muted);
 	font-variant-numeric: tabular-nums;
+}
+
+/* Held on every row, with or without a link in it, so the icons line up as a column — see
+ * renderChapterLink. Sized to the icon it holds rather than to its content, which on most rows is
+ * nothing at all. */
+.downlink-preview-chapter-link-slot {
+	display: inline-flex;
+	flex: 0 0 var(--icon-s);
+	justify-content: center;
 }
 
 /* setIcon sizes its svg off these variables rather than font-size — the same treatment the switch
