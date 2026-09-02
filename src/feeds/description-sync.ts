@@ -95,6 +95,17 @@ export function headedSection(heading: string, body: string | undefined): string
 	return body ? `# ${heading}\n\n${body}\n` : '';
 }
 
+/**
+ * Stacks the sections a note is created with, dropping the empty ones.
+ *
+ * Every section already ends in a newline, so joining on one more leaves a blank line between them —
+ * and dropping the empties is what keeps an episode with no description but with chapters from
+ * opening on a stray gap where its show notes would have been.
+ */
+export function joinSections(...sections: string[]): string {
+	return sections.filter((section) => section.length > 0).join('\n');
+}
+
 /** The full `# Heading` + body block written into a new item note. */
 export function descriptionSection(item: PodcastEpisode | YouTubeVideo, isEpisode: boolean): string {
 	const heading = entryHeading(isEpisode ? 'podcast-episode' : 'youtube-video');
@@ -297,8 +308,13 @@ export async function applyDescriptionUpdates(plugin: DownlinkPlugin, feedId: st
  * Heading offsets come from the metadata cache rather than a hand-rolled scan, because the cache's
  * parse already knows what isn't a heading: a `#` inside frontmatter, a fenced code block, or the
  * raw HTML a podcast description arrives as.
+ *
+ * Exported for chapter-sync.ts, which applies the same kind of update to a different section. The
+ * append-when-missing behavior below is the part worth sharing: both callers are acting on a click
+ * that asked for this content, so a heading the user renamed or removed has to end up with the
+ * content anyway rather than silently dropping it.
  */
-async function replaceSection(
+export async function replaceSection(
 	plugin: DownlinkPlugin,
 	file: TFile,
 	heading: string,

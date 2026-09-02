@@ -8,6 +8,7 @@ import { assignDownlinkId } from '../manifest';
 import {
 	DownlinkFeed,
 	DownlinkManifestEntry,
+	PodcastChapter,
 	PodcastEpisode,
 	PodcastFeedMetadata,
 	YouTubeChannelMetadata,
@@ -33,9 +34,12 @@ import {
 	descriptionSection,
 	escapeYouTubeDescription,
 	headedSection,
+	joinSections,
 	syncShowDescription,
 	trackDescriptionDrift,
 } from './description-sync';
+import { chaptersSection, fetchChapters } from './chapters';
+import { seedChapterHashes, syncChapters } from './chapter-sync';
 import { flattenHtmlToText } from '../utils/html-text';
 import {
 	ensureAlias,
@@ -727,9 +731,14 @@ async function createItemNote(
 	// reached it — which matches publication order for the first batch and never again, so every
 	// episode picked up later sorts below the entire back catalogue. See src/utils/file-times.ts.
 	const publishedAt = isEpisode ? (item as PodcastEpisode).pubDate : (item as YouTubeVideo).publishedAt;
+	// The one field on an episode note that costs a second request: chapters live in a JSON file on
+	// the publisher's server rather than in the feed. Fetched unconditionally here, because there's
+	// nothing yet to compare against; every refresh after this one goes through syncChapters, which
+	// polls the same file and watches for the publisher editing it.
+	const chapters = isEpisode ? await fetchEpisodeChapters(item as PodcastEpisode) : undefined;
 	const file = await vault.create(
 		notePath,
-		descriptionSection(item, isEpisode),
+		joinSections(descriptionSection(item, isEpisode), chapters ? chaptersSection(chapters) : ''),
 		publicationWriteOptions(publishedAt),
 	);
 
@@ -745,6 +754,10 @@ async function createItemNote(
 	if (entry) {
 		trackDescriptionDrift(entry, descriptionBody(item, isEpisode));
 		if (!isEpisode) entry.detailsVersion = VIDEO_DETAILS_VERSION;
+		// Only once the fetch actually landed. An episode whose chapters file was unreachable leaves
+		// both hashes unset, which is what tells the next refresh this note still needs its section
+		// written rather than merely watched for drift.
+		if (chapters) seedChapterHashes(entry, chapters);
 		await plugin.manifestStore.save();
 	}
 
@@ -785,10 +798,35 @@ async function updateItemNoteFrontmatter(
 		}
 	});
 
+	// Before the stamp below and after the frontmatter above, for the same reason the stamp is last:
+	// this can write to the body, and a modified time set before that write would be undone by it.
+	// Mutates the entry; the caller persists the whole feed's worth in one write.
+	if (isEpisode) await syncChapters(plugin, file, entry, item as PodcastEpisode);
+
 	// Re-stamped after the pass above, because a refresh that did rewrite this note's frontmatter
 	// just moved its modified time to now. A refresh that changed nothing wrote nothing, so the time
 	// is still correct and this returns without a write.
 	await stampModifiedTime(plugin, file, isEpisode ? (item as PodcastEpisode).pubDate : (item as YouTubeVideo).publishedAt);
+}
+
+/**
+ * An episode's chapters as they stand right now, or undefined when there are none to fetch or the
+ * fetch is worth retrying.
+ *
+ * Only used at note *creation*, where there's nothing yet to compare against and the answer goes
+ * straight into the body. A refresh of an already-tracked note goes through syncChapters instead,
+ * which polls the same file conditionally and measures it against what the note holds.
+ *
+ * Nothing here throws. Chapters are a second server, reached by following a URL out of the feed, and
+ * failing the refresh that just ingested the episode because that server was down would be a far
+ * worse trade than a note without its chapters table.
+ */
+async function fetchEpisodeChapters(episode: PodcastEpisode): Promise<PodcastChapter[] | undefined> {
+	const url = episode.chapters?.url;
+	if (!url) return undefined;
+
+	const result = await fetchChapters(url);
+	return result.status === 'fetched' ? result.chapters : undefined;
 }
 
 /**
@@ -854,6 +892,12 @@ function applyItemFrontmatter(
 		if (episode.episodeType) fm['episode-type'] = episode.episodeType;
 		if (episode.explicit !== undefined) fm.explicit = episode.explicit;
 		if (episode.imageUrl) fm['image-url'] = episode.imageUrl;
+		// Where the chapters came from, not the chapters themselves — those are a table in the note
+		// body, since a list of five-field objects is exactly what frontmatter can't hold (see the
+		// index-aligned Lists below for what that costs). The URL earns its own key regardless: the
+		// file lives on the publisher's server and can be edited or withdrawn after publication, so
+		// it's what a reader checks the note's table against.
+		if (episode.chapters?.url) fm['chapters-url'] = episode.chapters.url;
 		if (episode.alternateEnclosures.length > 0) {
 			// Index-aligned flat Lists — same reasoning as categories/funding on channel notes
 			// (Obsidian's property type inference doesn't understand arrays of objects). Only

@@ -5,7 +5,9 @@
 
 import { CachedMetadata, TFile } from 'obsidian';
 import DownlinkPlugin from '../main';
-import { DownlinkFeed } from '../types';
+import { DownlinkFeed, PodcastChapter } from '../types';
+import { parseChaptersTable } from '../feeds/chapters';
+import { httpUrl } from '../utils/urls';
 import { CONTENT_KINDS } from './content-kind';
 import {
 	PreviewCardDisplay,
@@ -76,6 +78,11 @@ export function syncNoteToPreview(plugin: DownlinkPlugin, file: TFile): void {
 						sourcePath: file.path,
 						label: 'Show notes',
 					},
+					// Out of the note's own `# Chapters` table, not out of the chapters file the feed
+					// points at: the panel previews the note in front of the user, and a chapter title
+					// they corrected or a row they deleted should read as what the note actually says.
+					// It also means browsing between episodes costs no network at all.
+					chapters: readChapters(plugin, file, cache),
 				},
 			);
 			break;
@@ -468,6 +475,25 @@ function durationText(fm: Record<string, unknown>): string | undefined {
  *  Each medium names it in its own vocabulary, so the reader is told which one to look for. */
 const SHOW_NOTES_HEADING = 'show notes';
 const DESCRIPTION_HEADING = 'description';
+/** The H1 whose section holds an episode's chapters table — see src/feeds/chapters.ts. */
+const CHAPTERS_HEADING = 'chapters';
+
+/**
+ * An episode's chapters, read back out of its note's `# Chapters` table.
+ *
+ * Returns an empty list for a note that has no such section — an episode whose feed carried no
+ * `<podcast:chapters>` element, one ingested before the section existed and not yet refreshed, or
+ * one whose table the user removed. The panel draws no chapters tab in every one of those cases,
+ * which is the same answer for all of them.
+ */
+async function readChapters(
+	plugin: DownlinkPlugin,
+	file: TFile,
+	cache: CachedMetadata | null,
+): Promise<PodcastChapter[]> {
+	const markdown = await readBodySection(plugin, file, cache, CHAPTERS_HEADING);
+	return markdown ? parseChaptersTable(markdown) : [];
+}
 
 /**
  * Reads just the `# Show Notes` section out of an episode note's body.
@@ -623,17 +649,12 @@ function frontmatterList(value: unknown): unknown[] {
  * in a renderer with Node integration — a `javascript:` or `file:` scheme there is a real hazard,
  * not a theoretical one. Anything that doesn't parse, or parses to another scheme, renders no button
  * rather than a button that does something unexpected.
+ *
+ * The rule itself lives in utils/urls.ts, so the chapters parser — which puts publisher-supplied URLs
+ * into hrefs and image sources on this same panel — enforces exactly the same one.
  */
 function externalUrl(value: unknown): string | undefined {
-	const raw = text(value)?.trim();
-	if (!raw) return undefined;
-
-	try {
-		const { protocol } = new URL(raw);
-		return protocol === 'http:' || protocol === 'https:' ? raw : undefined;
-	} catch {
-		return undefined;
-	}
+	return httpUrl(value);
 }
 
 /**

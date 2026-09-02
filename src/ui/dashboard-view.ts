@@ -3,18 +3,27 @@
 // here is read from the in-memory manifest/feed-registry/activity-log (backed by data.json),
 // never by scanning note YAML, so it stays cheap regardless of vault size.
 
-import { ItemView, Notice, TFile, WorkspaceLeaf, debounce, moment, setIcon } from 'obsidian';
+import { ItemView, Menu, Notice, TFile, WorkspaceLeaf, debounce, moment, setIcon } from 'obsidian';
 import DownlinkPlugin from '../main';
 import { addFeed } from '../feeds/add-feed';
 import { refreshFeed } from '../feeds/refresh-feed';
 import { applyDescriptionUpdates, pendingDescriptionUpdates } from '../feeds/description-sync';
+import { applyChapterUpdates, pendingChapterUpdates } from '../feeds/chapter-sync';
 import { getNextRefreshDueAt, refreshAllFeeds } from '../feeds/refresh-scheduler';
 import { FeedSettingsModal } from './feed-settings-modal';
 import { onInternalLinkContextMenu, onLinkClick } from './link-clicks';
 import { createNetworkPickerState, networkChoice, networkChoiceError, renderNetworkPicker } from './network-picker';
+import {
+	createPodcastSearchState,
+	podcastSearchError,
+	podcastSearchFeedUrl,
+	renderPodcastSearch,
+	resetPodcastSearch,
+	suspendPodcastSearch,
+} from './podcast-search';
 import { FEED_ICONS } from './file-explorer';
 import { openPluginSettings } from './plugin-settings';
-import { DownlinkFeed, DownlinkFeedType } from '../types';
+import { DownlinkFeed, DownlinkFeedSort, DownlinkFeedType } from '../types';
 import logoDataUrl from '../../media/logo.png';
 
 export const DOWNLINK_DASHBOARD_VIEW_TYPE = 'downlink-dashboard';
@@ -26,11 +35,44 @@ const FEED_URL_PLACEHOLDERS: Record<DownlinkFeedType, string> = {
 	youtube: 'Channel ID',
 };
 
+/** What the feeds list is showing. 'all' plus one entry per feed type, so a third type would add a
+ *  tab here and nothing else. */
+type FeedFilter = 'all' | DownlinkFeedType;
+
+const FEED_FILTER_TABS: { value: FeedFilter; label: string; empty: string }[] = [
+	{ value: 'all', label: 'All', empty: 'No feeds yet — add one above.' },
+	{ value: 'podcast', label: 'Podcasts', empty: 'No podcasts yet — add one above.' },
+	{ value: 'youtube', label: 'YouTube', empty: 'No YouTube channels yet — add one above.' },
+];
+
+/**
+ * The sort menu, in the order it's offered: name, then date added, then size, each pair running the
+ * obvious direction first. The icon is the button's own face — whichever sort is active is what the
+ * control shows, so the list says how it's ordered without being asked.
+ *
+ * The icon names are Obsidian's bundled Lucide spellings, which predate Lucide's renaming of this
+ * family: `arrow-down-az`, not `arrow-down-a-z`, and `arrow-down-10`/`arrow-down-01` rather than
+ * `arrow-down-1-0`/`arrow-down-0-1`. Verified against the icon map in obsidian.asar — the modern
+ * names are absent from it, and setIcon renders nothing at all for a name it doesn't hold.
+ */
+const FEED_SORT_OPTIONS: { value: DownlinkFeedSort; label: string; icon: string; group: number }[] = [
+	{ value: 'name-asc', label: 'Feed name (A to Z)', icon: 'arrow-down-az', group: 0 },
+	{ value: 'name-desc', label: 'Feed name (Z to A)', icon: 'arrow-down-za', group: 0 },
+	{ value: 'added-desc', label: 'Date added (new to old)', icon: 'calendar-arrow-down', group: 1 },
+	{ value: 'added-asc', label: 'Date added (old to new)', icon: 'calendar-arrow-up', group: 1 },
+	{ value: 'items-desc', label: 'Items ingested (high to low)', icon: 'arrow-down-10', group: 2 },
+	{ value: 'items-asc', label: 'Items ingested (low to high)', icon: 'arrow-down-01', group: 2 },
+];
+
 export class DownlinkDashboardView extends ItemView {
 	private newFeedUrl = '';
 	private newFeedType: DownlinkFeedType = 'podcast';
 	/** Survives the re-render a background refresh causes, like newFeedUrl above. */
 	private readonly networkState = createNetworkPickerState();
+	/** Likewise: a term, its results and the picked show all come back as the user left them. */
+	private readonly searchState = createPodcastSearchState();
+	/** Which feeds the list is showing. On the view rather than in settings — see the tab renderer. */
+	private feedFilter: FeedFilter = 'all';
 	private isSyncingAll = false;
 
 	constructor(leaf: WorkspaceLeaf, private readonly plugin: DownlinkPlugin) {
@@ -57,7 +99,10 @@ export class DownlinkDashboardView extends ItemView {
 		this.registerEvent(this.plugin.events.on('data-changed', scheduleRender));
 	}
 
-	async onClose(): Promise<void> {}
+	async onClose(): Promise<void> {
+		// Same reason as the Add feed modal's: a pending search belongs to a form that's now gone.
+		suspendPodcastSearch(this.searchState);
+	}
 
 	private render(): void {
 		const container = this.contentEl;
@@ -103,12 +148,10 @@ export class DownlinkDashboardView extends ItemView {
 
 		const form = section.createDiv({ cls: 'downlink-add-feed-form' });
 
-		const urlInput = form.createEl('input', { attr: { type: 'text' } });
-		urlInput.value = this.newFeedUrl;
-		urlInput.placeholder = FEED_URL_PLACEHOLDERS[this.newFeedType];
-		urlInput.addEventListener('input', () => {
-			this.newFeedUrl = urlInput.value;
-		});
+		// The field's host, filled by renderSource below: either the Apple Podcasts search or a plain
+		// URL box. It's a wrapper rather than the input itself so the search control can replace what
+		// sits here without the row around it being rebuilt.
+		const sourceEl = form.createDiv({ cls: 'downlink-add-feed-source' });
 
 		const typeSelect = form.createEl('select');
 		typeSelect.createEl('option', { text: 'Podcast (RSS)', attr: { value: 'podcast' } });
@@ -116,12 +159,36 @@ export class DownlinkDashboardView extends ItemView {
 		typeSelect.value = this.newFeedType;
 		typeSelect.addEventListener('change', () => {
 			this.newFeedType = typeSelect.value as DownlinkFeedType;
-			urlInput.placeholder = FEED_URL_PLACEHOLDERS[this.newFeedType];
+			renderSource();
 			renderNetwork();
 		});
 
 		const submitButton = form.createEl('button', { text: 'Add feed', cls: 'mod-cta' });
 		submitButton.addEventListener('click', () => void this.submitAddFeed());
+
+		// Search results go under the whole row, at section width: a list of cover art and two lines
+		// of text has nowhere to go in a field sharing its line with a dropdown and a button.
+		const resultsRow = section.createDiv();
+		const renderSource = () => {
+			sourceEl.empty();
+			resultsRow.empty();
+
+			if (this.isSearching()) {
+				renderPodcastSearch(this.plugin, { inputEl: sourceEl, resultsEl: resultsRow }, this.searchState);
+				return;
+			}
+
+			// Anything the search had scheduled belongs to a field that's no longer on screen.
+			suspendPodcastSearch(this.searchState);
+			const urlInput = sourceEl.createEl('input', {
+				attr: { type: 'text', placeholder: FEED_URL_PLACEHOLDERS[this.newFeedType] },
+			});
+			urlInput.value = this.newFeedUrl;
+			urlInput.addEventListener('input', () => {
+				this.newFeedUrl = urlInput.value;
+			});
+		};
+		renderSource();
 
 		// Below the row rather than in it: the picker grows as it's used, and a control that changes
 		// height would otherwise reflow the URL field and the button around it. Networks are a podcast
@@ -135,8 +202,27 @@ export class DownlinkDashboardView extends ItemView {
 		renderNetwork();
 	}
 
+	/** Whether the source field is the podcast search rather than a URL box — podcasts only, and
+	 *  only while the user hasn't turned searching off in Advanced settings. */
+	private isSearching(): boolean {
+		return this.newFeedType === 'podcast' && this.plugin.settings.searchApplePodcasts;
+	}
+
+	private resetSearchState(): void {
+		resetPodcastSearch(this.searchState);
+	}
+
 	private async submitAddFeed(): Promise<void> {
-		const feedUrl = this.newFeedUrl.trim();
+		const searching = this.isSearching();
+		if (searching) {
+			const searchError = podcastSearchError(this.searchState);
+			if (searchError) {
+				new Notice(`Downlink: ${searchError}`);
+				return;
+			}
+		}
+
+		const feedUrl = searching ? podcastSearchFeedUrl(this.searchState) : this.newFeedUrl.trim();
 		if (!feedUrl) {
 			new Notice('Downlink: enter a feed URL.');
 			return;
@@ -157,7 +243,10 @@ export class DownlinkDashboardView extends ItemView {
 				network: choice?.network,
 				networkIsNew: choice?.networkIsNew,
 			});
+			// Emptied so the form is ready for the next feed rather than still showing the one just
+			// added. The registry change re-renders the view, which repaints from this cleared state.
 			this.newFeedUrl = '';
+			this.resetSearchState();
 		} catch (error) {
 			new Notice(`Downlink: failed to add feed — ${error instanceof Error ? error.message : String(error)}`);
 		}
@@ -169,26 +258,183 @@ export class DownlinkDashboardView extends ItemView {
 		header.createEl('h3', { text: 'Feeds' });
 
 		const feeds = this.plugin.feedRegistry.unique();
+		// One pass over the manifest for every feed's total, rather than a scan of it per row: the
+		// sort needs all of them up front anyway, and a vault of a few thousand items would otherwise
+		// be walked once per feed on every re-render.
+		const itemCounts = this.itemCountsByFeedUrl();
+
+		// A tab bar over an empty list is three ways to see nothing, and the same goes for a sort
+		// control with nothing to order. Both appear with the first feed.
+		if (feeds.length > 0) this.renderFeedFilterTabs(header);
+
+		const actions = header.createDiv({ cls: 'downlink-section-header-actions' });
 		if (feeds.length > 0) {
-			const syncButton = this.renderIconButton(header, 'refresh-cw', 'Refresh all feeds', () =>
+			const syncButton = this.renderIconButton(actions, 'refresh-cw', 'Refresh all feeds', () =>
 				void this.syncAllFeeds(),
 			);
 			if (this.isSyncingAll) {
 				syncButton.disabled = true;
 				syncButton.addClass('downlink-syncing');
 			}
+			this.renderFeedSortButton(actions);
 		}
-		this.renderIconButton(header, 'settings', 'Downlink settings', () => openPluginSettings(this.app, this.plugin.manifest.id));
+		this.renderIconButton(actions, 'settings', 'Downlink settings', () => openPluginSettings(this.app, this.plugin.manifest.id));
 
 		if (feeds.length === 0) {
 			section.createDiv({ cls: 'downlink-empty-state', text: 'No feeds yet — add one above.' });
 			return;
 		}
 
-		const list = section.createDiv({ cls: 'downlink-feed-list' });
-		for (const feed of feeds) {
-			this.renderFeedRow(list, feed);
+		const shown = this.sortFeeds(
+			feeds.filter((feed) => this.feedFilter === 'all' || feed.type === this.feedFilter),
+			itemCounts,
+		);
+
+		if (shown.length === 0) {
+			// Worded for the tab rather than a generic "nothing here": the list is empty because of a
+			// choice the user just made, and naming what's missing is what points at the way back.
+			const tab = FEED_FILTER_TABS.find((option) => option.value === this.feedFilter);
+			section.createDiv({ cls: 'downlink-empty-state', text: tab?.empty ?? 'No feeds yet — add one above.' });
+			return;
 		}
+
+		const list = section.createDiv({ cls: 'downlink-feed-list' });
+		for (const feed of shown) {
+			this.renderFeedRow(list, feed, itemCounts.get(feed.feedUrl) ?? 0);
+		}
+	}
+
+	/** Tracked items per feed, keyed by feed URL — the same count the rows show, and what the
+	 *  "Items ingested" sorts order on. */
+	private itemCountsByFeedUrl(): Map<string, number> {
+		const counts = new Map<string, number>();
+		for (const entry of Object.values(this.plugin.manifestStore.toJSON())) {
+			if (!TRACKED_ITEM_TYPES.has(entry.contentType)) continue;
+			counts.set(entry.feedUrl, (counts.get(entry.feedUrl) ?? 0) + 1);
+		}
+		return counts;
+	}
+
+	/**
+	 * All / Podcasts / YouTube, shaped after the Preview panel's section tabs — same type, same case,
+	 * same accent underline on the one you're in, because they're the same gesture in two places.
+	 * They're not the same class: Preview's tabs carry the sticky positioning and the rule dividing
+	 * its fixed panel from its scrolling prose, which are facts about that panel and not about tabs.
+	 *
+	 * The choice lives on the view, so it's forgotten when the dashboard closes — see
+	 * DownlinkSettings.feedSort for why the sort beside it is the opposite.
+	 */
+	private renderFeedFilterTabs(header: HTMLElement): void {
+		const tabsEl = header.createDiv({ cls: 'downlink-dashboard-tabs', attr: { role: 'tablist' } });
+
+		for (const tab of FEED_FILTER_TABS) {
+			const active = this.feedFilter === tab.value;
+			const tabEl = tabsEl.createEl('button', {
+				cls: 'downlink-dashboard-tab',
+				text: tab.label,
+				attr: { type: 'button', role: 'tab', 'aria-selected': String(active) },
+			});
+			tabEl.toggleClass('is-active', active);
+			tabEl.addEventListener('click', () => {
+				if (this.feedFilter === tab.value) return;
+				this.feedFilter = tab.value;
+				this.render();
+			});
+		}
+	}
+
+	/**
+	 * The sort control: a button wearing the active sort's own icon, opening the list of the rest.
+	 *
+	 * A menu rather than a row of buttons because there are six of them and only one is true at a
+	 * time — and because it's the gesture Obsidian's own file explorer uses for exactly this, down to
+	 * the checkmark on the current choice.
+	 */
+	private renderFeedSortButton(actions: HTMLElement): void {
+		const current = this.currentSort();
+		this.renderIconButton(actions, current.icon, `Sort feeds: ${current.label}`, (event) => {
+			const menu = new Menu();
+			let group = FEED_SORT_OPTIONS[0]?.group;
+			for (const option of FEED_SORT_OPTIONS) {
+				// Separators between name / date / size, so six items read as three questions.
+				if (option.group !== group) menu.addSeparator();
+				group = option.group;
+				menu.addItem((item) =>
+					item
+						.setTitle(option.label)
+						.setIcon(option.icon)
+						.setChecked(option.value === this.plugin.settings.feedSort)
+						.onClick(() => void this.setFeedSort(option.value)),
+				);
+			}
+			menu.showAtMouseEvent(event);
+		});
+	}
+
+	private currentSort(): { value: DownlinkFeedSort; label: string; icon: string } {
+		const active = FEED_SORT_OPTIONS.find((option) => option.value === this.plugin.settings.feedSort);
+		// A data.json carrying a sort this build doesn't have (an older/newer version, a hand edit)
+		// falls back to the default rather than leaving the button with no icon at all.
+		return active ?? FEED_SORT_OPTIONS[0] ?? { value: 'name-asc', label: 'Feed name (A to Z)', icon: 'arrow-down-az' };
+	}
+
+	private async setFeedSort(sort: DownlinkFeedSort): Promise<void> {
+		if (this.plugin.settings.feedSort === sort) return;
+		this.plugin.settings.feedSort = sort;
+		// saveSettings fires 'data-changed', which re-renders this view — so the list reorders itself
+		// and nothing here has to call render().
+		await this.plugin.saveSettings();
+	}
+
+	/**
+	 * The feeds in the order the user asked for.
+	 *
+	 * Name is the tiebreak under every other sort, so feeds that match on a date or a count come out
+	 * in a stable, readable order rather than in whatever order the registry object happens to
+	 * enumerate. A feed with no `addedAt` — one subscribed before Downlink recorded it, and which the
+	 * backfill couldn't date — sorts **last in both directions**: an unknown date isn't an old one,
+	 * and putting it at the top of "oldest first" would be an answer Downlink doesn't have.
+	 */
+	private sortFeeds(feeds: DownlinkFeed[], itemCounts: Map<string, number>): DownlinkFeed[] {
+		const byName = (a: DownlinkFeed, b: DownlinkFeed) =>
+			a.title.localeCompare(b.title, undefined, { numeric: true, sensitivity: 'base' });
+
+		const byAdded = (a: DownlinkFeed, b: DownlinkFeed, newestFirst: boolean) => {
+			if (!a.addedAt || !b.addedAt) {
+				if (a.addedAt === b.addedAt) return byName(a, b);
+				return a.addedAt ? -1 : 1;
+			}
+			const difference = a.addedAt.localeCompare(b.addedAt);
+			if (difference === 0) return byName(a, b);
+			return newestFirst ? -difference : difference;
+		};
+
+		const byItems = (a: DownlinkFeed, b: DownlinkFeed, highestFirst: boolean) => {
+			const difference = (itemCounts.get(a.feedUrl) ?? 0) - (itemCounts.get(b.feedUrl) ?? 0);
+			if (difference === 0) return byName(a, b);
+			return highestFirst ? -difference : difference;
+		};
+
+		const sort = this.currentSort().value;
+
+		// A copy: `unique()` hands back a fresh array, but sorting a caller's array in place is the
+		// kind of thing that stops being true the day someone changes what it returns.
+		return [...feeds].sort((a, b) => {
+			switch (sort) {
+				case 'name-desc':
+					return byName(b, a);
+				case 'added-desc':
+					return byAdded(a, b, true);
+				case 'added-asc':
+					return byAdded(a, b, false);
+				case 'items-desc':
+					return byItems(a, b, true);
+				case 'items-asc':
+					return byItems(a, b, false);
+				default:
+					return byName(a, b);
+			}
+		});
 	}
 
 	/** The pass itself is refreshAllFeeds, shared with the "Refresh all feeds" command so the
@@ -208,7 +454,9 @@ export class DownlinkDashboardView extends ItemView {
 		}
 	}
 
-	private renderFeedRow(list: HTMLElement, feed: DownlinkFeed): void {
+	/** `itemCount` is passed in rather than counted here: the list computes every feed's total in one
+	 *  pass, because the sort needs them all before the first row is drawn. */
+	private renderFeedRow(list: HTMLElement, feed: DownlinkFeed, itemCount: number): void {
 		const row = list.createDiv({ cls: 'downlink-feed-row' });
 
 		const icon = row.createSpan({ cls: 'downlink-feed-row-icon' });
@@ -216,10 +464,6 @@ export class DownlinkDashboardView extends ItemView {
 
 		const info = row.createDiv({ cls: 'downlink-feed-row-info' });
 		this.renderChannelNoteLink(info, feed);
-
-		const itemCount = this.plugin.manifestStore
-			.getByFeedUrl(feed.feedUrl)
-			.filter((entry) => TRACKED_ITEM_TYPES.has(entry.contentType)).length;
 
 		const meta = info.createDiv({ cls: 'downlink-feed-row-meta' });
 		meta.createSpan({ text: `${itemCount} item${itemCount === 1 ? '' : 's'}` });
@@ -238,6 +482,7 @@ export class DownlinkDashboardView extends ItemView {
 
 		const actions = row.createDiv({ cls: 'downlink-feed-row-actions' });
 		this.renderDescriptionUpdateButton(actions, feed);
+		this.renderChapterUpdateButton(actions, feed);
 		this.renderIconButton(actions, 'refresh-cw', 'Refresh feed', () => void refreshFeed(this.plugin, feed.feedId));
 		this.renderIconButton(actions, 'settings', 'Feed settings', () =>
 			new FeedSettingsModal(this.app, this.plugin, feed.feedId).open(),
@@ -283,7 +528,52 @@ export class DownlinkDashboardView extends ItemView {
 		});
 	}
 
-	private renderIconButton(container: HTMLElement, icon: string, label: string, onClick: () => void): HTMLButtonElement {
+	/**
+	 * Offers to pull in chapters the publisher has edited since these notes were written.
+	 *
+	 * A separate button from the description one beside it, not a combined "update everything": these
+	 * are two different pieces of a note, a user may well want one and not the other, and a single
+	 * count would say nothing about which. Both stay hidden until there's something pending, so a feed
+	 * with nothing outstanding still shows a clean row.
+	 *
+	 * A publisher editing chapters after publication is the thing the JSON format exists to allow — a
+	 * chapter added a day after release, a title corrected, a start time nudged — so unlike a
+	 * rewritten description this is usually a straightforward improvement. It still waits for a click:
+	 * the table is in the note body, which the user is free to have corrected themselves, and
+	 * Downlink doesn't overwrite that on a schedule.
+	 */
+	private renderChapterUpdateButton(container: HTMLElement, feed: DownlinkFeed): void {
+		const pending = pendingChapterUpdates(this.plugin, feed).length;
+		if (pending === 0) return;
+
+		const label = `Update chapters (${pending})`;
+		const button = container.createEl('button', {
+			cls: 'downlink-feed-row-update',
+			text: label,
+			attr: { 'aria-label': `${label} — replaces the chapters table from the source` },
+		});
+
+		button.addEventListener('click', () => {
+			button.disabled = true;
+			void applyChapterUpdates(this.plugin, feed.feedId).then((updated) => {
+				new Notice(
+					updated > 0
+						? `Downlink: updated chapters on ${updated} episode${updated === 1 ? '' : 's'}.`
+						: 'Downlink: nothing to update — those episodes may have aged out of the feed.',
+				);
+				this.render();
+			});
+		});
+	}
+
+	/** The handler takes the event because one of these opens a menu, which has to be positioned at
+	 *  the pointer; every other call site ignores it. */
+	private renderIconButton(
+		container: HTMLElement,
+		icon: string,
+		label: string,
+		onClick: (event: MouseEvent) => void,
+	): HTMLButtonElement {
 		const button = container.createEl('button', { cls: 'clickable-icon', attr: { 'aria-label': label } });
 		setIcon(button, icon);
 		button.addEventListener('click', onClick);

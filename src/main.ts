@@ -17,6 +17,7 @@ import { DownlinkFeedRegistry } from './feeds/feed-registry';
 import { DownlinkActivityLog } from './feeds/activity-log';
 import { refreshAllFeeds, refreshDueFeeds, SCHEDULER_TICK_MINUTES } from './feeds/refresh-scheduler';
 import { migrateChannelNotesIntoFeedFolders } from './feeds/migrate-folder-notes';
+import { backfillFeedAddedDates } from './feeds/backfill-added-dates';
 import { syncNoteDates } from './feeds/note-dates';
 
 interface DownlinkData {
@@ -133,6 +134,10 @@ export default class DownlinkPlugin extends Plugin {
 				if (data.legacyChannelNotesFolder) {
 					await migrateChannelNotesIntoFeedFolders(this, data.legacyChannelNotesFolder);
 				}
+				// After the migration, since it reads the feed folders the migration may have just
+				// filled in, and before the refresh, so the dashboard's "Date added" sort is right
+				// the first time it's drawn rather than after the next startup.
+				await backfillFeedAddedDates(this);
 				await refreshDueFeeds(this);
 			})();
 			this.closeLegacyPlayerLeaves();

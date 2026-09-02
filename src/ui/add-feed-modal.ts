@@ -2,6 +2,13 @@ import { App, Modal, Notice, Setting } from 'obsidian';
 import DownlinkPlugin from '../main';
 import { addFeed } from '../feeds/add-feed';
 import { createNetworkPickerState, networkChoice, networkChoiceError, renderNetworkPicker } from './network-picker';
+import {
+	createPodcastSearchState,
+	podcastSearchError,
+	podcastSearchFeedUrl,
+	renderPodcastSearch,
+	suspendPodcastSearch,
+} from './podcast-search';
 import { DownlinkFeedType } from '../types';
 
 const FEED_URL_PLACEHOLDERS: Record<DownlinkFeedType, string> = {
@@ -12,9 +19,11 @@ const FEED_URL_PLACEHOLDERS: Record<DownlinkFeedType, string> = {
 export class AddFeedModal extends Modal {
 	private feedUrl = '';
 	private type: DownlinkFeedType = 'podcast';
-	private urlSetting?: Setting;
+	private sourceSetting?: Setting;
+	private sourceResultsEl?: HTMLElement;
 	private networkSetting?: Setting;
 	private readonly networkState = createNetworkPickerState();
+	private readonly searchState = createPodcastSearchState();
 
 	constructor(app: App, private readonly plugin: DownlinkPlugin) {
 		super(app);
@@ -24,13 +33,17 @@ export class AddFeedModal extends Modal {
 		const { contentEl } = this;
 		contentEl.createEl('h2', { text: 'Add new feed' });
 
-		this.urlSetting = new Setting(contentEl)
-			.setName('Feed URL')
-			.addText((text) =>
-				text.setPlaceholder(FEED_URL_PLACEHOLDERS[this.type]).onChange((value) => {
-					this.feedUrl = value;
-				}),
-			);
+		// Its own container, rebuilt when the feed type changes: a podcast is found by searching for
+		// it, while a YouTube channel is identified by an ID or URL the user already has in hand.
+		this.sourceSetting = new Setting(contentEl).setClass('downlink-source-setting');
+		// Outside the Setting's control column so results get the dialog's full width — a row of
+		// cover art and two lines of text doesn't fit in the narrow right-hand column.
+		this.sourceResultsEl = contentEl.createDiv();
+		this.renderSourceSetting();
+		// A dialog opens on the question it's asking. Only here, not in renderSourceSetting: that
+		// runs again on every feed-type change, where pulling focus off the dropdown the user just
+		// used would be taking the cursor somewhere they didn't put it.
+		this.sourceSetting.controlEl.querySelector('input')?.focus();
 
 		new Setting(contentEl)
 			.setName('Feed type')
@@ -41,7 +54,7 @@ export class AddFeedModal extends Modal {
 					.setValue(this.type)
 					.onChange((value) => {
 						this.type = value as DownlinkFeedType;
-						this.urlSetting?.controlEl.querySelector('input')?.setAttribute('placeholder', FEED_URL_PLACEHOLDERS[this.type]);
+						this.renderSourceSetting();
 						this.renderNetworkSetting();
 					}),
 			);
@@ -65,7 +78,42 @@ export class AddFeedModal extends Modal {
 	}
 
 	onClose(): void {
+		// A debounce still pending when the dialog goes would search on behalf of a form that no
+		// longer exists, and repaint elements that have just been emptied.
+		suspendPodcastSearch(this.searchState);
 		this.contentEl.empty();
+	}
+
+	/**
+	 * The "what am I adding?" row: an Apple Podcasts search for podcasts, a plain URL/ID field
+	 * otherwise — for YouTube, and for a user who has turned searching off.
+	 */
+	private renderSourceSetting(): void {
+		const setting = this.sourceSetting;
+		const resultsEl = this.sourceResultsEl;
+		if (!setting || !resultsEl) return;
+
+		setting.controlEl.empty();
+		resultsEl.empty();
+
+		if (this.isSearching()) {
+			setting.setName('Podcast').setDesc('Search by name, or paste a feed URL.');
+			renderPodcastSearch(this.plugin, { inputEl: setting.controlEl, resultsEl }, this.searchState);
+			return;
+		}
+
+		// Anything the search had scheduled belongs to a field that's no longer on screen.
+		suspendPodcastSearch(this.searchState);
+		setting.setName('Feed URL').setDesc('');
+		// A raw input rather than Setting.addText: this row is rebuilt every time the feed type
+		// changes, and addText would stack a component per rebuild behind the emptied control.
+		const input = setting.controlEl.createEl('input', {
+			attr: { type: 'text', placeholder: FEED_URL_PLACEHOLDERS[this.type] },
+		});
+		input.value = this.feedUrl;
+		input.addEventListener('input', () => {
+			this.feedUrl = input.value;
+		});
 	}
 
 	/** Shown for podcasts only, and rebuilt whenever the feed type changes. */
@@ -80,8 +128,21 @@ export class AddFeedModal extends Modal {
 		renderNetworkPicker(this.plugin, setting.controlEl, this.networkState);
 	}
 
+	private isSearching(): boolean {
+		return this.type === 'podcast' && this.plugin.settings.searchApplePodcasts;
+	}
+
 	private async submit(): Promise<void> {
-		const feedUrl = this.feedUrl.trim();
+		const searching = this.isSearching();
+		if (searching) {
+			const searchError = podcastSearchError(this.searchState);
+			if (searchError) {
+				new Notice(`Downlink: ${searchError}`);
+				return;
+			}
+		}
+
+		const feedUrl = searching ? podcastSearchFeedUrl(this.searchState) : this.feedUrl.trim();
 		if (!feedUrl) {
 			new Notice('Downlink: enter a feed URL.');
 			return;

@@ -57,6 +57,14 @@ export type SkipDirection = keyof SkipIntervals;
 export interface MediaPlayerOptions {
 	/** Called when HLS playback fails and playback falls back to a standard source (or gives up). */
 	onFallback?: (reason: string) => void;
+	/**
+	 * Where the playhead is, whenever it moves — for a surface outside the transport that tracks it.
+	 *
+	 * The chapter list is the one that does: which chapter is playing, and which artwork the stage is
+	 * showing, are both a function of the position. Fired from the same place the transport's own
+	 * readout is, so the two can't disagree about the second they're on.
+	 */
+	onTimeUpdate?: (seconds: number) => void;
 	skipIntervals: () => SkipIntervals;
 	/**
 	 * Persists a new interval chosen from a jump button's own menu.
@@ -439,15 +447,27 @@ export class MediaPlayer {
 		else mediaEl.pause();
 	}
 
-	/** Jumps by `delta` seconds, clamped to the episode. A stream whose duration isn't known yet has
-	 *  no end to clamp against, so only the floor applies. */
+	/** Jumps by `delta` seconds, clamped to the episode. */
 	private skip(delta: number): void {
+		if (this.mediaEl) this.seekTo(this.mediaEl.currentTime + delta);
+	}
+
+	/**
+	 * Moves the playhead to an absolute position, clamped to the episode. A stream whose duration
+	 * isn't known yet has no end to clamp against, so only the floor applies.
+	 *
+	 * Public because the transport isn't the only thing that seeks: a chapter list is a set of
+	 * positions, and clicking one is the whole reason to have it. Safe before the media has loaded —
+	 * the element holds the value as its default playback start position and honors it once metadata
+	 * arrives, so a chapter clicked the instant a panel opens still lands.
+	 */
+	seekTo(seconds: number): void {
 		const mediaEl = this.mediaEl;
 		if (!mediaEl) return;
 
 		const duration = mediaEl.duration;
 		const end = Number.isFinite(duration) && duration > 0 ? duration : Number.POSITIVE_INFINITY;
-		mediaEl.currentTime = Math.min(Math.max(mediaEl.currentTime + delta, 0), end);
+		mediaEl.currentTime = Math.min(Math.max(seconds, 0), end);
 	}
 
 	private showSpeedMenu(evt: MouseEvent): void {
@@ -674,6 +694,7 @@ export class MediaPlayer {
 		const position = this.mediaEl?.currentTime ?? 0;
 		if (!this.scrubbing) this.scrubberEl.value = String(position);
 		this.renderTimes(position);
+		this.options.onTimeUpdate?.(position);
 	}
 
 	/**
@@ -776,7 +797,9 @@ export class MediaPlayer {
 		this.mount({ ...source.fallback, kind: source.kind, isHls: false }, failedAt, this.isPlaying());
 	}
 
-	private position(): number {
+	/** Where the playhead is. Public alongside seekTo, so a chapter list rendered mid-episode can work
+	 *  out which chapter is playing rather than waiting for the next timeupdate to tell it. */
+	position(): number {
 		return this.mediaEl?.currentTime ?? 0;
 	}
 

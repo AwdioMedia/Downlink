@@ -29,7 +29,29 @@ export interface PodcastTranscript {
 
 export interface PodcastChapters {
 	url: string;
-	type: string;
+	/** The chapters file's mime type, `application/json+chapters` per the spec. Optional here though
+	 *  the tag declares it required: plenty of feeds ship the `url` alone, and refusing those would
+	 *  throw the chapters away over an attribute nothing downstream reads. */
+	type?: string;
+}
+
+/**
+ * One entry from an episode's Podcasting 2.0 chapters JSON file — the file `<podcast:chapters>`
+ * points at, fetched separately from the feed itself.
+ *
+ * A deliberate subset of that format. `endTime` is redundant with the next chapter's start, and
+ * `location`, `toc` and `value` have nowhere to go in the five-column table a person reads. See
+ * src/feeds/chapters.ts.
+ */
+export interface PodcastChapter {
+	/** Seconds from the start of the episode, keeping the format's float precision. */
+	startSeconds: number;
+	/** Absent for a "silent" marker — a chapter that exists only to change the artwork. */
+	title?: string;
+	/** A web page related to this chapter's topic. http(s) only, for httpUrl's reason. */
+	url?: string;
+	/** Chapter art, shown on the Preview stage while this chapter is playing. http(s) only. */
+	imageUrl?: string;
 }
 
 export interface PodcastCategory {
@@ -229,6 +251,23 @@ export interface DownlinkManifestEntry {
 	/** `YYYY-MM-DD` for every observed change, oldest first. The note's frontmatter surfaces only the
 	 *  count and the latest; the full cadence lives here. */
 	descriptionChanges?: string[];
+	// Chapter drift tracking — the same two-hash mechanism as the descriptions above, and for the same
+	// reason. A Podcasting 2.0 chapters file is a *separate* file from the audio, which is the whole
+	// point of the format: a publisher can add chapters the day after release, or fix a typo in one,
+	// long after the episode is out. See src/feeds/chapter-sync.ts.
+	/** Hash of the chapters the note *body* holds. Only moves when the body does: when the section is
+	 *  first written, or when the user applies a pending update. */
+	chaptersHash?: string;
+	/** Hash of the chapters the *source* last published. Moves whenever the publisher edits the file.
+	 *  Divergence from chaptersHash is exactly "this note has a pending chapters update". */
+	sourceChaptersHash?: string;
+	/** The chapters file's `ETag`, when it sent one. Replayed as `If-None-Match` so an unchanged file
+	 *  answers with a bodiless 304 — polling a publisher's server every refresh cycle is worth being
+	 *  polite about. Purely an optimization: the hash above is what actually decides. */
+	chaptersEtag?: string;
+	/** The chapters file's `Last-Modified`, replayed as `If-Modified-Since` for servers that send one
+	 *  but no ETag. */
+	chaptersModifiedAt?: string;
 }
 
 /** Keyed by downlinkId. */
@@ -238,6 +277,14 @@ export type DownlinkManifest = Record<string, DownlinkManifestEntry>;
 // and the channel-level note inside it — see src/feeds/folder-note.ts.
 
 export type DownlinkFeedType = 'podcast' | 'youtube';
+
+/**
+ * How the dashboard's feeds list is ordered. Named `<field>-<direction>` so a value reads as what it
+ * does; the labels and icons that go with each live in src/ui/dashboard-view.ts, which owns the
+ * control. Persisted in settings — see DownlinkSettings.feedSort for why this one sticks and the
+ * tab filter beside it doesn't.
+ */
+export type DownlinkFeedSort = 'name-asc' | 'name-desc' | 'added-desc' | 'added-asc' | 'items-desc' | 'items-asc';
 
 export interface DownlinkFeed {
 	/** UUID, this feed's key in DownlinkFeedRegistryData. */
@@ -251,6 +298,19 @@ export interface DownlinkFeed {
 	/** Vault-relative folder holding this feed's item-level (episode/video) notes, and its channel
 	 *  note as `index.md`. */
 	episodeFolderPath: string;
+	/**
+	 * ISO timestamp of when the user subscribed — what the dashboard's "Date added" sort orders on.
+	 *
+	 * Recorded here rather than read off the vault because the vault can't answer it: a channel
+	 * note's creation time is stamped with the *show's* publication date by the note-dates pass, and
+	 * a feed folder's is whatever the filesystem and the user's sync client last agreed on. This is
+	 * Downlink's own bookkeeping about its own action, so it lives in Downlink's own record.
+	 *
+	 * Optional because feeds registered before it existed have none. Those are backfilled once, from
+	 * evidence, by src/feeds/backfill-added-dates.ts — and anything left over sorts last rather than
+	 * being given an invented date.
+	 */
+	addedAt?: string;
 	lastRefreshedAt?: string;
 	lastRefreshError?: string;
 	/** Minutes between automatic refreshes. Falls back to DownlinkSettings.refreshIntervalMinutes

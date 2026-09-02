@@ -68,15 +68,32 @@ subscribe has to stay resumable, since forty feeds is forty chances for one to f
 
 ## Ingestion and metadata
 
-### Chapters and transcripts
+### Transcripts
 
-`<podcast:chapters>` and `<podcast:transcript>` are already parsed and stored on episode notes as
-URLs. The remaining work is fetching their contents and writing them into the note body under their
-own H1 sections, the way the description is written under `# Show Notes` at creation — written once,
-never rewritten, per the Note Content Safety rules in `CLAUDE.md`.
+`<podcast:chapters>` has landed: the JSON file is written into the note body as a `# Chapters` table,
+read back out of that table by the Preview panel's chapters tab, and re-polled on every refresh so a
+publisher editing it after publication surfaces as an "Update chapters" button. See the Chapters
+section of `CLAUDE.md`.
 
-Chapter support is via `<podcast:chapters>` only. Embedded ID3 chapters and chapter artwork are
-out of scope.
+`<podcast:transcript>` is parsed and stored on episode notes as a URL, and is the same shape of
+problem one step harder. What's left is fetching the file and writing it into the note body under
+its own H1 — never rewritten without a click, per the Note Content Safety rules in `CLAUDE.md` — and
+the chapters work has already built most of the surface it needs: the two-hash drift mechanism in
+`chapter-sync.ts` (which is itself `description-sync.ts` applied to a second kind of section, so a
+third would be a well-worn path), the conditional-poll and backfill-on-refresh paths with their
+window limit, and the Preview panel's tabbed sections, which were built to take a third tab and
+highlight it the same way.
+
+**What's different, and why it isn't just a copy:** a transcript is not a table. The tag is
+repeatable and carries a `language`, so an episode can publish several and something has to choose
+between them. The formats are several and unequal — SRT and WebVTT are timed and speaker-attributed,
+`text/html` and `text/plain` are neither — so unlike chapters there's no one shape every source
+parses into. And they're long: a full hour of dialogue in a note body is a different proposition
+from twelve table rows, both for the file and for the Preview panel, which would want the transcript
+to follow the playhead rather than sit there as prose.
+
+Chapter support is via `<podcast:chapters>` only. Embedded ID3 chapters and chapter artwork are out
+of scope — reading those means downloading and demuxing the audio file itself.
 
 ### A YouTube channel's description in the note body
 
@@ -96,8 +113,20 @@ note's arrangement has proven itself across a few feeds.
 
 ### Podcast Index API
 
-Search and discovery — finding a show by name instead of needing its feed URL. Users supply their
-own API key, stored in Obsidian's keychain exactly as the YouTube key is (never in `data.json`).
+The second search source. Finding a show by name rather than by its feed URL is built and shipped —
+against Apple's public directory, which needs no key and is therefore the one every user gets by
+default (`src/feeds/apple-podcasts.ts`). What Apple hands back is thin: a title, an author, cover
+art, a genre, an episode count.
+
+The Podcast Index is what makes that search better rather than what makes it exist — it carries the
+Podcasting 2.0 tags Downlink already parses (funding, locked, GUID, alternate enclosures), so results
+could say what a show actually supports before it's added. Users supply their own API key, stored in
+Obsidian's keychain exactly as the YouTube key is (never in `data.json`).
+
+The picker is already shaped for it: `PodcastSearchState` holds results as a source-agnostic list of
+`{feedUrl, title, author, artwork…}`, so a second backend is a different `searchApplePodcasts` and a
+rule for which one to ask — not a second control. Whatever the source, only the feed URL survives the
+pick: notes are built from the publisher's own XML, never from what a directory says about a show.
 
 ### Created dates on mobile
 

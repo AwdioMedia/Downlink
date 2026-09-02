@@ -1148,15 +1148,21 @@ a.downlink-preview-card:hover {
 }
 
 /* An episode's show-notes section: the `# Show Notes` body of the note, run through
- * MarkdownRenderer (see preview-view.ts's renderShowNotes).
+ * MarkdownRenderer (see preview-view.ts's renderNotes).
  *
  * Collapsed with max-height rather than the -webkit-line-clamp used for channel descriptions above:
  * line-clamp only works on a single text run, and rendered notes are a tree of block children
  * (paragraphs, link lists, credits, sometimes an image), which it clamps unreliably or not at all. */
 /* No margin-top: the panel's own flex gap already separates this band from the details above it, and
  * stacking a margin on top of that gap just reintroduces dead space. The rule that divides the two
- * belongs to the heading below rather than to this box — see .downlink-preview-show-notes-label. */
+ * belongs to the heading above rather than to this box — see .downlink-preview-section-tabs. */
 .downlink-preview-show-notes {
+	display: flex;
+	flex-direction: column;
+}
+
+/* The band the note's own sections live in — show notes, chapters, and whatever comes next. */
+.downlink-preview-sections {
 	display: flex;
 	flex-direction: column;
 }
@@ -1169,19 +1175,64 @@ a.downlink-preview-card:hover {
  *
  * The divider rides on this element rather than on the section around it, which is the whole reason it
  * survives a scroll: a border on the section is part of a box that scrolls away, and the rule marking
- * where the fixed panel ends and the scrolling prose begins is exactly the rule that has to stay put. */
-.downlink-preview-show-notes-label {
+ * where the fixed panel ends and the scrolling prose begins is exactly the rule that has to stay put.
+ *
+ * It holds one label when the note has one section and a row of tabs when it has more, so both sit in
+ * the same place, at the same size, and the panel doesn't shift as you move between episodes that
+ * publish chapters and ones that don't. */
+.downlink-preview-section-tabs {
 	position: sticky;
 	top: 0;
 	z-index: 1;
+	display: flex;
+	/* Wraps rather than overflows: the pane's floor is 180px and a third tab is already on the
+	 * roadmap, so the row has to have somewhere to go. A tab on a second line is lower down; a tab
+	 * past the right edge is gone. */
+	flex-wrap: wrap;
+	gap: var(--size-4-1) var(--size-4-3);
 	background-color: var(--background-secondary);
 	border-top: 1px solid var(--background-modifier-border);
 	padding-top: var(--size-4-2);
 	padding-bottom: var(--size-4-1);
+}
+
+/* The label and the tabs are the same text: a tab bar that restyled the heading would make the two
+ * layouts read as two different panels. */
+.downlink-preview-section-label,
+.downlink-preview-section-tab {
 	color: var(--text-faint);
 	font-size: var(--font-ui-smaller);
 	text-transform: uppercase;
 	letter-spacing: 0.05em;
+}
+
+/* Stripped back to text with a rule under it, rather than Obsidian's button chrome: these sit in the
+ * heading position, and a row of filled buttons there would read as the section's actions rather than
+ * as a choice of what the section is. The transparent border is always there so selecting a tab moves
+ * a rule rather than adding one — which would shift every row below it by 2px. */
+button.downlink-preview-section-tab {
+	background: none;
+	box-shadow: none;
+	border: none;
+	border-bottom: 2px solid transparent;
+	border-radius: 0;
+	padding: 0 0 2px;
+	height: auto;
+	line-height: inherit;
+	cursor: pointer;
+}
+
+.downlink-preview-section-tab:hover {
+	background: none;
+	color: var(--text-muted);
+}
+
+/* The vault's accent, the same colour the lock and the audio/video switch use for the end they're
+ * resting on — one colour meaning "this is the state you're in", everywhere in the panel. */
+.downlink-preview-section-tab.is-active,
+.downlink-preview-section-tab.is-active:hover {
+	color: var(--text-accent);
+	border-bottom-color: var(--text-accent);
 }
 
 /* The vault's reading-view typography arrives with the `markdown-rendered` class the view adds, at
@@ -1254,6 +1305,104 @@ a.downlink-preview-card:hover {
 .downlink-preview-show-notes-toggle:hover {
 	background: none;
 	text-decoration: underline;
+}
+
+/* How many there are, above the list — the one thing a chapter list can say about itself that reading
+ * it wouldn't tell you faster. */
+.downlink-preview-chapters-count {
+	color: var(--text-faint);
+	font-size: var(--font-ui-smaller);
+	margin-bottom: var(--size-4-1);
+}
+
+.downlink-preview-chapters {
+	display: flex;
+	flex-direction: column;
+}
+
+/* A row is the whole seek target, not just its title: at sidebar width a chapter called "Intro" is a
+ * 40px word in a 260px pane, and aiming at it is the difference between a list you can use and one you
+ * poke at.
+ *
+ * It stays inside the content box rather than bleeding to the panel's edges with negative margins. The
+ * scroll region around it is `overflow-y: auto`, which computes the *other* axis to auto as well — so
+ * anything wider than the box would put a horizontal scrollbar under a list that has no reason to
+ * scroll sideways. */
+.downlink-preview-chapter {
+	display: flex;
+	align-items: center;
+	gap: var(--size-4-2);
+	padding: var(--size-4-1) var(--size-4-2);
+	border-radius: var(--radius-s);
+	color: var(--text-normal);
+	font-size: var(--font-ui-small);
+	cursor: pointer;
+}
+
+.downlink-preview-chapter:hover {
+	background-color: var(--background-modifier-hover);
+}
+
+.downlink-preview-chapter:focus-visible {
+	box-shadow: 0 0 0 2px var(--background-modifier-border-focus);
+	outline: none;
+}
+
+/* Tabular figures so the numbers form a column rather than drifting with their own widths, and
+ * right-aligned so 9 and 10 share an edge. */
+.downlink-preview-chapter-number {
+	flex-shrink: 0;
+	min-width: 1.5em;
+	text-align: right;
+	color: var(--text-faint);
+	font-variant-numeric: tabular-nums;
+}
+
+/* The only part of the row that gives up space. A chapter title is publisher-written and can run long,
+ * and it can wrap — the number and the timecode either side of it must not. */
+.downlink-preview-chapter-title {
+	flex: 1 1 auto;
+	overflow-wrap: anywhere;
+}
+
+.downlink-preview-chapter-time {
+	flex-shrink: 0;
+	color: var(--text-muted);
+	font-variant-numeric: tabular-nums;
+}
+
+/* setIcon sizes its svg off these variables rather than font-size — the same treatment the switch
+ * ends and the action buttons get. */
+.downlink-preview-chapter-link {
+	display: inline-flex;
+	flex-shrink: 0;
+	color: var(--text-muted);
+	--icon-size: var(--icon-s);
+	--icon-stroke: var(--icon-s-stroke-width);
+}
+
+.downlink-preview-chapter-link:hover {
+	color: var(--text-accent);
+}
+
+/* Behind the playhead. The highlight alone can't say which way you're travelling — a lit row halfway
+ * down a list looks identical whether the ten above it are done or still to come. */
+.downlink-preview-chapter.is-played,
+.downlink-preview-chapter.is-played .downlink-preview-chapter-time {
+	color: var(--text-faint);
+}
+
+/* Playing now. The accent arrives as a bar down the leading edge rather than as coloured text: the
+ * title here is the publisher's prose, and recolouring prose to mark a state reads as a link. An inset
+ * shadow rather than a border, so the row doesn't gain 2px of width the others don't have. */
+.downlink-preview-chapter.is-active {
+	background-color: var(--background-modifier-hover);
+	box-shadow: inset 2px 0 0 var(--text-accent);
+	font-weight: var(--font-medium);
+}
+
+.downlink-preview-chapter.is-active .downlink-preview-chapter-number {
+	color: var(--text-accent);
 }
 
 /* The same images, in the note itself — the one rule in this file that isn't scoped to a Downlink
@@ -1332,10 +1481,17 @@ a.downlink-preview-card:hover {
 	display: flex !important;
 }
 
+/* No max-width, deliberately. This element is `.view-content` itself — the leaf's scroll container —
+ * so capping it narrowed the *scrollbar's* box too, putting the dashboard's vertical scrollbar in the
+ * middle of the pane with empty tab either side of it. A scrollbar belongs at the edge of the thing
+ * it scrolls, and the dashboard is a list of rows that reads better wide: at full width a feed row
+ * fits its title, its counts and its actions on one line, and an activity row stops wrapping.
+ *
+ * Nothing here can scroll sideways instead: every row is a flex line whose text half carries
+ * `min-width: 0` and wraps rather than pushing, and the header rows wrap. That's what makes dropping
+ * the cap safe — don't reintroduce a fixed-width child without checking it. */
 .downlink-dashboard-view {
 	padding: var(--size-4-4);
-	max-width: 960px;
-	margin: 0 auto;
 }
 
 .downlink-dashboard-header {
@@ -1378,9 +1534,12 @@ a.downlink-preview-card:hover {
 	margin-bottom: var(--size-4-6);
 }
 
+/* Wraps rather than overflows: the title, the tabs and the actions are three groups on one line, and
+ * a narrow leaf has to put them on two rather than push the section past the pane's edge. */
 .downlink-section-header {
 	display: flex;
 	align-items: center;
+	flex-wrap: wrap;
 	gap: var(--size-4-1);
 }
 
@@ -1391,6 +1550,65 @@ a.downlink-preview-card:hover {
 
 .downlink-section-header .clickable-icon {
 	transform: translateY(-5px);
+}
+
+/* Pushed to the right edge, so the row reads title → what you're looking at → what you can do to it,
+ * and the section's actions sit above the per-row actions in the same column. */
+.downlink-section-header-actions {
+	display: flex;
+	align-items: center;
+	gap: var(--size-4-1);
+	margin-left: auto;
+}
+
+/* The feeds list's All / Podcasts / YouTube tabs. Deliberately the same type, case and accent
+ * underline as the Preview panel's section tabs — it's the same gesture, and two tab bars in one
+ * plugin that don't look alike read as two different plugins. They're not the same class: those
+ * carry sticky positioning and the rule dividing Preview's fixed panel from its scrolling prose,
+ * which are facts about that panel rather than about tabs.
+ *
+ * The -5px lift matches the icon buttons beside it: the h3 this row is built around sits on a
+ * baseline of its own, and everything else in the row is levelled to it. */
+.downlink-dashboard-tabs {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--size-4-3);
+	margin-left: var(--size-4-3);
+	transform: translateY(-5px);
+}
+
+/* Stripped back to text with a rule under it rather than Obsidian's button chrome, for the reason
+ * Preview's are: these sit in the heading position, where filled buttons would read as the section's
+ * actions rather than as a choice of what it's showing. The transparent border is always there so
+ * selecting a tab moves a rule instead of adding one, which would shift the row by 2px. */
+button.downlink-dashboard-tab {
+	background: none;
+	box-shadow: none;
+	border: none;
+	border-bottom: 2px solid transparent;
+	border-radius: 0;
+	padding: 0 0 2px;
+	height: auto;
+	line-height: inherit;
+	cursor: pointer;
+	color: var(--text-faint);
+	font-size: var(--font-ui-smaller);
+	text-transform: uppercase;
+	letter-spacing: 0.05em;
+}
+
+.downlink-dashboard-tab:hover {
+	background: none;
+	color: var(--text-muted);
+}
+
+/* The vault's accent — the same colour Preview's active tab uses, one colour meaning "this is the
+ * state you're in" wherever Downlink draws a choice. */
+.downlink-dashboard-tab.is-active,
+.downlink-dashboard-tab.is-active:hover {
+	color: var(--text-accent);
+	border-bottom-color: var(--text-accent);
 }
 
 .downlink-modal-header {
@@ -1429,7 +1647,134 @@ a.downlink-preview-card:hover {
 
 .downlink-add-feed-form input[type='text'] {
 	flex: 1;
-	min-width: 240px;
+	/* min(): a bare 240px is a floor the field can't go under, so a narrow pane pushes it past the
+	 * edge instead of shrinking it — the same trap as a minmax() column. */
+	min-width: min(240px, 100%);
+}
+
+/* Wrapper around whichever field the feed type calls for, so the row's layout is the wrapper's and
+ * doesn't have to be re-stated by each field that can sit in it. */
+.downlink-add-feed-source {
+	flex: 1;
+	/* min() for the reason above. */
+	min-width: min(240px, 100%);
+	display: flex;
+}
+
+.downlink-add-feed-source input {
+	flex: 1;
+	min-width: 0;
+}
+
+/* The Apple Podcasts search (see src/ui/podcast-search.ts). */
+.downlink-podcast-search-input {
+	width: 100%;
+}
+
+/* In the modal the field sits in Obsidian's right-hand control column, which sizes to its contents
+ * — without this it's a fraction of the dialog's width for something that's the dialog's subject. */
+.downlink-source-setting .setting-item-control {
+	flex: 1;
+}
+
+.downlink-podcast-search-status {
+	margin-top: var(--size-4-2);
+	color: var(--text-muted);
+	font-size: var(--font-ui-smaller);
+}
+
+.downlink-podcast-search-error {
+	color: var(--text-error);
+}
+
+/* Capped and scrolled rather than run down the page: the results are a step on the way to adding a
+ * feed, and 25 rows of them would push the network picker and the Add button out of sight. */
+.downlink-podcast-results {
+	display: flex;
+	flex-direction: column;
+	gap: var(--size-2-1);
+	max-height: 320px;
+	overflow-y: auto;
+	margin-top: var(--size-2-2);
+}
+
+.downlink-podcast-result {
+	display: flex;
+	align-items: center;
+	gap: var(--size-4-2);
+	width: 100%;
+	padding: var(--size-2-2);
+	text-align: left;
+	background: transparent;
+	border: 1px solid transparent;
+	border-radius: var(--radius-s);
+	box-shadow: none;
+	cursor: pointer;
+	/* The row is a button, and a button's default line-height would centre two lines of text on the
+	 * cover art rather than letting them stack against it. */
+	height: auto;
+}
+
+.downlink-podcast-result:hover:not(:disabled) {
+	background: var(--background-modifier-hover);
+}
+
+.downlink-podcast-result.is-selected {
+	border-color: var(--interactive-accent);
+	background: var(--background-modifier-hover);
+}
+
+/* A show already in the vault is listed so the search can answer "you have this", but it isn't a
+ * choice — muted rather than hidden, and the cursor says so before the click does. */
+.downlink-podcast-result.is-subscribed {
+	opacity: 0.6;
+	cursor: default;
+}
+
+.downlink-podcast-result-art {
+	flex: 0 0 auto;
+	width: 48px;
+	height: 48px;
+	border-radius: var(--radius-s);
+	overflow: hidden;
+	background: var(--background-modifier-border);
+}
+
+.downlink-podcast-result-art img {
+	width: 100%;
+	height: 100%;
+	object-fit: cover;
+	display: block;
+}
+
+/* min-width: 0 is what lets the ellipsis below actually happen — a flex item's default min-width is
+ * its content, so a long show title would widen the row instead of being truncated in it. */
+.downlink-podcast-result-info {
+	flex: 1;
+	min-width: 0;
+}
+
+.downlink-podcast-result-title,
+.downlink-podcast-result-author,
+.downlink-podcast-result-meta {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.downlink-podcast-result-title {
+	font-weight: var(--font-medium);
+	color: var(--text-normal);
+}
+
+.downlink-podcast-result-author {
+	font-size: var(--font-ui-smaller);
+	color: var(--text-muted);
+}
+
+.downlink-podcast-result-meta {
+	font-size: var(--font-ui-smaller);
+	color: var(--text-faint);
 }
 
 /* The podcast-network choice on the add-feed surfaces (see src/ui/network-picker.ts). Laid out as a
@@ -1508,9 +1853,14 @@ a.downlink-preview-card:hover {
 	display: inline-flex;
 }
 
+/* min-width: 0 is what lets the row's text half be narrower than its content — a flex item's default
+ * floor is its content, so a long unbroken feed title would widen the row and take the whole
+ * dashboard scrolling sideways with it. `anywhere` finishes the job for a title with no spaces in it
+ * to break at. */
 .downlink-feed-row-info {
 	flex: 1;
 	min-width: 0;
+	overflow-wrap: anywhere;
 }
 
 .downlink-feed-row-title {
@@ -1538,10 +1888,26 @@ a.downlink-preview-card:hover {
 	flex-shrink: 0;
 }
 
+/* Ten rows deep, then it scrolls — the activity log holds up to fifty events, and a dashboard whose
+ * bottom half is a wall of "Added 1 new item" pushes everything you actually came for off screen.
+ *
+ * The height is computed from the row's own metrics rather than measured in JS: a background tab
+ * isn't laid out, so a measured height would come back as zero and collapse the panel to nothing.
+ * The row's line-height is set explicitly below so both halves of this sum are the same numbers, and
+ * the trailing gap is what the eleventh row peeks through — the hint that there's more. A row long
+ * enough to wrap makes the cap show slightly fewer than ten, which is the right way for this to be
+ * wrong: it stays a scroll region either way. */
+.downlink-activity-list {
+	--downlink-activity-row-height: calc(var(--font-ui-small) * var(--line-height-normal) + 2 * var(--size-4-1));
+	max-height: calc(10 * var(--downlink-activity-row-height) + 9 * var(--size-4-1));
+	overflow-y: auto;
+}
+
 .downlink-activity-row {
 	display: flex;
 	gap: var(--size-4-2);
 	font-size: var(--font-ui-small);
+	line-height: var(--line-height-normal);
 	padding: var(--size-4-1) 0;
 }
 
@@ -1551,6 +1917,10 @@ a.downlink-preview-card:hover {
 	min-width: 80px;
 }
 
+/* Same floor as the feed row's text half, for the same reason: a refresh error can be one long
+ * unbroken URL, and it has to wrap inside the row rather than widen it. */
 .downlink-activity-message {
 	color: var(--text-normal);
+	min-width: 0;
+	overflow-wrap: anywhere;
 }

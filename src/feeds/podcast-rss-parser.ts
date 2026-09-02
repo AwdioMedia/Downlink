@@ -230,10 +230,19 @@ function parseAlternateEnclosures(doc: XMLDocument, context: Node): PodcastAlter
 		.filter((value): value is PodcastAlternateEnclosure => value !== undefined);
 }
 
+/**
+ * The `<podcast:chapters>` element, which points at a JSON file rather than carrying the chapters
+ * itself — see src/feeds/chapters.ts for what happens to that URL.
+ *
+ * Gated on `url` alone. The tag declares `type` required too, but an element with a URL and no type
+ * is a chapters file the publisher plainly meant to publish, and dropping it over a missing
+ * attribute nothing downstream reads would cost the listener their chapters to enforce a rule
+ * against nobody.
+ */
 function parseChapters(doc: XMLDocument, item: Node): PodcastChapters | undefined {
 	const url = queryText(doc, item, 'podcast:chapters/@url');
-	const type = queryText(doc, item, 'podcast:chapters/@type');
-	return url && type ? { url, type } : undefined;
+	if (!url) return undefined;
+	return { url, type: queryText(doc, item, 'podcast:chapters/@type') };
 }
 
 function parseTranscripts(doc: XMLDocument, item: Node): PodcastTranscript[] {

@@ -92,6 +92,9 @@ export async function addFeed(
 		title,
 		channelNoteDownlinkId,
 		episodeFolderPath,
+		// The moment the user subscribed, which nothing else in the vault records — see the field's
+		// own note in types.ts.
+		addedAt: new Date().toISOString(),
 	};
 
 	await plugin.feedRegistry.register(feed);

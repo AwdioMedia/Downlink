@@ -1,0 +1,196 @@
+// Keeps track of a publisher editing an episode's chapters after it was published, and applies the
+// change when — and only when — the user asks for it.
+//
+// **This is the reason the format exists.** ID3 chapters are baked into the audio file, so changing
+// them means re-encoding and re-uploading the episode; a Podcasting 2.0 chapters file sits beside
+// the audio, so a publisher can add chapters the day after release, correct a title, or fix a start
+// time that was thirty seconds out, and every client picks it up. A Downlink that fetched the file
+// once at ingest and never looked again would be throwing away the whole advantage.
+//
+// So the file is re-checked on every refresh. What happens next is the same arrangement descriptions
+// have, for the same reason: the note body is the user's (see CLAUDE.md's Note Content Safety), and
+// the table in it is one they're free to correct or annotate. A refresh therefore *detects* the
+// change and records it; the dashboard turns that into an "Update chapters" button; and the rewrite
+// happens on that click, which is the user's consent. See description-sync.ts — the two hashes here
+// mean exactly what the two there do.
+
+import { Notice, TFile } from 'obsidian';
+import DownlinkPlugin from '../main';
+import { DownlinkFeed, DownlinkManifestEntry, PodcastChapter, PodcastEpisode } from '../types';
+import { CHAPTERS_HEADING, ChaptersFetch, chaptersSection, chaptersTable, fetchChapters, hashChapters } from './chapters';
+import { replaceSection } from './description-sync';
+import { fetchFeedXml } from './fetch-feed';
+import { parsePodcastFeed } from './podcast-rss-parser';
+
+/**
+ * One episode's chapters, re-checked against what its note holds. Called for every episode a refresh
+ * walks, which is every episode still inside the feed's window.
+ *
+ * Three things happen here, in the order the hashes require:
+ *
+ * 1. **The file is polled**, conditionally where the server gave us something to poll with. An
+ *    unchanged file is the overwhelmingly common answer and costs a bodiless 304.
+ * 2. **A note that has never had a chapters section gets one appended.** That covers an episode
+ *    ingested before this existed and one whose chapters file was down at ingest, and it's safe for
+ *    the reason applyDescriptionUpdates gives when it appends: nothing existing is touched.
+ * 3. **A note that already has one is only measured**, never rewritten. Divergence between the two
+ *    hashes is what the dashboard counts, and what its button acts on.
+ *
+ * The entry is mutated in place and the caller persists — matching how every other drift write in a
+ * refresh works.
+ */
+export async function syncChapters(
+	plugin: DownlinkPlugin,
+	file: TFile,
+	entry: DownlinkManifestEntry,
+	episode: PodcastEpisode,
+): Promise<void> {
+	const url = episode.chapters?.url;
+	if (!url) return;
+
+	// Validators only once this note has a section to compare against. Before that a 304 would be an
+	// answer with nothing behind it — the server saying "same as last time" about a file whose
+	// contents never reached the note.
+	const result = await fetchChapters(url, entry.chaptersHash === undefined ? undefined : validators(entry));
+	if (result.status !== 'fetched') return;
+
+	rememberValidators(entry, result);
+
+	const incoming = hashChapters(result.chapters);
+	// Always, and before the branch below: this is what the source published, whether or not anything
+	// is done about it.
+	entry.sourceChaptersHash = incoming;
+
+	// Already tracked. From here the divergence *is* the record — see pendingChapterUpdates.
+	if (entry.chaptersHash !== undefined) return;
+
+	// Nothing to write, or a section the note already carries. The second case is the same judgement
+	// trackDescriptionDrift makes on first sighting: nothing can be inferred about edits that happened
+	// before now, so the note is assumed to match and only later changes are reported. Claiming the
+	// hash either way is what stops this being reconsidered on every refresh forever.
+	if (result.chapters.length === 0 || hasChaptersHeading(plugin, file)) {
+		entry.chaptersHash = incoming;
+		return;
+	}
+
+	await appendChapters(plugin, file, result.chapters);
+	entry.chaptersHash = incoming;
+}
+
+/** Seeds both hashes for a note created with its chapters already in the body, so it starts out
+ *  matching its source and only reports drift once the publisher actually edits the file. */
+export function seedChapterHashes(entry: DownlinkManifestEntry, chapters: PodcastChapter[]): void {
+	entry.chaptersHash = hashChapters(chapters);
+	entry.sourceChaptersHash = entry.chaptersHash;
+}
+
+/** Entries whose chapters file has moved on from what their note's table holds. */
+export function pendingChapterUpdates(plugin: DownlinkPlugin, feed: DownlinkFeed): DownlinkManifestEntry[] {
+	if (feed.type !== 'podcast') return [];
+
+	return plugin.manifestStore
+		.getByFeedUrl(feed.feedUrl)
+		.filter(
+			(entry) =>
+				entry.contentType === 'podcast-episode' &&
+				entry.sourceChaptersHash !== undefined &&
+				entry.chaptersHash !== entry.sourceChaptersHash,
+		);
+}
+
+/**
+ * Rewrites the `# Chapters` table of every drifted note in a feed, from an explicit user action.
+ *
+ * Only the section between its own H1 and the next H1 is replaced — show notes, transcripts and
+ * anything the user wrote elsewhere are untouched.
+ *
+ * The files are re-fetched rather than cached in `data.json` for the reason descriptions are: that
+ * file is read on every startup, and a table per episode across a whole vault has no business in it.
+ * Unconditionally, too — a validator here would earn a 304 saying "unchanged since you last looked",
+ * which is not the question this is asking.
+ *
+ * **A source that has removed its chapters doesn't get to blank the table.** The note is the record,
+ * and replacing a chapter list with nothing destroys the only copy of it that still exists. Those
+ * entries are marked settled instead, so they stop being counted without anything being lost.
+ */
+export async function applyChapterUpdates(plugin: DownlinkPlugin, feedId: string): Promise<number> {
+	const feed = plugin.feedRegistry.get(feedId);
+	if (!feed) return 0;
+
+	const pending = pendingChapterUpdates(plugin, feed);
+	if (pending.length === 0) return 0;
+
+	let episodes: PodcastEpisode[];
+	try {
+		episodes = parsePodcastFeed(await fetchFeedXml(feed.feedUrl)).episodes;
+	} catch (error) {
+		new Notice(`Downlink: couldn't fetch "${feed.title}" — ${error instanceof Error ? error.message : String(error)}`);
+		return 0;
+	}
+
+	const episodeByGuid = new Map(episodes.map((episode) => [episode.guid, episode]));
+
+	let updated = 0;
+	for (const entry of pending) {
+		const url = episodeByGuid.get(entry.sourceId)?.chapters?.url;
+		if (!url) continue;
+
+		const file = plugin.app.vault.getAbstractFileByPath(entry.path);
+		if (!(file instanceof TFile)) continue;
+
+		const result = await fetchChapters(url);
+		if (result.status !== 'fetched') continue;
+
+		rememberValidators(entry, result);
+
+		const table = chaptersTable(result.chapters);
+		if (!table) {
+			// Nothing left at the source. Settled, not applied — see the note above.
+			entry.chaptersHash = entry.sourceChaptersHash;
+			continue;
+		}
+
+		await replaceSection(plugin, file, CHAPTERS_HEADING, table);
+		entry.chaptersHash = hashChapters(result.chapters);
+		entry.sourceChaptersHash = entry.chaptersHash;
+		updated++;
+	}
+
+	if (updated > 0) await plugin.manifestStore.save();
+	return updated;
+}
+
+/** Appends a chapters section to a note that has none. Never used on a note that already carries one
+ *  — that's what the heading check above is for. */
+async function appendChapters(plugin: DownlinkPlugin, file: TFile, chapters: PodcastChapter[]): Promise<void> {
+	const section = chaptersSection(chapters);
+	if (!section) return;
+
+	await plugin.app.vault.process(file, (content) => {
+		const separator = content.length === 0 || content.endsWith('\n') ? '' : '\n';
+		return `${content}${separator}\n${section}`;
+	});
+}
+
+/** Whether a note already has a `# Chapters` H1. Read off the metadata cache rather than scanned for,
+ *  because the cache's parse already knows a `#` inside frontmatter or a code block isn't a heading. */
+function hasChaptersHeading(plugin: DownlinkPlugin, file: TFile): boolean {
+	const headings = plugin.app.metadataCache.getFileCache(file)?.headings ?? [];
+	return headings.some(
+		(heading) => heading.level === 1 && heading.heading.trim().toLowerCase() === CHAPTERS_HEADING.toLowerCase(),
+	);
+}
+
+function validators(entry: DownlinkManifestEntry): { etag?: string; modifiedAt?: string } {
+	return { etag: entry.chaptersEtag, modifiedAt: entry.chaptersModifiedAt };
+}
+
+/** Set-or-delete, so a server that stops sending a validator doesn't leave the entry replaying one it
+ *  no longer honors. */
+function rememberValidators(entry: DownlinkManifestEntry, result: ChaptersFetch & { status: 'fetched' }): void {
+	if (result.etag) entry.chaptersEtag = result.etag;
+	else delete entry.chaptersEtag;
+
+	if (result.modifiedAt) entry.chaptersModifiedAt = result.modifiedAt;
+	else delete entry.chaptersModifiedAt;
+}

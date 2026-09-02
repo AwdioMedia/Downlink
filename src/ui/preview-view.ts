@@ -17,7 +17,8 @@ import {
 	setTooltip,
 } from 'obsidian';
 import DownlinkPlugin from '../main';
-import { PodcastEpisode } from '../types';
+import { PodcastChapter, PodcastEpisode } from '../types';
+import { formatTimecode } from '../utils/duration';
 import {
 	DEFAULT_TRACK,
 	PlaybackKind,
@@ -170,7 +171,20 @@ export interface PreviewCardDisplay {
 	/** The notes this one stands for, as a grid of miniature cards (a network's shows). Rendered
 	 *  full-pane-width below the details band rather than inside it — see renderCards. */
 	cards?: PreviewMiniCard[];
-	notes?: { markdown: Promise<string | undefined>; sourcePath: string; label: string };
+	notes?: PreviewNotes;
+}
+
+/**
+ * A body section of the note, read off disk and rendered as markdown — an episode's show notes, a
+ * video's or a playlist's description.
+ *
+ * A promise because a note's body has to come off disk, unlike its frontmatter, and `label` is what
+ * the section is called both in the tab above it and in the fullscreen viewer's titlebar.
+ */
+export interface PreviewNotes {
+	markdown: Promise<string | undefined>;
+	sourcePath: string;
+	label: string;
 }
 
 /**
@@ -252,6 +266,22 @@ export class PreviewView extends ItemView {
 	 *  track calls for (see renderEpisodeArtwork). Only the episode player needs this — the info cards
 	 *  have nothing that changes under them. */
 	private episodeArtwork?: { candidates: ArtworkCandidate[]; alt: string };
+	/**
+	 * The episode's chapters, read back out of its note (see src/feeds/chapters.ts for why the note
+	 * rather than the source), ascending by start time.
+	 *
+	 * Held on the view because they're consulted on every tick of the playhead: which row is
+	 * highlighted, and which artwork the stage is showing, are both a function of where playback is.
+	 */
+	private chapters: PodcastChapter[] = [];
+	/** The rendered rows, index-aligned with `chapters`, so the highlight moves without a re-render. */
+	private chapterEls: HTMLElement[] = [];
+	/** Which chapter the playhead is in, or -1 before the first one starts. */
+	private activeChapterIndex = -1;
+	/** The playing chapter's art, promoted onto the stage above the episode's own image. Tracked
+	 *  separately from the artwork levels so a chapter change can be compared before redrawing them —
+	 *  the playhead reports several times a second and most ticks change nothing. */
+	private chapterImageUrl?: string;
 	/**
 	 * Pins the panel to the note it's showing, so navigating the editor doesn't change it.
 	 *
@@ -349,27 +379,25 @@ export class PreviewView extends ItemView {
 	 * All three artwork levels are shown when present, broadest to most specific: channelImageUrl
 	 * (the show's itunes:image), the episode's own image, and the current chapter's image. Whatever
 	 * is missing is simply skipped, so an episode with no art of its own still shows the show cover.
-	 *
-	 * chapterImageUrl has no producer yet — PodcastChapters currently captures only the chapters
-	 * file's URL, not its fetched/parsed contents — so it stays undefined until podcast:chapters
-	 * support lands.
+	 * The chapter level is the one that moves during playback — see syncChapterPosition.
 	 *
 	 * `rows` are the detail lines shown under the title. As with the channel card, which facts appear
 	 * and in what order is the caller's call (see active-note-sync's episodeRows) — this view only
 	 * renders what it's handed, so adding a field there needs no change here.
 	 *
-	 * `showNotes` is a promise because the note's body has to be read off disk, unlike frontmatter.
-	 * Everything else renders synchronously and the notes are appended whenever the read lands — the
-	 * player must never wait on file I/O to become playable.
+	 * `notes` and `chapters` are promises because both come out of the note's *body*, which has to be
+	 * read off disk unlike its frontmatter. Everything else renders synchronously and the band below
+	 * the details fills in whenever the read lands — the player must never wait on file I/O to become
+	 * playable.
 	 */
 	loadEpisode(
 		episode: PodcastEpisode,
 		options?: {
 			channelImageUrl?: string;
-			chapterImageUrl?: string;
 			kind?: PreviewKind;
 			rows?: PreviewMetaRow[];
-			notes?: { markdown: Promise<string | undefined>; sourcePath: string; label: string };
+			notes?: PreviewNotes;
+			chapters?: Promise<PodcastChapter[]>;
 		},
 	): void {
 		const tracks = selectPlaybackTracks(episode, {
@@ -390,6 +418,9 @@ export class PreviewView extends ItemView {
 
 		this.mediaPlayer = new MediaPlayer(this.mediaHostEl, {
 			onFallback: (reason) => new Notice(`Downlink: ${reason}`),
+			// Drives the chapter list's highlight and the chapter art on the stage. A no-op for an
+			// episode with no chapters, which is most of them.
+			onTimeUpdate: (seconds) => this.syncChapterPosition(seconds),
 			// Read through rather than copied in: a change in settings has to reach the player that's
 			// already open, since the interval is drawn inside the button it moves.
 			skipIntervals: () => ({
@@ -408,11 +439,12 @@ export class PreviewView extends ItemView {
 		});
 		this.mediaPlayer.load(tracks, track);
 
+		// The chapter level isn't in here: it's appended by renderEpisodeArtwork from whatever chapter
+		// is playing, which changes under the episode rather than with it.
 		this.episodeArtwork = {
 			candidates: [
 				{ url: options?.channelImageUrl, label: 'Cover' },
 				{ url: episode.imageUrl, label: 'Episode' },
-				{ url: options?.chapterImageUrl, label: 'Chapter' },
 			],
 			alt: episode.title,
 		};
@@ -423,7 +455,7 @@ export class PreviewView extends ItemView {
 		this.renderTitle(episode.title, options?.kind);
 		for (const row of options?.rows ?? []) this.renderMetaRow(this.metaEl, row);
 
-		this.renderNotesWhenReady(options?.notes);
+		this.renderSectionsWhenReady(options?.notes, options?.chapters);
 	}
 
 	/**
@@ -587,33 +619,252 @@ export class PreviewView extends ItemView {
 		this.thumbsHostEl.empty();
 
 		const { candidates, alt } = this.episodeArtwork;
-		this.renderArtwork(candidates, alt, {
+		// Appended rather than stored with the rest: it's the most specific level, and the only one
+		// that changes while a single episode plays.
+		this.renderArtwork([...candidates, { url: this.chapterImageUrl, label: 'Chapter' }], alt, {
 			thumbnailsOnly: track === 'video' || !posterHostEl,
 			primary: posterHostEl ? { hostEl: posterHostEl, cls: 'downlink-preview-stage-art' } : undefined,
 		});
 	}
 
 	/**
-	 * Appends a body section once its read lands, dropping it if the user navigated on first.
+	 * Moves the chapter highlight and the stage artwork to wherever the playhead now is.
 	 *
-	 * The read is a promise because a note's body has to come off disk, unlike its frontmatter.
-	 * Everything else renders synchronously and this lands whenever it lands — the player must never
-	 * wait on file I/O to become playable.
+	 * Called on every tick of the transport's own readout, which is several times a second — so it
+	 * returns immediately unless the chapter has actually changed. That guard is what makes it safe to
+	 * hang a DOM rewrite (the artwork) off a timeupdate at all.
+	 *
+	 * The active chapter is the last one that has started, which is how a chapter list works: chapters
+	 * run to the next one's start, and the format's optional `endTime` is redundant with that.
 	 */
-	private renderNotesWhenReady(
-		notes: { markdown: Promise<string | undefined>; sourcePath: string; label: string } | undefined,
-	): void {
-		if (!notes) return;
+	private syncChapterPosition(seconds: number): void {
+		if (this.chapters.length === 0) return;
 
-		const { markdown, sourcePath, label } = notes;
+		let index = -1;
+		for (const [position, chapter] of this.chapters.entries()) {
+			if (chapter.startSeconds > seconds) break;
+			index = position;
+		}
+
+		if (index === this.activeChapterIndex) return;
+		this.activeChapterIndex = index;
+
+		for (const [position, rowEl] of this.chapterEls.entries()) {
+			rowEl.toggleClass('is-active', position === index);
+			// Dimmed behind the playhead, the way a chapter list reads in a podcast app: what's left is
+			// what the highlight alone can't say, since a highlight halfway down a list looks the same
+			// whichever direction you're travelling.
+			rowEl.toggleClass('is-played', position < index);
+		}
+
+		this.syncChapterArtwork();
+	}
+
+	/**
+	 * Promotes the playing chapter's art onto the stage, where the picture would be on a video track.
+	 *
+	 * Compared before redrawing, because consecutive chapters routinely share an image (or have none
+	 * at all), and rebuilding the artwork stack for an image that didn't change would restart the
+	 * download of the one thing on screen identifying what's playing.
+	 *
+	 * A chapter with no art of its own falls back to the episode's, rather than keeping the previous
+	 * chapter's: the format has no notion of art persisting past the chapter that declared it, and
+	 * carrying one forward would leave a listener looking at a picture the publisher meant for an
+	 * earlier segment.
+	 */
+	private syncChapterArtwork(): void {
+		const imageUrl = this.chapters[this.activeChapterIndex]?.imageUrl;
+		if (imageUrl === this.chapterImageUrl) return;
+
+		this.chapterImageUrl = imageUrl;
+		const track = this.mediaPlayer?.currentTrack;
+		if (track) this.renderEpisodeArtwork(track);
+	}
+
+	/**
+	 * Fills the panel's scrolling band once everything it needs has come off disk.
+	 *
+	 * Both halves of it — the note's prose and its chapters table — are sections of the same file, so
+	 * they're awaited together rather than raced into the DOM one at a time. That's what lets the tabs
+	 * above them be drawn once, knowing how many there are: a tab bar that grew a second tab a moment
+	 * after the first is a control that moves under the pointer reaching for it.
+	 *
+	 * The player is already mounted by this point, so nothing about playback waits on the read.
+	 */
+	private renderSectionsWhenReady(notes?: PreviewNotes, chapters?: Promise<PodcastChapter[]>): void {
+		if (!notes && !chapters) return;
+
 		// Captured before awaiting: resetView() bumps the generation on every load, so a read that
 		// lands after the user has already moved on is dropped instead of appending an old item's
 		// notes under the new one's title.
 		const generation = this.renderGeneration;
-		void markdown.then((md) => {
-			if (generation !== this.renderGeneration || !md) return;
-			void this.renderNotes(md, sourcePath, label);
+		void Promise.all([notes?.markdown, chapters]).then(([markdown, chapterList]) => {
+			if (generation !== this.renderGeneration) return;
+			void this.renderSections(notes, markdown, chapterList ?? []);
 		});
+	}
+
+	/**
+	 * The tabbed band at the bottom of the panel: show notes, chapters, and whatever a note carries
+	 * next (a transcript, when that lands).
+	 *
+	 * Tabs only when there's a choice to make. One section renders as the plain heading it always was
+	 * — a tab bar with a single tab is a control with one reachable state, the same reason the
+	 * audio/video switch isn't drawn for an episode that publishes one track.
+	 *
+	 * Every section is rendered up front and hidden rather than built on demand. Switching tabs then
+	 * costs nothing, and — the part that matters — the show notes are measured for their collapse
+	 * toggle while they're the visible tab, which is the only moment their height means anything.
+	 */
+	private async renderSections(
+		notes: PreviewNotes | undefined,
+		markdown: string | undefined,
+		chapters: PodcastChapter[],
+	): Promise<void> {
+		const sections: { label: string; render: (paneEl: HTMLElement) => Promise<void> | void }[] = [];
+
+		if (notes && markdown) {
+			const { sourcePath, label } = notes;
+			sections.push({ label, render: (paneEl) => this.renderNotes(paneEl, markdown, sourcePath, label) });
+		}
+		if (chapters.length > 0) {
+			sections.push({ label: 'Chapters', render: (paneEl) => this.renderChapters(paneEl, chapters) });
+		}
+		if (sections.length === 0) return;
+
+		const containerEl = this.notesEl.createDiv({ cls: 'downlink-preview-sections' });
+		// Sticky, and it carries the rule dividing the fixed panel from the scrolling prose — see the
+		// stylesheet for why that rule belongs to this element rather than to the section around it.
+		const tabsEl = containerEl.createDiv({ cls: 'downlink-preview-section-tabs' });
+		const panes = sections.map((section) => ({
+			...section,
+			paneEl: containerEl.createDiv({ cls: 'downlink-preview-section' }),
+		}));
+
+		const [only] = panes;
+		if (panes.length === 1 && only) tabsEl.createSpan({ cls: 'downlink-preview-section-label', text: only.label });
+		else this.renderSectionTabs(tabsEl, panes);
+
+		// Sequential rather than parallel: the first section is the visible one, and rendering it while
+		// nothing else is competing for layout is what makes its own height measurement trustworthy.
+		for (const pane of panes) await pane.render(pane.paneEl);
+	}
+
+	/** The tab strip itself, when there's more than one section to choose between. */
+	private renderSectionTabs(tabsEl: HTMLElement, panes: { label: string; paneEl: HTMLElement }[]): void {
+		tabsEl.setAttribute('role', 'tablist');
+
+		const tabs = panes.map((pane) => ({
+			paneEl: pane.paneEl,
+			tabEl: tabsEl.createEl('button', {
+				cls: 'downlink-preview-section-tab',
+				text: pane.label,
+				attr: { type: 'button', role: 'tab' },
+			}),
+		}));
+
+		const select = (active: number): void => {
+			for (const [index, tab] of tabs.entries()) {
+				tab.tabEl.toggleClass('is-active', index === active);
+				tab.tabEl.setAttribute('aria-selected', String(index === active));
+				// `hidden` rather than a class: the pane element carries no display rule of its own, so
+				// nothing here has to out-specify one.
+				tab.paneEl.hidden = index !== active;
+			}
+		};
+
+		for (const [index, tab] of tabs.entries()) tab.tabEl.addEventListener('click', () => select(index));
+		select(0);
+	}
+
+	/**
+	 * The chapter list, as a podcast app shows it: the number, what it's called, a link out where the
+	 * publisher supplied one, and where it starts.
+	 *
+	 * Clicking a row seeks there. It deliberately doesn't also start playback — a chapter list is read
+	 * as often as it's used to jump, and a click that began playing an episode in a sidebar the reader
+	 * was only skimming is the kind of surprise a preview panel should never spring.
+	 *
+	 * Rows are what the note's table holds, including the untitled ones. A chapter with no title is
+	 * the format's "silent" marker, published to change the artwork rather than to be listed — and it
+	 * would be reasonable to drop those here, except that the panel previews the note, and a list
+	 * whose numbering ran 1, 2, 4 against the table a few pixels away is worse than a row that reads
+	 * as the artwork change it is.
+	 */
+	private renderChapters(paneEl: HTMLElement, chapters: PodcastChapter[]): void {
+		this.chapters = chapters;
+
+		paneEl.createDiv({
+			cls: 'downlink-preview-chapters-count',
+			text: `${chapters.length} chapter${chapters.length === 1 ? '' : 's'}`,
+		});
+
+		const listEl = paneEl.createDiv({ cls: 'downlink-preview-chapters' });
+		this.chapterEls = chapters.map((chapter, index) => this.renderChapter(listEl, chapter, index));
+
+		// The list can land well after playback started — it waits on a disk read, and the panel may
+		// have been opened onto an episode already running. Seeding it from the player's own position
+		// is what stops it opening with the first chapter highlighted and the wrong art on the stage.
+		this.activeChapterIndex = -1;
+		this.syncChapterPosition(this.mediaPlayer?.position() ?? 0);
+	}
+
+	private renderChapter(listEl: HTMLElement, chapter: PodcastChapter, index: number): HTMLElement {
+		const start = formatTimecode(chapter.startSeconds);
+
+		// A div with a button role rather than a real <button>: a chapter can carry a link of its own,
+		// and an anchor nested inside a button is neither valid nor reliably clickable.
+		const rowEl = listEl.createDiv({
+			cls: 'downlink-preview-chapter',
+			attr: { role: 'button', tabindex: '0', 'aria-label': `${chapter.title ?? 'Chapter'} — jump to ${start}` },
+		});
+		setTooltip(rowEl, `Jump to ${start}`);
+
+		rowEl.createSpan({ cls: 'downlink-preview-chapter-number', text: String(index + 1) });
+		rowEl.createSpan({ cls: 'downlink-preview-chapter-title', text: chapter.title ?? '' });
+
+		if (chapter.url) this.renderChapterLink(rowEl, chapter.url);
+
+		rowEl.createSpan({ cls: 'downlink-preview-chapter-time', text: start });
+
+		const jump = (): void => {
+			this.mediaPlayer?.seekTo(chapter.startSeconds);
+			// Moved from the click rather than left to the `seeked` event it usually causes: an element
+			// that hasn't loaded yet takes the position as its default playback start and reports
+			// nothing until it does, which would leave the row the user just selected unlit.
+			this.syncChapterPosition(chapter.startSeconds);
+		};
+		rowEl.addEventListener('click', jump);
+		// The keyboard half of the button role it claims. Space is the one that has to be prevented —
+		// left alone it scrolls the panel out from under the row that was just activated.
+		rowEl.addEventListener('keydown', (evt) => {
+			if (evt.key !== 'Enter' && evt.key !== ' ') return;
+			evt.preventDefault();
+			jump();
+		});
+
+		return rowEl;
+	}
+
+	/**
+	 * A chapter's own link out — a real anchor, so its left and middle buttons work natively and only
+	 * the right one needs wiring (see link-clicks.ts).
+	 *
+	 * The click is stopped from reaching the row, which would otherwise seek as well as navigate: one
+	 * gesture doing two unrelated things, one of them silently.
+	 */
+	private renderChapterLink(rowEl: HTMLElement, url: string): void {
+		const anchor = rowEl.createEl('a', {
+			cls: 'downlink-preview-chapter-link',
+			href: url,
+			// The URL as tooltip, as every other external link in the panel carries: a link icon says
+			// there's somewhere to go and nothing at all about where. The accessible name stays a plain
+			// phrase — a screen reader reading out a tracking URL on every focus is noise.
+			attr: { target: '_blank', rel: 'noopener', title: url, 'aria-label': 'Open chapter link' },
+		});
+		setIcon(anchor, 'link');
+		anchor.addEventListener('click', (evt) => evt.stopPropagation());
+		onExternalLinkContextMenu(anchor, this.app, url);
 	}
 
 	/**
@@ -634,7 +885,7 @@ export class PreviewView extends ItemView {
 			channelImageUrl?: string;
 			kind?: PreviewKind;
 			rows?: PreviewMetaRow[];
-			notes?: { markdown: Promise<string | undefined>; sourcePath: string; label: string };
+			notes?: PreviewNotes;
 		},
 	): void {
 		this.resetView();
@@ -665,7 +916,7 @@ export class PreviewView extends ItemView {
 		this.renderTitle(video.title, options?.kind);
 		for (const row of options?.rows ?? []) this.renderMetaRow(this.metaEl, row);
 
-		this.renderNotesWhenReady(options?.notes);
+		this.renderSectionsWhenReady(options?.notes);
 	}
 
 	/** Non-playable info card: a podcast show, a YouTube channel, its playlists hub, or one playlist. */
@@ -704,7 +955,7 @@ export class PreviewView extends ItemView {
 		this.renderCards(info.cards);
 		// A playlist's description lives in its note body, not its frontmatter, so it arrives the same
 		// way an episode's show notes do — read off disk and appended whenever it lands.
-		this.renderNotesWhenReady(info.notes);
+		this.renderSectionsWhenReady(info.notes);
 	}
 
 	/**
@@ -829,12 +1080,20 @@ export class PreviewView extends ItemView {
 	 *
 	 * Collapsed by default and toggled open, per the properties panel: a full set of show notes runs
 	 * to link lists and credits, long enough to bury the artwork and detail rows above it.
+	 *
+	 * Renders into the pane it's given rather than into the panel directly: what the section is called
+	 * is drawn once, above every pane, by renderSections — as a heading when it's the only one and as
+	 * a tab when it isn't.
 	 */
-	private async renderNotes(markdown: string, sourcePath: string, label: string): Promise<void> {
+	private async renderNotes(
+		paneEl: HTMLElement,
+		markdown: string,
+		sourcePath: string,
+		label: string,
+	): Promise<void> {
 		const generation = this.renderGeneration;
 
-		const section = this.notesEl.createDiv({ cls: 'downlink-preview-show-notes is-collapsed' });
-		section.createDiv({ cls: 'downlink-preview-show-notes-label', text: label });
+		const section = paneEl.createDiv({ cls: 'downlink-preview-show-notes is-collapsed' });
 
 		// `markdown-rendered` earns the output the vault's own reading-view typography, so notes look
 		// the same here as in the note itself.
@@ -1207,6 +1466,10 @@ export class PreviewView extends ItemView {
 		}
 
 		this.episodeArtwork = undefined;
+		this.chapters = [];
+		this.chapterEls = [];
+		this.activeChapterIndex = -1;
+		this.chapterImageUrl = undefined;
 
 		// `locked` deliberately survives this: resetView tears down the *contents* of the panel, and the
 		// lock is a mode the panel is in. (While locked nothing re-renders anyway — the sync that would

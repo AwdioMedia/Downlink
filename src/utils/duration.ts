@@ -43,3 +43,29 @@ export function formatTimecode(seconds: number): string {
 	const pad = (part: number): string => String(part).padStart(2, '0');
 	return hours > 0 ? `${hours}:${pad(minutes)}:${pad(secs)}` : `${minutes}:${pad(secs)}`;
 }
+
+/**
+ * The inverse of formatTimecode: "4:13" and "1:02:03" back into seconds.
+ *
+ * It lives beside the writer for the same reason formatDuration does — a chapter's start time is
+ * written into a note's table as a timecode and read back out of it to seek the player, and a reader
+ * that disagreed with the writer would silently jump to the wrong place.
+ *
+ * Strict on purpose. Every cell of a markdown table is fed through this to work out which rows are
+ * chapters at all, so anything that isn't a timecode ("Start", "---", a note the user typed) has to
+ * come back undefined rather than being coerced to a number. Fractional seconds are accepted because
+ * the chapters format stores floats, and a bare "90" is read as 90 seconds.
+ */
+export function parseTimecode(value: string): number | undefined {
+	const parts = value.trim().split(':');
+	if (parts.length > 3) return undefined;
+
+	let total = 0;
+	for (const part of parts) {
+		// No sign and no exponent: "1e3" is not a timecode, and a negative one is not a position.
+		if (!/^\d+(\.\d+)?$/.test(part)) return undefined;
+		total = total * 60 + Number(part);
+	}
+
+	return Number.isFinite(total) ? total : undefined;
+}

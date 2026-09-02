@@ -5,6 +5,7 @@ import { REFRESH_INTERVAL_OPTIONS } from './feeds/refresh-scheduler';
 // fill this dropdown and the menu on the jump buttons themselves, so neither can drift from the other.
 import { SKIP_INTERVAL_OPTIONS } from './ui/media-player';
 import { NEEDS_MODIFIED_DATE_FALLBACK } from './utils/file-times';
+import { DownlinkFeedSort } from './types';
 
 export interface DownlinkSettings {
 	preferStandardVideoOverHls: boolean;
@@ -14,6 +15,28 @@ export interface DownlinkSettings {
 	skipForwardSeconds: number;
 	/** Default minutes between automatic feed refreshes; individual feeds can override this. */
 	refreshIntervalMinutes: number;
+	/**
+	 * Whether adding a podcast starts by searching Apple's public podcast directory.
+	 *
+	 * On by default, because a show's name is what a user knows and its feed URL is something they'd
+	 * have to go and find. Turning it off doesn't remove a feature so much as fall back to the older
+	 * one: the field becomes a plain feed-URL box, which is also what it already is for anyone who
+	 * pastes a URL into it. Offered as a setting because it's the one part of adding a podcast that
+	 * talks to a third party — the search term leaves the vault — and that should be refusable.
+	 * See src/feeds/apple-podcasts.ts.
+	 */
+	searchApplePodcasts: boolean;
+	/**
+	 * How the dashboard's feeds list is sorted.
+	 *
+	 * Persisted, and deliberately not offered in this settings tab: it's set from the control on the
+	 * list itself, the way the file explorer's sort is, and a preference with two homes is a
+	 * preference that can disagree with itself. It sticks across restarts because it's a statement
+	 * about how the user likes to read the list — unlike the tab filter beside it, which is what
+	 * they're looking at *now* and lives on the view, since a dashboard that came back hiding most
+	 * of your feeds reads as broken rather than as remembered.
+	 */
+	feedSort: DownlinkFeedSort;
 	/**
 	 * ID of the Obsidian keychain secret holding the user's YouTube Data API v3 key — a reference,
 	 * never the key itself. The key lives in Obsidian's own encrypted secret storage (Settings →
@@ -40,6 +63,8 @@ export const DEFAULT_SETTINGS: DownlinkSettings = {
 	skipBackSeconds: 10,
 	skipForwardSeconds: 30,
 	refreshIntervalMinutes: 1440,
+	searchApplePodcasts: true,
+	feedSort: 'name-asc',
 	youtubeApiKeySecretId: '',
 	setModifiedDateFromPublished: false,
 };
@@ -163,6 +188,21 @@ export class DownlinkSettingTab extends PluginSettingTab {
 		}
 
 		new Setting(containerEl).setName('Advanced').setHeading();
+
+		new Setting(containerEl)
+			.setName('Search Apple Podcasts')
+			.setDesc(
+				'Find podcasts by name when adding a feed. Downlink searches Apple’s public podcast ' +
+					'directory — no account or API key needed — and sends nothing but the term you type. ' +
+					'Turn this off to add podcasts by pasting their RSS feed URL, which the search field ' +
+					'accepts either way.',
+			)
+			.addToggle((toggle) =>
+				toggle.setValue(this.plugin.settings.searchApplePodcasts).onChange(async (value) => {
+					this.plugin.settings.searchApplePodcasts = value;
+					await this.plugin.saveSettings();
+				}),
+			);
 
 		new Setting(containerEl)
 			.setName('Prefer standard video over HLS')

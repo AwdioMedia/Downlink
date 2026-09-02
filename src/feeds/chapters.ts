@@ -1,0 +1,355 @@
+// Podcasting 2.0 chapters: fetching the JSON file a `<podcast:chapters>` element points at, writing
+// it into an episode note as a table, and reading that table back out again.
+//
+// **The note is the record, and the table is the format it's kept in.** Everything downstream, the
+// Preview panel included, reads chapters back out of the note rather than re-fetching them: it's the
+// same principle a network's card grid follows, that the panel previews the note in front of the
+// user. A user who edits a chapter title, corrects a start time, or deletes a row sees exactly that,
+// and browsing between episodes costs no network at all.
+//
+// **The file is polled, though, because it is a file.** That's the point of the format — chapters
+// live beside the audio rather than inside it, so a publisher can add them the day after release or
+// fix a typo in one long after the episode is out, which ID3 chapters baked into an mp3 can never
+// do. Downlink re-checks it on every refresh (conditionally, so an unchanged file costs a bodiless
+// 304) and records the drift; what it does *not* do is rewrite the note off the back of it. See
+// chapter-sync.ts, and CLAUDE.md's Note Content Safety section.
+//
+// That round trip is why the writer and the reader are in one file: the table is a wire format
+// between them, and a change to one side that missed the other would lose a listener's chapters
+// without ever failing.
+//
+// Only `<podcast:chapters>` is supported. Embedded ID3 chapter frames are out of scope — they'd mean
+// downloading and demuxing the audio file itself.
+
+import { requestUrl } from 'obsidian';
+import { PodcastChapter } from '../types';
+import { formatTimecode, parseTimecode } from '../utils/duration';
+import { hashText } from '../utils/hash';
+import { httpUrl } from '../utils/urls';
+
+/** The H1 an episode note's chapters table lives under, after `# Show Notes`. */
+export const CHAPTERS_HEADING = 'Chapters';
+
+/**
+ * The table's columns, in order.
+ *
+ * `Start` sits directly beside `Chapter` because those two are what anyone actually reads across —
+ * a title and where it begins. The two URL columns go last: most chapters carry neither, so putting
+ * `Link` between the title and the time separated them with a column of blanks, and when a URL *is*
+ * there its length pushes the timecode far off to the right.
+ */
+const COLUMNS = ['#', 'Chapter', 'Start', 'Link', 'Image'] as const;
+
+/** The counter column, which is written but never read back — a chapter's number is its position,
+ *  so a hand-renumbered table still reads correctly. */
+const NUMBER_COLUMN = COLUMNS.indexOf('#');
+
+/** Where each field sits in a row, when the table has no header to say otherwise. Derived from
+ *  COLUMNS rather than written out, so reordering the table above moves the reader with it. */
+const DEFAULT_LAYOUT: ColumnLayout = {
+	title: COLUMNS.indexOf('Chapter'),
+	start: COLUMNS.indexOf('Start'),
+	url: COLUMNS.indexOf('Link'),
+	image: COLUMNS.indexOf('Image'),
+};
+
+/** Which cell of a row holds which field. An index of -1 means the table has no such column, which
+ *  reads back as an absent value rather than an error. */
+interface ColumnLayout {
+	title: number;
+	start: number;
+	url: number;
+	image: number;
+}
+
+/**
+ * What one attempt at an episode's chapters file came back with.
+ *
+ * Three outcomes rather than a nullable array, because the caller does something different with each
+ * and collapsing any two of them has a real cost. `fetched` is an answer to compare against what the
+ * note holds — an empty list included, since "the publisher removed their chapters" is an answer.
+ * `unchanged` is the server saying so itself, which is the cheap common case. `unavailable` means try
+ * again later and change nothing.
+ */
+export type ChaptersFetch =
+	| { status: 'fetched'; chapters: PodcastChapter[]; etag?: string; modifiedAt?: string }
+	| { status: 'unchanged' }
+	| { status: 'unavailable' };
+
+/** The `ETag` / `Last-Modified` a previous fetch came back with, replayed to ask "has this changed?" */
+export interface ChaptersValidators {
+	etag?: string;
+	modifiedAt?: string;
+}
+
+/**
+ * Fetches and parses an episode's chapters file.
+ *
+ * Requests go through `requestUrl` for the same reason the feed's do: it sidesteps CORS, which a
+ * publisher's chapters file has no reason to have configured for a desktop app. The status is read
+ * as a value to branch on (`throw: false`) rather than as an exception to reconstruct one from.
+ *
+ * **A 4xx is an answer, not an outage.** The file isn't there, which for these purposes is the same
+ * as a file holding no chapters — where a 5xx is a server having a bad day, and a rejection with no
+ * response at all (DNS, TLS, a timeout, no network) is the clearest retry there is.
+ *
+ * `validators` turn the poll into a conditional request. Downlink asks this file the same question on
+ * every refresh cycle, so a server that can answer "unchanged" in a bodiless 304 should be given the
+ * chance to — that's what HTTP validators are for, and it's the difference between being a good
+ * citizen on a publisher's server and hammering it. It is only ever an optimization: if the server
+ * ignores the headers and sends a 200, the body is hashed and compared exactly as it would have been.
+ */
+export async function fetchChapters(url: string, validators?: ChaptersValidators): Promise<ChaptersFetch> {
+	let response;
+	try {
+		response = await requestUrl({ url, throw: false, headers: conditionalHeaders(validators) });
+	} catch (error) {
+		console.warn('[Downlink] Could not reach the chapters file at', url, error);
+		return { status: 'unavailable' };
+	}
+
+	if (response.status === 304) return { status: 'unchanged' };
+
+	if (response.status >= 500) {
+		console.warn('[Downlink] Chapters file at', url, 'returned HTTP', response.status);
+		return { status: 'unavailable' };
+	}
+
+	if (response.status >= 400) {
+		console.warn('[Downlink] Chapters file at', url, 'returned HTTP', response.status);
+		return { status: 'fetched', chapters: [] };
+	}
+
+	return {
+		status: 'fetched',
+		chapters: parseChaptersJson(response.text),
+		etag: header(response.headers, 'etag'),
+		modifiedAt: header(response.headers, 'last-modified'),
+	};
+}
+
+function conditionalHeaders(validators: ChaptersValidators | undefined): Record<string, string> {
+	const headers: Record<string, string> = {};
+	if (validators?.etag) headers['If-None-Match'] = validators.etag;
+	if (validators?.modifiedAt) headers['If-Modified-Since'] = validators.modifiedAt;
+	return headers;
+}
+
+/** Header lookup that doesn't assume a casing. HTTP header names are case-insensitive, and which
+ *  case a given stack hands back is not something to build on. */
+function header(headers: Record<string, string>, name: string): string | undefined {
+	const match = Object.keys(headers).find((key) => key.toLowerCase() === name);
+	return match ? headers[match] : undefined;
+}
+
+/**
+ * A chapter set's fingerprint, for telling whether the publisher has changed it.
+ *
+ * Hashes the *table* rather than the chapters, so it measures exactly what a note would hold: a
+ * change the table can't represent — the `endTime` or `location` Downlink doesn't ingest, a
+ * reordering that sorts back to the same place — correctly isn't a change worth offering anybody.
+ */
+export function hashChapters(chapters: PodcastChapter[]): string {
+	return hashText(chaptersSection(chapters));
+}
+
+/**
+ * Reads the JSON chapters format (v1.2) into the subset Downlink keeps.
+ *
+ * Every field is validated rather than trusted: this is a JSON file on a stranger's server, reached
+ * by following a URL out of an XML file on another one. A chapter missing the format's one required
+ * field (`startTime`) is dropped, since without it there's nothing to number, sort, or seek to;
+ * everything else is optional and simply comes back undefined.
+ *
+ * Sorted by start time. The format says chapters are "assumed to be in ascending order", which is an
+ * assumption and not a guarantee — and the order is what the table's numbering and the panel's
+ * which-chapter-is-playing lookup are both built on.
+ */
+export function parseChaptersJson(text: string): PodcastChapter[] {
+	let data: unknown;
+	try {
+		data = JSON.parse(text);
+	} catch {
+		return [];
+	}
+
+	if (!isRecord(data) || !Array.isArray(data.chapters)) return [];
+
+	const chapters: PodcastChapter[] = [];
+	for (const raw of data.chapters) {
+		if (!isRecord(raw)) continue;
+
+		const { startTime } = raw;
+		if (typeof startTime !== 'number' || !Number.isFinite(startTime) || startTime < 0) continue;
+
+		chapters.push({
+			startSeconds: startTime,
+			title: cleanText(raw.title),
+			url: httpUrl(raw.url),
+			imageUrl: httpUrl(raw.img),
+		});
+	}
+
+	return sortByStart(chapters);
+}
+
+/**
+ * The `# Chapters` block written into an episode note's body, or nothing when there are no chapters.
+ *
+ * A markdown table rather than a list: a chapter is five facts, and five facts per row is a table
+ * everywhere else in the world. It renders in reading view, in Live Preview, and on Obsidian
+ * Publish, and it's the shape a reader can edit a title in without needing to know anything about
+ * Downlink.
+ *
+ * Start times are written as timecodes rather than raw seconds — this is a note a person reads, and
+ * "1:09:21" is the form the same number takes in the transport bar a few pixels away. parseTimecode
+ * reads them back, so nothing is lost but the fractions of a second, which no seek can hear.
+ *
+ * URLs go in bare. They're long, and a shortened label would read better — but this table is the
+ * archival record of a file that lives on someone else's server and can be edited or deleted after
+ * publication, so the whole URL is the point. Obsidian links a bare URL in reading view anyway.
+ */
+export function chaptersSection(chapters: PodcastChapter[]): string {
+	const table = chaptersTable(chapters);
+	return table ? `# ${CHAPTERS_HEADING}\n\n${table}\n` : '';
+}
+
+/**
+ * Just the table, without the heading over it — what goes *inside* an existing `# Chapters` section
+ * when the user applies an update to one. Empty when there are no chapters, which is what makes both
+ * this and chaptersSection safe to call unconditionally.
+ */
+export function chaptersTable(chapters: PodcastChapter[]): string {
+	if (chapters.length === 0) return '';
+
+	const rows = chapters.map((chapter, index) => tableRow(tableCells(chapter, index)));
+	return [tableRow([...COLUMNS]), tableRow(COLUMNS.map(() => '---')), ...rows].join('\n');
+}
+
+/** One chapter's cells, placed by the same layout the reader uses rather than listed in order — so
+ *  reordering COLUMNS moves the writer and the reader together, and can't put a start time in the
+ *  column the reader looks for a URL in. */
+function tableCells(chapter: PodcastChapter, index: number): string[] {
+	const cells = COLUMNS.map(() => '');
+	cells[NUMBER_COLUMN] = String(index + 1);
+	cells[DEFAULT_LAYOUT.title] = chapter.title ?? '';
+	cells[DEFAULT_LAYOUT.start] = formatTimecode(chapter.startSeconds);
+	cells[DEFAULT_LAYOUT.url] = chapter.url ?? '';
+	cells[DEFAULT_LAYOUT.image] = chapter.imageUrl ?? '';
+	return cells;
+}
+
+/**
+ * Reads a `# Chapters` section's markdown back into chapters.
+ *
+ * Deliberately tolerant of a table the user has edited, because they're allowed to: rows are found
+ * by looking for a cell that parses as a timecode in the start column, which means the header row
+ * and the `---` separator filter themselves out without this having to know which line they were on.
+ * A row that doesn't parse is skipped rather than failing the whole read, so one mangled line costs
+ * one chapter instead of all of them.
+ *
+ * Numbers are taken from position rather than from the `#` column, so the panel and the note agree
+ * even if a hand-edit renumbered them.
+ */
+export function parseChaptersTable(markdown: string): PodcastChapter[] {
+	const rows = markdown
+		.split('\n')
+		.map((line) => line.trim())
+		.filter((line) => line.startsWith('|'))
+		.map(splitTableRow);
+
+	const layout = columnLayout(rows);
+	const chapters: PodcastChapter[] = [];
+
+	for (const cells of rows) {
+		const startSeconds = parseTimecode(cells[layout.start] ?? '');
+		if (startSeconds === undefined) continue;
+
+		chapters.push({
+			startSeconds,
+			title: cleanText(cells[layout.title]),
+			url: cellUrl(cells[layout.url]),
+			imageUrl: cellUrl(cells[layout.image]),
+		});
+	}
+
+	return sortByStart(chapters);
+}
+
+/**
+ * Works out which cell holds which field, by reading the table's own header row.
+ *
+ * Positions are not a safe assumption across time: the columns have been reordered once already, and
+ * a note written by an earlier build still sits in the vault with its own order and its own header
+ * saying so. Reading the header is what lets both be understood, rather than a reorder silently
+ * emptying the chapters tab on every note written before it.
+ *
+ * A table with no recognizable header — the user renamed the columns — falls back to the current
+ * order, which is the best guess available and the behavior this replaced.
+ */
+function columnLayout(rows: string[][]): ColumnLayout {
+	for (const cells of rows) {
+		const headings = cells.map((cell) => cell.toLowerCase());
+		const start = headings.indexOf('start');
+		const title = headings.indexOf('chapter');
+		// Both, because one alone could be a chapter titled "Start". A row carrying the two of them as
+		// whole cells is a header; a row carrying a timecode is not.
+		if (start === -1 || title === -1) continue;
+
+		return { title, start, url: headings.indexOf('link'), image: headings.indexOf('image') };
+	}
+
+	return DEFAULT_LAYOUT;
+}
+
+/** Ascending by start time, which is what the numbering and the playhead lookup both assume. */
+function sortByStart(chapters: PodcastChapter[]): PodcastChapter[] {
+	return chapters.sort((a, b) => a.startSeconds - b.startSeconds);
+}
+
+function tableRow(cells: string[]): string {
+	return `| ${cells.map(escapeCell).join(' | ')} |`;
+}
+
+/**
+ * Makes one publisher-supplied string safe to sit in a table cell.
+ *
+ * A raw `|` would end the cell early and shift every column after it — a chapter titled "Rock | Paper
+ * | Scissors" would otherwise write three columns of nonsense into a five-column table and take the
+ * reader's row count with it. Newlines break the row outright, so they collapse to spaces.
+ */
+function escapeCell(value: string): string {
+	return value.replace(/\s+/g, ' ').replace(/\|/g, '\\|').trim();
+}
+
+/** Splits a `| a | b |` row into its cells, undoing escapeCell. The lookbehind is what keeps an
+ *  escaped pipe inside a chapter title from splitting the cell it's part of. */
+function splitTableRow(row: string): string[] {
+	return row
+		.replace(/^\|/, '')
+		.replace(/\|$/, '')
+		.split(/(?<!\\)\|/)
+		.map((cell) => cell.replace(/\\\|/g, '|').trim());
+}
+
+/** A URL cell, whether it holds the bare URL this file writes or a markdown link a user replaced it
+ *  with. Anything that isn't http(s) comes back undefined — see httpUrl. */
+function cellUrl(cell: string | undefined): string | undefined {
+	const raw = cell?.trim();
+	if (!raw) return undefined;
+
+	const markdownLink = /^\[[^\]]*\]\(([^)\s]+)/.exec(raw);
+	return httpUrl(markdownLink ? markdownLink[1] : raw);
+}
+
+/** One line of prose, or nothing. Whitespace is collapsed because a chapter title arrives from a JSON
+ *  file that may have wrapped it, and it has one line of a table row to live in. */
+function cleanText(value: unknown): string | undefined {
+	if (typeof value !== 'string') return undefined;
+	const text = value.replace(/\s+/g, ' ').trim();
+	return text.length > 0 ? text : undefined;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+	return typeof value === 'object' && value !== null;
+}
