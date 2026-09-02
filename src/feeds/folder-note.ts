@@ -18,6 +18,7 @@
 import { TFile } from 'obsidian';
 import DownlinkPlugin from '../main';
 import { DownlinkContentType, DownlinkManifestEntry } from '../types';
+import { ensureListEntry } from '../utils/frontmatter';
 
 /** Basename every folder note is created with — the web's own name for "the page this directory is". */
 export const FOLDER_NOTE_BASENAME = 'index';
@@ -183,32 +184,6 @@ export function removeFolderNoteCssClass(fm: Record<string, unknown>): void {
 export function ensureAlias(fm: Record<string, unknown>, title: string): void {
 	const alias = title.trim();
 	if (alias) ensureListEntry(fm, 'aliases', alias);
-}
-
-/**
- * Appends `value` to a list-valued frontmatter key, if it isn't already in it.
- *
- * Both keys this serves are Obsidian's own and the user's to add to, so this appends rather than
- * assigns, and leaves the list completely untouched once the value is present — otherwise every
- * refresh would reorder or flatten entries the user put there themselves, rewriting the note each
- * time it ran.
- */
-function ensureListEntry(fm: Record<string, unknown>, key: string, value: string): void {
-	const existing: unknown = fm[key];
-
-	if (Array.isArray(existing)) {
-		const entries = existing as unknown[];
-		if (!entries.includes(value)) fm[key] = [...entries, value];
-		return;
-	}
-
-	// Obsidian accepts a bare string as a one-entry list; normalize it rather than dropping it.
-	if (typeof existing === 'string' && existing.length > 0) {
-		if (existing !== value) fm[key] = [existing, value];
-		return;
-	}
-
-	fm[key] = [value];
 }
 
 function parentPath(path: string): string {
