@@ -63,7 +63,7 @@ export class AddFeedModal extends Modal {
 		// idea — a YouTube channel is already the top of its own tree.
 		this.networkSetting = new Setting(contentEl)
 			.setName('Podcast network')
-			.setDesc('Groups this show under a network folder, alongside the other shows on it.')
+			.setDesc("File this feed under a podcast network's folder.")
 			// Stacks the control under the label instead of squeezing it into the narrow right-hand
 			// column, which a dropdown and a text field don't fit in.
 			.setClass('downlink-network-setting');
@@ -97,7 +97,8 @@ export class AddFeedModal extends Modal {
 		resultsEl.empty();
 
 		if (this.isSearching()) {
-			setting.setName('Podcast').setDesc('Search by name, or paste a feed URL.');
+			// No description: the field's own placeholder already says both of the things one would.
+			setting.setName('Podcast').setDesc('');
 			renderPodcastSearch(this.plugin, { inputEl: setting.controlEl, resultsEl }, this.searchState);
 			return;
 		}

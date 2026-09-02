@@ -7,6 +7,7 @@
 
 import { App, Modal, Notice, Setting } from 'obsidian';
 import DownlinkPlugin from '../main';
+import { addClearButton } from './clear-button';
 import { createPodcastNetwork } from '../feeds/podcast-network';
 
 export class AddNetworkModal extends Modal {
@@ -21,11 +22,11 @@ export class AddNetworkModal extends Modal {
 		contentEl.createEl('h2', { text: 'Add podcast network' });
 		contentEl.createEl('p', {
 			cls: 'downlink-modal-status',
-			text: 'Creates a folder for the network. Podcasts on it can be filed there when you add them.',
+			text: "Create a new folder for the podcast network. File newly added podcast feeds under the network's folder.",
 		});
 
 		const nameSetting = new Setting(contentEl).setName('Network name').addText((text) =>
-			text.setPlaceholder('Relay FM').onChange((value) => {
+			text.setPlaceholder('My podcast network').onChange((value) => {
 				this.name = value;
 			}),
 		);
@@ -35,6 +36,16 @@ export class AddNetworkModal extends Modal {
 		input?.addEventListener('keydown', (evt: KeyboardEvent) => {
 			if (evt.key === 'Enter') void this.submit();
 		});
+		// The same clear button the podcast search carries. TextComponent's onChange doesn't fire for
+		// a value set in code, so the name it's tracking has to be emptied here too.
+		if (input) {
+			addClearButton(input, {
+				label: 'Clear name',
+				onClear: () => {
+					this.name = '';
+				},
+			});
+		}
 		input?.focus();
 
 		new Setting(contentEl)

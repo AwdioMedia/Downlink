@@ -243,10 +243,15 @@ export class DownlinkDashboardView extends ItemView {
 				network: choice?.network,
 				networkIsNew: choice?.networkIsNew,
 			});
-			// Emptied so the form is ready for the next feed rather than still showing the one just
-			// added. The registry change re-renders the view, which repaints from this cleared state.
+			// Emptied so the form is ready for the next feed rather than still showing the term that
+			// found the one just added.
 			this.newFeedUrl = '';
 			this.resetSearchState();
+			// Rendered here rather than left to the re-render the registry change brings: that one is
+			// debounced and fires from wherever in the ingest the last data change landed, which is
+			// while this is still awaiting rather than after it. Clearing the state alone leaves the
+			// field itself showing the old term, since its value is only read when the field is built.
+			this.render();
 		} catch (error) {
 			new Notice(`Downlink: failed to add feed — ${error instanceof Error ? error.message : String(error)}`);
 		}

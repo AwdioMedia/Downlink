@@ -70,7 +70,7 @@ export function renderNetworkPicker(
 		const toggleLabel = container.createEl('label', { cls: 'downlink-network-toggle' });
 		const checkbox = toggleLabel.createEl('input', { attr: { type: 'checkbox' } });
 		checkbox.checked = state.enabled;
-		toggleLabel.createSpan({ text: 'Part of a podcast network' });
+		toggleLabel.createSpan({ text: 'Add to podcast network' });
 		checkbox.addEventListener('change', () => {
 			state.enabled = checkbox.checked;
 			// Nothing existing to pick from means the only way forward is naming one, so start there

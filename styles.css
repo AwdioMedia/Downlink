@@ -1730,14 +1730,64 @@ button.downlink-dashboard-tab {
 	min-width: 0;
 }
 
+/* A field with a clear button at its end (see src/ui/clear-button.ts). The button is laid over the
+ * end of the input rather than placed beside it, which is where Obsidian's own search boxes put
+ * theirs — a control outside the field's border reads as another control in the row rather than as
+ * part of the field. Inline by default so wrapping a field never changes its width; the callers that
+ * want the room they're in ask for it below. */
+.downlink-clear-field {
+	position: relative;
+	display: inline-flex;
+	/* A flex item's floor is its content, so without this a long placeholder pushes the field past
+	 * the edge of the row it's in instead of shrinking. */
+	min-width: 0;
+}
+
+.downlink-clearable-input {
+	/* Reserves the room the clear button is drawn over, so a long value ends short of it rather than
+	 * running underneath it: the icon, plus clickable-icon's own padding either side (--size-2-3,
+	 * its widest — a Setting's control column tightens it to --size-2-2), plus the offset it's inset
+	 * by, plus that again as the gap before the text. Chromium's own cancel button doesn't have to be
+	 * accounted for: Obsidian hides it app-wide for every input[type=search]. */
+	padding-inline-end: calc(var(--icon-m) + var(--size-2-3) * 2 + var(--size-4-1) * 2);
+}
+
+.downlink-clear-button {
+	position: absolute;
+	inset-inline-end: var(--size-4-1);
+	top: 50%;
+	transform: translateY(-50%);
+	color: var(--text-faint);
+}
+
+.downlink-clear-button:hover {
+	color: var(--text-normal);
+}
+
+/* In the dashboard's add-feed row the field's box stands where its input used to, so it takes the
+ * row the same way. */
+.downlink-add-feed-source .downlink-clear-field {
+	flex: 1;
+}
+
 /* The Apple Podcasts search (see src/ui/podcast-search.ts). */
 .downlink-podcast-search-input {
 	width: 100%;
 }
 
-/* In the modal the field sits in Obsidian's right-hand control column, which sizes to its contents
- * — without this it's a fraction of the dialog's width for something that's the dialog's subject. */
+/* The field is the dialog's subject, so it gets the dialog's width: stacked under its own label the
+ * way the network picker below it is, rather than squeezed into Obsidian's right-hand control
+ * column, which shares the row with the label and cuts the placeholder off mid-sentence. */
+.downlink-source-setting {
+	display: block;
+}
+
 .downlink-source-setting .setting-item-control {
+	justify-content: flex-start;
+	margin-top: var(--size-4-2);
+}
+
+.downlink-source-setting .downlink-clear-field {
 	flex: 1;
 }
 

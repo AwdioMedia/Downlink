@@ -15,6 +15,7 @@
 // able to come back as they were.
 
 import DownlinkPlugin from '../main';
+import { addClearButton } from './clear-button';
 import { ApplePodcastResult, searchApplePodcasts } from '../feeds/apple-podcasts';
 import { httpUrl } from '../utils/urls';
 
@@ -85,11 +86,16 @@ export function suspendPodcastSearch(state: PodcastSearchState): void {
 }
 
 /**
- * Empties the control back to where it started, for a caller whose form has just been submitted.
+ * Empties the control back to where it started: for a caller whose form has just been submitted, and
+ * for the field's own clear button.
  *
  * Reset in place rather than replaced so the caller's field keeps pointing at the state its render
  * is painting, and the pending debounce goes with it — a timer left running would search for a show
  * that has already been added.
+ *
+ * It clears the *state*, not the DOM. The input's value is set from the term when the field is built,
+ * so a caller resetting after a submit has to re-render to see it — which is what the dashboard does
+ * rather than waiting for the re-render a data change happens to bring.
  */
 export function resetPodcastSearch(state: PodcastSearchState): void {
 	window.clearTimeout(state.timer);
@@ -192,6 +198,17 @@ export function renderPodcastSearch(
 		state.status = 'idle';
 		paint();
 		scheduleSearch(SEARCH_DEBOUNCE_MS);
+	});
+
+	// Emptying the field empties the search behind it, which is the same emptying the caller does once
+	// a feed has been added: the pending debounce dropped and the query id bumped, so a search already
+	// in flight recognizes itself as stale instead of landing in a field that was just cleared.
+	addClearButton(input, {
+		label: 'Clear search',
+		onClear: () => {
+			resetPodcastSearch(state);
+			paint();
+		},
 	});
 
 	input.addEventListener('keydown', (event) => {
