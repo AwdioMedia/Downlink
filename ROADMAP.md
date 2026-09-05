@@ -70,10 +70,12 @@ subscribe has to stay resumable, since forty feeds is forty chances for one to f
 
 ### Transcripts
 
-`<podcast:chapters>` has landed: the JSON file is written into the note body as a `# Chapters` table,
-read back out of that table by the Preview panel's chapters tab, and re-polled on every refresh so a
-publisher editing it after publication surfaces as an "Update chapters" button. See the Chapters
-section of `CLAUDE.md`.
+Chapters have landed, in both formats publishers use: `<podcast:chapters>`, whose JSON file is
+written into the note body as a `# Chapters` table, and the older Podlove Simple Chapters (`psc:`),
+whose `<psc:chapter>` elements come inline in the `<item>` and cost no request at all. Either way the
+table is read back by the Preview panel's chapters tab and re-checked on every refresh, so a
+publisher editing chapters after publication surfaces as an "Update chapters" button. See the
+Chapters section of `CLAUDE.md`.
 
 `<podcast:transcript>` is parsed and stored on episode notes as a URL, and is the same shape of
 problem one step harder. What's left is fetching the file and writing it into the note body under
@@ -92,8 +94,10 @@ parses into. And they're long: a full hour of dialogue in a note body is a diffe
 from twelve table rows, both for the file and for the Preview panel, which would want the transcript
 to follow the playhead rather than sit there as prose.
 
-Chapter support is via `<podcast:chapters>` only. Embedded ID3 chapters and chapter artwork are out
-of scope — reading those means downloading and demuxing the audio file itself.
+Chapter support is via `<podcast:chapters>` and Podlove Simple Chapters. Embedded ID3 chapters and
+chapter artwork remain out of scope — reading those means downloading and demuxing the audio file
+itself, and they can't be corrected after publication anyway, which is most of what makes the other
+two worth polling.
 
 ### A YouTube channel's description in the note body
 

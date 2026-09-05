@@ -1,5 +1,5 @@
-// Podcasting 2.0 chapters: fetching the JSON file a `<podcast:chapters>` element points at, writing
-// it into an episode note as a table, and reading that table back out again.
+// Chapters: reading the two formats a podcast feed publishes them in, writing them into an episode
+// note as a table, and reading that table back out again.
 //
 // **The note is the record, and the table is the format it's kept in.** Everything downstream, the
 // Preview panel included, reads chapters back out of the note rather than re-fetching them: it's the
@@ -18,8 +18,15 @@
 // between them, and a change to one side that missed the other would lose a listener's chapters
 // without ever failing.
 //
-// Only `<podcast:chapters>` is supported. Embedded ID3 chapter frames are out of scope — they'd mean
-// downloading and demuxing the audio file itself.
+// Two formats arrive here and leave as the same table. **Podcasting 2.0's `<podcast:chapters>`**
+// points at a JSON file, which is why the polling above exists at all. **Podlove Simple Chapters**
+// (`psc:`) predates it and is still what Podlove Publisher emits; it carries the chapters inline in
+// the `<item>` — no second request, and they change when the feed does — or names an external `.psc`
+// file, which goes down the same polled path as the JSON one. Their fields map 1:1, so everything
+// past parsePodloveChapters and parseChaptersJson is shared.
+//
+// Embedded ID3 chapter frames remain out of scope — reading those means downloading and demuxing the
+// audio file itself, and they can't be corrected after publication anyway.
 
 import { requestUrl } from 'obsidian';
 import { PodcastChapter } from '../types';
@@ -27,9 +34,19 @@ import { formatTimecode, parseTimecode } from '../utils/duration';
 import { ensureListEntry } from '../utils/frontmatter';
 import { hashText } from '../utils/hash';
 import { httpUrl } from '../utils/urls';
+import { queryNodes, queryText } from './xpath-utils';
 
 /** The H1 an episode note's chapters table lives under, after `# Show Notes`. */
 export const CHAPTERS_HEADING = 'Chapters';
+
+/**
+ * The `rel` a Podlove feed hangs an external `.psc` file off — `<atom:link rel="…" href="…">`.
+ *
+ * The same string as the namespace URI, which is the convention for a link relation nobody has
+ * registered with IANA. It's the rel that identifies the link, so it's compared as a whole rather
+ * than resolved as a namespace, and it lives here beside the parser that reads what's behind it.
+ */
+export const PODLOVE_CHAPTERS_REL = 'http://podlove.org/simple-chapters';
 
 /**
  * The table's columns, in order — every column that can be written, not every column that is.
@@ -145,7 +162,7 @@ export async function fetchChapters(url: string, validators?: ChaptersValidators
 
 	return {
 		status: 'fetched',
-		chapters: parseChaptersJson(response.text),
+		chapters: parseChaptersDocument(response.text),
 		etag: header(response.headers, 'etag'),
 		modifiedAt: header(response.headers, 'last-modified'),
 	};
@@ -214,6 +231,75 @@ export function parseChaptersJson(text: string): PodcastChapter[] {
 	}
 
 	return sortByStart(chapters);
+}
+
+/**
+ * Reads Podlove Simple Chapters — `<psc:chapters>` holding a `<psc:chapter>` per entry — out of an
+ * `<item>`, or out of a standalone `.psc` document whose root element *is* `<psc:chapters>`. The
+ * expression is relative, so one function covers both and the caller just picks the context node.
+ *
+ * The `[1]` is the spec's own rule: there must be only one `<psc:chapters>` element, and clients
+ * should ignore any extras.
+ *
+ * PSC's four attributes map exactly onto the four fields the table holds, so there's nothing here to
+ * decide about what to keep. A chapter whose `start` won't parse is dropped, the same rule
+ * parseChaptersJson applies to `startTime`: without it there's nothing to number, sort or seek to.
+ * `title` is mandatory too by the letter of the spec, but a missing one is a silent chapter
+ * everywhere else in Downlink rather than a reason to throw the entry away — see the leniency
+ * parseChapters already extends to `<podcast:chapters>` missing its required `type`.
+ *
+ * `version` is deliberately not read. The spec's header says 1.2 while its own body still says "the
+ * current version is 1.1", and nothing about the format has ever changed in a way a parser branches
+ * on — a chapter written against 1.0 parses identically today.
+ */
+export function parsePodloveChapters(doc: XMLDocument, context: Node): PodcastChapter[] {
+	const chapters = queryNodes(doc, context, 'psc:chapters[1]/psc:chapter')
+		.map((node): PodcastChapter | undefined => {
+			// Normal Play Time, which parseTimecode already reads — see its own doc comment for why a
+			// dedicated NPT parser would be the wrong move.
+			const startSeconds = parseTimecode(queryText(doc, node, '@start') ?? '');
+			if (startSeconds === undefined) return undefined;
+
+			return {
+				startSeconds,
+				title: cleanText(queryText(doc, node, '@title')),
+				url: httpUrl(queryText(doc, node, '@href')),
+				imageUrl: httpUrl(queryText(doc, node, '@image')),
+			};
+		})
+		.filter((chapter): chapter is PodcastChapter => chapter !== undefined);
+
+	return sortByStart(chapters);
+}
+
+/**
+ * A fetched chapters file, whichever of the two formats it turns out to be in.
+ *
+ * **Told apart by the first character, not by `Content-Type`.** A `.psc` served as `text/plain` and
+ * a JSON chapters file served as `application/octet-stream` are both routine — a header a publisher's
+ * web server guessed from a file extension is not something to hang a parse on, where `<` versus `{`
+ * separates XML from JSON with no ambiguity at all. It also means a `<podcast:chapters>` URL that
+ * actually points at a PSC file works, which publishers do.
+ *
+ * The BOM strip is not defensive programming for its own sake: Podlove's own reference parser strips
+ * `\xef\xbb\xbf` explicitly, which is what production taught them.
+ */
+export function parseChaptersDocument(text: string): PodcastChapter[] {
+	const trimmed = text.replace(/^\uFEFF/, '').trimStart();
+	return trimmed.startsWith('<') ? parseChaptersXml(trimmed) : parseChaptersJson(trimmed);
+}
+
+/** A standalone Podlove `.psc` document. Malformed XML reads as no chapters rather than throwing —
+ *  nothing in the chapters path throws, because this is a second server's file and failing the
+ *  refresh that just ingested the episode over it is a far worse trade. */
+function parseChaptersXml(text: string): PodcastChapter[] {
+	const doc = new DOMParser().parseFromString(text, 'text/xml');
+	if (doc.querySelector('parsererror')) {
+		console.warn('[Downlink] Chapters file is not well-formed XML.');
+		return [];
+	}
+
+	return parsePodloveChapters(doc, doc);
 }
 
 /**

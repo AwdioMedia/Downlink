@@ -66,8 +66,9 @@ Not certification criteria — just how Downlink is built:
   `<itunes:complete>`, `<podcast:guid>`, and `<itunes:new-feed-url>` are all ingested and surfaced
   rather than quietly ignored.
 - **Podcasting 2.0 throughout.** `<podcast:alternateEnclosure>` drives HLS playback,
-  `<podcast:chapters>` becomes a table in the episode note and a chapters tab in Preview,
-  `<podcast:podroll>` is parsed, and namespaces declared by the feed are recorded on the show note.
+  `<podcast:chapters>` becomes a table in the episode note and a chapters tab in Preview — as do
+  Podlove Simple Chapters, for the shows still publishing those — `<podcast:podroll>` is parsed, and
+  namespaces declared by the feed are recorded on the show note.
 - **Your keys, your keychain.** API keys live in Obsidian's encrypted keychain, never in a synced
   config file, and are read at the moment of use so revoking one takes effect immediately.
 
@@ -172,13 +173,13 @@ Create databases
 > Yes. Transcripts live in the body of a note. Downlink utilizes [Subtitles MD](https://community.obsidian.md/plugins/subtitles-md) for .srt. and .vtt support.
 
 **Do you support chapters? Chapter artwork?**
-> Yes, but only via the `<podcast:chapters>` tag. Downlink does not support embedded ID3 tags for chapters or chapter artwork.
-> The chapters file becomes a `# Chapters` table in the note body — number, title and start time, plus a link and an image URL where the chapters carry them — and the note is then the record. Editing a title or deleting a row in that table changes what Downlink shows you.
+> Yes, in both formats publishers use: Podcasting 2.0's `<podcast:chapters>`, and the older **Podlove Simple Chapters** (`psc:`) that predates it and is still what Podlove Publisher emits. If a show publishes both, the Podcasting 2.0 file is used. Downlink does not support embedded ID3 tags for chapters or chapter artwork — reading those means downloading and demuxing the audio file itself.
+> Either way the chapters become a `# Chapters` table in the note body — number, title and start time, plus a link and an image URL where the chapters carry them — and the note is then the record. Editing a title or deleting a row in that table changes what Downlink shows you.
 > Episodes with chapters get a **Chapters** tab in the Preview panel beside their show notes. Selecting a chapter jumps the player to it (it won't start playback on its own), the chapter you're in is highlighted, and chapter artwork appears on the player while that chapter plays.
-> Episodes ingested before chapters existed pick them up on the next refresh, as long as they're still inside the feed's window — anything older than that has no `<podcast:chapters>` URL left in the feed for Downlink to follow.
+> Episodes ingested before chapters existed pick them up on the next refresh, as long as they're still inside the feed's window — anything older than that has nothing left in the feed for Downlink to follow.
 
 **What if a publisher edits their chapters after the episode is out?**
-> That's the main thing JSON chapters can do that chapters baked into an mp3 can't, so Downlink watches for it. Every refresh re-checks the chapters file (conditionally, so an unchanged one costs almost nothing), and when a publisher adds chapters, corrects a title, or fixes a start time, the feed's row in the dashboard grows an **Update chapters** button.
+> That's the main thing a chapters file can do that chapters baked into an mp3 can't, so Downlink watches for it. Every refresh re-checks the file (conditionally, so an unchanged one costs almost nothing), and when a publisher adds chapters, corrects a title, or fixes a start time, the feed's row in the dashboard grows an **Update chapters** button. Podlove chapters written straight into the feed are watched the same way, and cost nothing to re-check at all — they arrive with the feed.
 > It waits for that click rather than rewriting the table on a schedule. The table is in your note body, which is yours — you may have corrected a title yourself — and Downlink doesn't overwrite your notes without being asked. It's the same arrangement as **Update show notes**.
 > Applying an update replaces only the table under `# Chapters`; your show notes and anything else you've written are untouched. A publisher who *removes* their chapters doesn't blank the table — your note keeps the record.
 

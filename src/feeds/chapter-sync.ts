@@ -16,7 +16,7 @@
 
 import { Notice, TFile } from 'obsidian';
 import DownlinkPlugin from '../main';
-import { DownlinkFeed, DownlinkManifestEntry, PodcastChapter, PodcastEpisode } from '../types';
+import { DownlinkFeed, DownlinkManifestEntry, PodcastChapter, PodcastChapterSource, PodcastEpisode } from '../types';
 import {
 	CHAPTERS_CSS_CLASS,
 	CHAPTERS_HEADING,
@@ -38,8 +38,8 @@ import { parsePodcastFeed } from './podcast-rss-parser';
  *
  * Three things happen here, in the order the hashes require:
  *
- * 1. **The file is polled**, conditionally where the server gave us something to poll with. An
- *    unchanged file is the overwhelmingly common answer and costs a bodiless 304.
+ * 1. **What the source is publishing right now is read** — a poll for a chapters file, nothing at
+ *    all for Podlove's inline chapters, which arrived with the feed. See currentChapters.
  * 2. **A note that has never had a chapters section gets one appended.** That covers an episode
  *    ingested before this existed and one whose chapters file was down at ingest, and it's safe for
  *    the reason applyDescriptionUpdates gives when it appends: nothing existing is touched.
@@ -55,18 +55,12 @@ export async function syncChapters(
 	entry: DownlinkManifestEntry,
 	episode: PodcastEpisode,
 ): Promise<void> {
-	const url = episode.chapters?.url;
-	if (!url) return;
+	if (!episode.chapters) return;
 
-	// Validators only once this note has a section to compare against. Before that a 304 would be an
-	// answer with nothing behind it — the server saying "same as last time" about a file whose
-	// contents never reached the note.
-	const result = await fetchChapters(url, entry.chaptersHash === undefined ? undefined : validators(entry));
-	if (result.status !== 'fetched') return;
+	const chapters = await currentChapters(entry, episode.chapters);
+	if (!chapters) return;
 
-	rememberValidators(entry, result);
-
-	const incoming = hashChapters(result.chapters);
+	const incoming = hashChapters(chapters);
 	// Always, and before the branch below: this is what the source published, whether or not anything
 	// is done about it.
 	entry.sourceChaptersHash = incoming;
@@ -78,13 +72,39 @@ export async function syncChapters(
 	// trackDescriptionDrift makes on first sighting: nothing can be inferred about edits that happened
 	// before now, so the note is assumed to match and only later changes are reported. Claiming the
 	// hash either way is what stops this being reconsidered on every refresh forever.
-	if (result.chapters.length === 0 || hasChaptersHeading(plugin, file)) {
+	if (chapters.length === 0 || hasChaptersHeading(plugin, file)) {
 		entry.chaptersHash = incoming;
 		return;
 	}
 
-	await appendChapters(plugin, file, result.chapters);
+	await appendChapters(plugin, file, chapters);
 	entry.chaptersHash = incoming;
+}
+
+/**
+ * What the source is publishing right now, or undefined when there's nothing new to measure.
+ *
+ * Podlove's inline chapters are always both: they came down with the `<item>` this refresh just
+ * parsed, so they're current by construction and can't be unavailable — which makes syncChapters the
+ * same shape as syncXml for them, and for the same reason (see xml-section.ts, whose own comment
+ * describes itself as this with the fetch taken out).
+ *
+ * A file is polled, conditionally once this note has a section to compare against. Before that a 304
+ * would be an answer with nothing behind it — the server saying "same as last time" about a file
+ * whose contents never reached the note.
+ */
+async function currentChapters(
+	entry: DownlinkManifestEntry,
+	source: PodcastChapterSource,
+): Promise<PodcastChapter[] | undefined> {
+	if (source.kind === 'inline') return source.chapters;
+
+	const result = await fetchChapters(source.url, entry.chaptersHash === undefined ? undefined : validators(entry));
+	// `unchanged` and `unavailable` alike: nothing new to measure, and nothing to change.
+	if (result.status !== 'fetched') return undefined;
+
+	rememberValidators(entry, result);
+	return result.chapters;
 }
 
 /** Seeds both hashes for a note created with its chapters already in the body, so it starts out
@@ -142,18 +162,26 @@ export async function applyChapterUpdates(plugin: DownlinkPlugin, feedId: string
 
 	let updated = 0;
 	for (const entry of pending) {
-		const url = episodeByGuid.get(entry.sourceId)?.chapters?.url;
-		if (!url) continue;
+		const source = episodeByGuid.get(entry.sourceId)?.chapters;
+		if (!source) continue;
 
 		const file = plugin.app.vault.getAbstractFileByPath(entry.path);
 		if (!(file instanceof TFile)) continue;
 
-		const result = await fetchChapters(url);
-		if (result.status !== 'fetched') continue;
+		// Podlove's inline chapters came back with the feed re-parsed above, so the "re-fetch" for
+		// those has already happened — one request for the whole feed rather than one per episode.
+		let chapters: PodcastChapter[];
+		if (source.kind === 'inline') {
+			chapters = source.chapters;
+		} else {
+			const result = await fetchChapters(source.url);
+			if (result.status !== 'fetched') continue;
 
-		rememberValidators(entry, result);
+			rememberValidators(entry, result);
+			chapters = result.chapters;
+		}
 
-		const table = chaptersTable(result.chapters);
+		const table = chaptersTable(chapters);
 		if (!table) {
 			// Nothing left at the source. Settled, not applied — see the note above.
 			entry.chaptersHash = entry.sourceChaptersHash;
@@ -162,7 +190,7 @@ export async function applyChapterUpdates(plugin: DownlinkPlugin, feedId: string
 
 		await replaceSection(plugin, file, CHAPTERS_HEADING, table);
 		await claimChaptersCssClass(plugin, file);
-		entry.chaptersHash = hashChapters(result.chapters);
+		entry.chaptersHash = hashChapters(chapters);
 		entry.sourceChaptersHash = entry.chaptersHash;
 		updated++;
 	}

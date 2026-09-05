@@ -27,21 +27,39 @@ export interface PodcastTranscript {
 	rel?: string;
 }
 
-export interface PodcastChapters {
-	url: string;
-	/** The chapters file's mime type, `application/json+chapters` per the spec. Optional here though
-	 *  the tag declares it required: plenty of feeds ship the `url` alone, and refusing those would
-	 *  throw the chapters away over an attribute nothing downstream reads. */
-	type?: string;
-}
+/**
+ * Where one episode's chapters come from.
+ *
+ * A union rather than a field per format, because an episode has exactly **one** chapter source. The
+ * precedence between `<podcast:chapters>` and Podlove's `<psc:chapters>` is settled once, in
+ * parseChapters, so the handful of places that read this can't each decide it differently — and a
+ * `kind` they have to narrow is what stops one of them quietly assuming there's a URL to poll.
+ *
+ * `file` is a chapters document on the publisher's server, which is what makes the whole polling
+ * arrangement in chapter-sync.ts necessary and worthwhile: it can be corrected long after the
+ * episode is out. `inline` is Podlove's embedded form, which arrives with the feed — no request, and
+ * it changes exactly when the `<item>` does.
+ */
+export type PodcastChapterSource =
+	| {
+			kind: 'file';
+			url: string;
+			/** The chapters file's mime type, `application/json+chapters` per the `<podcast:chapters>`
+			 *  spec. Optional here though that tag declares it required: plenty of feeds ship the `url`
+			 *  alone, and refusing those would throw the chapters away over an attribute nothing
+			 *  downstream reads. Absent for a Podlove `<atom:link>`, which declares no type. */
+			type?: string;
+	  }
+	| { kind: 'inline'; chapters: PodcastChapter[] };
 
 /**
- * One entry from an episode's Podcasting 2.0 chapters JSON file — the file `<podcast:chapters>`
- * points at, fetched separately from the feed itself.
+ * One of an episode's chapters, however they reached Downlink — an entry in the Podcasting 2.0
+ * chapters JSON file, or a `<psc:chapter>` from a Podlove feed. The two formats' fields map 1:1 onto
+ * these four, which is why everything downstream of parsing is shared.
  *
- * A deliberate subset of that format. `endTime` is redundant with the next chapter's start, and
- * `location`, `toc` and `value` have nowhere to go in the five-column table a person reads. See
- * src/feeds/chapters.ts.
+ * A deliberate subset of the JSON format. `endTime` is redundant with the next chapter's start, and
+ * `location`, `toc` and `value` have nowhere to go in the five-column table a person reads. PSC has
+ * no field this leaves behind. See src/feeds/chapters.ts.
  */
 export interface PodcastChapter {
 	/** Seconds from the start of the episode, keeping the format's float precision. */
@@ -130,7 +148,7 @@ export interface PodcastEpisode {
 	explicit?: boolean;
 	imageUrl?: string;
 	alternateEnclosures: PodcastAlternateEnclosure[];
-	chapters?: PodcastChapters;
+	chapters?: PodcastChapterSource;
 	transcripts: PodcastTranscript[];
 	/** This episode's `<item>` element, re-serialized on its own — what goes in the note's `# XML`
 	 *  section. See src/feeds/xml-section.ts. */

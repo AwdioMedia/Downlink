@@ -5,13 +5,14 @@ import {
 	ParsedPodcastFeed,
 	PodcastAlternateEnclosure,
 	PodcastCategory,
-	PodcastChapters,
+	PodcastChapterSource,
 	PodcastEpisode,
 	PodcastFeedMetadata,
 	PodcastFunding,
 	PodcastRemoteItem,
 	PodcastTranscript,
 } from '../types';
+import { PODLOVE_CHAPTERS_REL, parsePodloveChapters } from './chapters';
 import {
 	parseDurationSeconds,
 	parseExplicit,
@@ -341,18 +342,39 @@ function parseAlternateEnclosures(doc: XMLDocument, context: Node): PodcastAlter
 }
 
 /**
- * The `<podcast:chapters>` element, which points at a JSON file rather than carrying the chapters
- * itself — see src/feeds/chapters.ts for what happens to that URL.
+ * Where this episode's chapters come from, out of the three ways a feed can say so.
+ *
+ * **`<podcast:chapters>` wins.** It's the current standard and the richer format, and it's the only
+ * ordering with no migration cost: an episode already tracked through it keeps the exact chapter set
+ * its note was hashed against, where letting Podlove overrule it would light up an "Update chapters"
+ * button on every dual-source episode in every vault the first time this shipped.
  *
  * Gated on `url` alone. The tag declares `type` required too, but an element with a URL and no type
  * is a chapters file the publisher plainly meant to publish, and dropping it over a missing
  * attribute nothing downstream reads would cost the listener their chapters to enforce a rule
  * against nobody.
+ *
+ * Then Podlove Simple Chapters, external form before inline, because a file on a server can be
+ * corrected after publication and an `<item>` that has already gone out mostly isn't — the same
+ * argument chapter-sync.ts is built on. A feed carrying both Podlove forms is unusual either way.
+ *
+ * **The external link is read at item level only**, deliberately. The spec's wording puts it in
+ * `<channel>`, where it would name one chapter file for an entire feed and hand every episode the
+ * same chapters, which is plainly not what a per-episode chapter list means. The unprefixed `<link>`
+ * is probed alongside `<atom:link>` because the spec's own example writes its sibling elements that
+ * way; a plain RSS `<item><link>` carries no `@rel`, so it can't be caught by mistake.
  */
-function parseChapters(doc: XMLDocument, item: Node): PodcastChapters | undefined {
+function parseChapters(doc: XMLDocument, item: Node): PodcastChapterSource | undefined {
 	const url = queryText(doc, item, 'podcast:chapters/@url');
-	if (!url) return undefined;
-	return { url, type: queryText(doc, item, 'podcast:chapters/@type') };
+	if (url) return { kind: 'file', url, type: queryText(doc, item, 'podcast:chapters/@type') };
+
+	const podloveUrl =
+		queryText(doc, item, `atom:link[@rel='${PODLOVE_CHAPTERS_REL}']/@href`) ??
+		queryText(doc, item, `link[@rel='${PODLOVE_CHAPTERS_REL}']/@href`);
+	if (podloveUrl) return { kind: 'file', url: podloveUrl };
+
+	const inline = parsePodloveChapters(doc, item);
+	return inline.length > 0 ? { kind: 'inline', chapters: inline } : undefined;
 }
 
 function parseTranscripts(doc: XMLDocument, item: Node): PodcastTranscript[] {

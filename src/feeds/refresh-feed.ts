@@ -736,11 +736,13 @@ async function createItemNote(
 	// reached it — which matches publication order for the first batch and never again, so every
 	// episode picked up later sorts below the entire back catalogue. See src/utils/file-times.ts.
 	const publishedAt = isEpisode ? (item as PodcastEpisode).pubDate : (item as YouTubeVideo).publishedAt;
-	// The one field on an episode note that costs a second request: chapters live in a JSON file on
-	// the publisher's server rather than in the feed. Fetched unconditionally here, because there's
-	// nothing yet to compare against; every refresh after this one goes through syncChapters, which
-	// polls the same file and watches for the publisher editing it.
-	const chapters = isEpisode ? await fetchEpisodeChapters(item as PodcastEpisode) : undefined;
+	// The one field on an episode note that can cost a second request: `<podcast:chapters>` and
+	// Podlove's external form both name a file on the publisher's server rather than carrying the
+	// chapters in the feed. Fetched unconditionally here, because there's nothing yet to compare
+	// against; every refresh after this one goes through syncChapters, which polls the same file and
+	// watches for the publisher editing it. Podlove's inline form costs nothing — it arrived with the
+	// feed, so the note gets its table on this first pass either way.
+	const chapters = isEpisode ? await resolveEpisodeChapters(item as PodcastEpisode) : undefined;
 	// The publisher's own markup, last — it's the one section nobody opens a note to read, and the
 	// only one that isn't Downlink's reading of the feed but the feed itself. Podcasts only, and only
 	// where this feed embeds it — its own override, or the vault default it inherits. See
@@ -769,7 +771,7 @@ async function createItemNote(
 	if (entry) {
 		trackDescriptionDrift(entry, descriptionBody(item, isEpisode));
 		if (!isEpisode) entry.detailsVersion = VIDEO_DETAILS_VERSION;
-		// Only once the fetch actually landed. An episode whose chapters file was unreachable leaves
+		// Only once the chapters actually landed. An episode whose chapters file was unreachable leaves
 		// both hashes unset, which is what tells the next refresh this note still needs its section
 		// written rather than merely watched for drift.
 		if (chapters) seedChapterHashes(entry, chapters);
@@ -837,22 +839,24 @@ async function updateItemNoteFrontmatter(
 }
 
 /**
- * An episode's chapters as they stand right now, or undefined when there are none to fetch or the
- * fetch is worth retrying.
+ * An episode's chapters as they stand right now, or undefined when there are none, or when a fetch
+ * failed in a way worth retrying.
  *
  * Only used at note *creation*, where there's nothing yet to compare against and the answer goes
  * straight into the body. A refresh of an already-tracked note goes through syncChapters instead,
- * which polls the same file conditionally and measures it against what the note holds.
+ * which polls conditionally and measures the result against what the note holds.
  *
- * Nothing here throws. Chapters are a second server, reached by following a URL out of the feed, and
- * failing the refresh that just ingested the episode because that server was down would be a far
- * worse trade than a note without its chapters table.
+ * Nothing here throws. A chapters file is a second server, reached by following a URL out of the
+ * feed, and failing the refresh that just ingested the episode because that server was down would be
+ * a far worse trade than a note without its chapters table.
  */
-async function fetchEpisodeChapters(episode: PodcastEpisode): Promise<PodcastChapter[] | undefined> {
-	const url = episode.chapters?.url;
-	if (!url) return undefined;
+async function resolveEpisodeChapters(episode: PodcastEpisode): Promise<PodcastChapter[] | undefined> {
+	const source = episode.chapters;
+	if (!source) return undefined;
+	// Podlove's inline form came with the feed: nothing to fetch, and nothing that can fail.
+	if (source.kind === 'inline') return source.chapters;
 
-	const result = await fetchChapters(url);
+	const result = await fetchChapters(source.url);
 	return result.status === 'fetched' ? result.chapters : undefined;
 }
 
@@ -924,7 +928,11 @@ function applyItemFrontmatter(
 		// index-aligned Lists below for what that costs). The URL earns its own key regardless: the
 		// file lives on the publisher's server and can be edited or withdrawn after publication, so
 		// it's what a reader checks the note's table against.
-		if (episode.chapters?.url) fm['chapters-url'] = episode.chapters.url;
+		//
+		// Only where there is a file. Podlove's inline chapters have no URL to record and get no key
+		// invented for them: the publisher's own `<psc:chapters>` markup is already sitting in this
+		// note's `# XML` section, which is the better answer to where the table came from anyway.
+		if (episode.chapters?.kind === 'file') fm['chapters-url'] = episode.chapters.url;
 		if (episode.alternateEnclosures.length > 0) {
 			// Index-aligned flat Lists — same reasoning as categories/funding on channel notes
 			// (Obsidian's property type inference doesn't understand arrays of objects). Only

@@ -11,6 +11,13 @@ const FALLBACK_NAMESPACES: Record<string, string> = {
 	atom: 'http://www.w3.org/2005/Atom',
 	yt: 'http://www.youtube.com/xml/schemas/2015',
 	media: 'http://search.yahoo.com/mrss/',
+	// Podlove Simple Chapters. `http`, and no trailing slash — the docs *page* is
+	// `https://podlove.org/simple-chapters/`, which is not the namespace it documents. This one earns
+	// its fallback more often than most: the spec's own example declares `xmlns:psc` on the
+	// `<psc:chapters>` element itself rather than on `<rss>`, and resolverFor reads only the root's
+	// declarations — so those feeds arrive here with nothing declared, and this is exactly the URI
+	// their elements are in.
+	psc: 'http://podlove.org/simple-chapters',
 };
 
 const resolvers = new WeakMap<XMLDocument, XPathNSResolver>();

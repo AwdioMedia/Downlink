@@ -55,6 +55,15 @@ export function formatTimecode(seconds: number): string {
  * chapters at all, so anything that isn't a timecode ("Start", "---", a note the user typed) has to
  * come back undefined rather than being coerced to a number. Fractional seconds are accepted because
  * the chapters format stores floats, and a bare "90" is read as 90 seconds.
+ *
+ * **It is also the Normal Play Time reader** a Podlove `<psc:chapter start>` needs, and a dedicated
+ * NPT parser would be a mistake rather than a rigour. NPT's formal grammar makes minutes and seconds
+ * exactly two digits — and the Podlove spec's own examples break it, publishing `start="0"`,
+ * `start="7:48"` and `start="3:07"`. Podlove's reference parser is lenient in precisely the ways
+ * this already is: one to three colon-separated parts, an unbounded leading component, an optional
+ * fraction. The single divergence is that it reads that fraction positionally and truncates past
+ * three digits ("1.2345" → 1234ms) where this reads it as a decimal (1.2345s); they agree to within
+ * half a millisecond, and formatTimecode floors to whole seconds writing the table anyway.
  */
 export function parseTimecode(value: string): number | undefined {
 	const parts = value.trim().split(':');
