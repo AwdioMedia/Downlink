@@ -41,10 +41,12 @@ are two Podcasting 2.0 elements:
 | `<podcast:transcript>` | Parsed; display in progress |
 
 **`<podcast:funding>`** — parsed from the feed, written to the show note as `funding-url` and
-`funding-text`, and rendered as a Support button per funding target in the Downlink panel. The tag
-is repeatable, so a show listing a membership, a merch store, and a one-off fundraiser gets all
-three, and a target whose text the publisher left empty still gets a labelled button rather than a
-bare URL. Creator funding links reach the listener the way the publisher wrote them.
+`funding-text`, and rendered as a Support button per funding target in the Downlink panel — on the
+show, and on every one of its episodes, since an episode is where a listener actually meets a
+podcast. The tag is repeatable, so a show listing a membership, a merch store, and a one-off
+fundraiser gets all three, and a target whose text the publisher left empty still gets a labelled
+button rather than a bare URL. Creator funding links reach the listener the way the publisher wrote
+them.
 
 **`<podcast:transcript>`** — parsed today, including the `url`, `type`, `language`, and `rel`
 attributes, so multiple transcripts and multiple languages per episode are all captured. Surfacing

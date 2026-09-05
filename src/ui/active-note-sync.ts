@@ -59,6 +59,9 @@ export function syncNoteToPreview(plugin: DownlinkPlugin, file: TFile): void {
 	switch (entry.contentType) {
 		case 'podcast-episode': {
 			const feed = plugin.feedRegistry.getByFeedUrl(entry.feedUrl);
+			// <podcast:funding> is a channel-level tag, so the show's note is the only place it lands —
+			// read here for the same reason the cover is, and once for both.
+			const showFm = feed ? getChannelFrontmatter(plugin, feed) : undefined;
 			view.loadEpisode(
 				{
 					title: String(fm.title ?? file.basename),
@@ -70,9 +73,14 @@ export function syncNoteToPreview(plugin: DownlinkPlugin, file: TFile): void {
 					transcripts: [],
 				},
 				{
-					channelImageUrl: feed ? getChannelFrontmatterField(plugin, feed, 'image-url') : undefined,
+					channelImageUrl: text(showFm?.['image-url']),
 					kind,
 					rows: episodeRows(fm, file.path),
+					// The show's support links, on the episode the listener is actually playing. An
+					// episode is where a podcast asks for support — it's what they came for, and the
+					// show note is a note most listeners never open — so a funding target that only
+					// reached the show's card reached almost nobody.
+					actions: fundingActions(showFm),
 					notes: {
 						markdown: readBodySection(plugin, file, cache, SHOW_NOTES_HEADING),
 						sourcePath: file.path,
@@ -619,12 +627,19 @@ const FUNDING_FALLBACK_LABEL = 'Support this podcast';
  * position, and a missing or empty one (which is what an untexted element is written as) falls back.
  *
  * Surfacing the tag at all is a Podcast Standards Project certification requirement, not just a
- * nicety: a feed's funding link is meant to reach the listener, and until now it only reached the
- * note's frontmatter.
+ * nicety: a feed's funding link is meant to reach the listener, and before this it only reached the
+ * note's frontmatter. Which is also why it's drawn on an **episode** and not only on the show: the
+ * tag is channel-level, but the ask isn't — a listener meets a podcast at an episode, and a show's
+ * `index.md` is a note most of them never open. The buttons are the same buttons, read off the show
+ * note through `getChannelFrontmatter` exactly as the episode's cover art is, so a publisher who
+ * changes their funding target changes it in one place and every episode follows.
+ *
+ * Takes the frontmatter as possibly-undefined because an episode's show note may not resolve (a feed
+ * whose registry entry is gone, a channel note deleted by hand); no show note is no buttons.
  */
-function fundingActions(fm: Record<string, unknown>): PreviewActionLink[] {
-	const urls = frontmatterList(fm['funding-url']);
-	const labels = frontmatterList(fm['funding-text']);
+function fundingActions(fm: Record<string, unknown> | undefined): PreviewActionLink[] {
+	const urls = frontmatterList(fm?.['funding-url']);
+	const labels = frontmatterList(fm?.['funding-text']);
 
 	const actions: PreviewActionLink[] = [];
 	for (let i = 0; i < urls.length; i++) {

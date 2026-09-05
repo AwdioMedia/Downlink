@@ -128,9 +128,10 @@ export interface PreviewMiniCard {
 }
 
 /**
- * A call-to-action link rendered below the detail rows, styled as a button. The card's only current
- * use is a podcast's `<podcast:funding>` targets, but nothing here is funding-specific — like
- * `rows`, what appears is the caller's call.
+ * A call-to-action link rendered below the detail rows, styled as a button. Its only current use is
+ * a podcast's `<podcast:funding>` targets — on the show's card and, since the tag is the show's
+ * offer to the listener wherever they meet it, on every episode's too — but nothing here is
+ * funding-specific: like `rows`, what appears is the caller's call.
  */
 export interface PreviewActionLink {
 	label: string;
@@ -395,7 +396,8 @@ export class PreviewView extends ItemView {
 	 *
 	 * `rows` are the detail lines shown under the title. As with the channel card, which facts appear
 	 * and in what order is the caller's call (see active-note-sync's episodeRows) — this view only
-	 * renders what it's handed, so adding a field there needs no change here.
+	 * renders what it's handed, so adding a field there needs no change here. `actions` sit under
+	 * them, drawn by the same renderer and in the same place as a show card's.
 	 *
 	 * `notes` and `chapters` are promises because both come out of the note's *body*, which has to be
 	 * read off disk unlike its frontmatter. Everything else renders synchronously and the band below
@@ -408,6 +410,7 @@ export class PreviewView extends ItemView {
 			channelImageUrl?: string;
 			kind?: PreviewKind;
 			rows?: PreviewMetaRow[];
+			actions?: PreviewActionLink[];
 			notes?: PreviewNotes;
 			chapters?: Promise<PodcastChapter[]>;
 		},
@@ -466,6 +469,8 @@ export class PreviewView extends ItemView {
 
 		this.renderTitle(episode.title, options?.kind);
 		for (const row of options?.rows ?? []) this.renderMetaRow(this.metaEl, row);
+
+		this.renderActions(options?.actions);
 
 		this.renderSectionsWhenReady(options?.notes, options?.chapters);
 	}
