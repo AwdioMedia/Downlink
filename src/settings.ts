@@ -45,6 +45,15 @@ export interface DownlinkSettings {
 	 */
 	youtubeApiKeySecretId: string;
 	/**
+	 * Units of YouTube Data API quota the key is allowed per day — the denominator on the dashboard's
+	 * health tile, and nothing else.
+	 *
+	 * A setting because it's the one number the tile can't work out for itself: the API never reports
+	 * a project's limit, 10,000 is merely the default Google grants, and a user with an approved
+	 * increase would otherwise watch a bar fill against a ceiling that isn't theirs.
+	 */
+	youtubeDailyQuota: number;
+	/**
 	 * Whether a note's *modified* date is stamped with its item's publication date too.
 	 *
 	 * The fallback for platforms that can't set a creation date — Linux, in practice. Off by default,
@@ -90,6 +99,7 @@ export const DEFAULT_SETTINGS: DownlinkSettings = {
 	searchApplePodcasts: true,
 	feedSort: 'name-asc',
 	youtubeApiKeySecretId: '',
+	youtubeDailyQuota: 10000,
 	setModifiedDateFromPublished: false,
 	embedSourceXml: true,
 	chaptersCssClassClaimed: false,
@@ -212,6 +222,28 @@ export class DownlinkSettingTab extends PluginSettingTab {
 				return secret;
 			});
 		}
+
+		new Setting(containerEl)
+			.setName('Daily quota')
+			.setDesc(
+				'How many units of YouTube Data API quota your key is allowed per day. Google grants ' +
+					'10,000 by default; change this only if you have an approved increase. Downlink shows ' +
+					"the day's spend against this number on the dashboard — it can't read your project's " +
+					'real limit, since the API never reports it.',
+			)
+			.addText((text) =>
+				text
+					.setPlaceholder(String(DEFAULT_SETTINGS.youtubeDailyQuota))
+					.setValue(String(this.plugin.settings.youtubeDailyQuota))
+					.onChange(async (value) => {
+						// A half-typed or nonsense number falls back to Google's default rather than
+						// leaving the tile dividing by zero or by NaN.
+						const parsed = Number.parseInt(value.replace(/[\s,]/g, ''), 10);
+						this.plugin.settings.youtubeDailyQuota =
+							Number.isFinite(parsed) && parsed > 0 ? parsed : DEFAULT_SETTINGS.youtubeDailyQuota;
+						await this.plugin.saveSettings();
+					}),
+			);
 
 		new Setting(containerEl).setName('Advanced').setHeading();
 

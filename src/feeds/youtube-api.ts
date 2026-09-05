@@ -12,6 +12,7 @@
 
 import { App, requestUrl } from 'obsidian';
 import { YouTubeChannelMetadata } from '../types';
+import { YouTubeApiErrorKind } from './youtube-api-health';
 import { parsePubDate } from './xpath-utils';
 
 const API_BASE = 'https://www.googleapis.com/youtube/v3';
@@ -33,7 +34,31 @@ const VIDEO_BATCH_SIZE = 50;
 /** Runaway guard on paginated walks — see listAllPages. */
 const PAGE_LIMIT = 200;
 
-export class YouTubeApiError extends Error {}
+export class YouTubeApiError extends Error {
+	constructor(message: string, readonly kind: YouTubeApiErrorKind = 'unknown') {
+		super(message);
+	}
+}
+
+/**
+ * Where this client reports what its requests cost and how they went. The client itself stays
+ * stateless — a module-level hook the plugin registers once, rather than a context object threaded
+ * through all six exported entry points, none of which otherwise needs to know a plugin exists.
+ *
+ * Unset outside a loaded plugin (tests, an unloading plugin), where every call is simply unreported.
+ */
+export interface YouTubeApiReporter {
+	/** A successful call, worth `units` of daily quota. */
+	call(units: number): void;
+	/** A call that failed, carrying the API's own message — never a URL. */
+	error(kind: YouTubeApiErrorKind, message: string): void;
+}
+
+let reporter: YouTubeApiReporter | undefined;
+
+export function setYouTubeApiReporter(next: YouTubeApiReporter | undefined): void {
+	reporter = next;
+}
 
 /** Shape of the subset of channels.list we read. Every field is optional: the API omits whole
  *  parts (e.g. `statistics`) rather than nulling them when a channel doesn't expose them. */
@@ -450,16 +475,23 @@ async function listPage<T>(
 		// default throwing behavior discards.
 		response = await requestUrl({ url: `${API_BASE}/${resource}?${params.toString()}`, throw: false });
 	} catch (error) {
-		throw new YouTubeApiError(
-			`Couldn't reach the YouTube Data API: ${error instanceof Error ? error.message : String(error)}`,
-		);
+		const message = `Couldn't reach the YouTube Data API: ${
+			error instanceof Error ? error.message : String(error)
+		}`;
+		reporter?.error('network', message);
+		throw new YouTubeApiError(message, 'network');
 	}
 
 	const body = parseJson(response.text);
 
 	if (response.status < 200 || response.status >= 300) {
-		throw new YouTubeApiError(describeApiError(response.status, body));
+		const { kind, message } = describeApiError(response.status, body);
+		reporter?.error(kind, message);
+		throw new YouTubeApiError(message, kind);
 	}
+
+	// Every endpoint this client uses costs one unit per call, whatever parts were requested.
+	reporter?.call(1);
 
 	const items = body?.items;
 	const nextPageToken = body?.nextPageToken;
@@ -469,8 +501,18 @@ async function listPage<T>(
 	};
 }
 
-/** Turns Google's error envelope into a message that says what the user should actually do. */
-function describeApiError(status: number, body: Record<string, unknown> | undefined): string {
+/**
+ * Turns Google's error envelope into a message that says what the user should actually do, plus the
+ * classification behind it.
+ *
+ * Both come from one place so the thrown error and the health record the dashboard's tile reads can
+ * never disagree about what went wrong — the alternative is the tile string-matching prose, which
+ * would break the first time one of these sentences is reworded.
+ */
+function describeApiError(
+	status: number,
+	body: Record<string, unknown> | undefined,
+): { kind: YouTubeApiErrorKind; message: string } {
 	const error = body?.error as { message?: string; errors?: { reason?: string }[] } | undefined;
 	const reason = error?.errors?.[0]?.reason;
 	const detail = error?.message ?? `HTTP ${status}`;
@@ -478,18 +520,26 @@ function describeApiError(status: number, body: Record<string, unknown> | undefi
 	switch (reason) {
 		case 'quotaExceeded':
 		case 'rateLimitExceeded':
-			return `YouTube API quota exhausted for today (${detail}). Feeds will pick up again after the quota resets.`;
+			return {
+				kind: 'quota',
+				message: `YouTube API quota exhausted for today (${detail}). Feeds will pick up again after the quota resets.`,
+			};
 		case 'keyInvalid':
 		case 'badRequest':
-			return `YouTube rejected the API key (${detail}). Check the key in Settings → Downlink → YouTube.`;
+			return {
+				kind: 'key',
+				message: `YouTube rejected the API key (${detail}). Check the key in Settings → Downlink → YouTube.`,
+			};
 		case 'accessNotConfigured':
 		case 'forbidden':
-			return (
-				`YouTube refused the request (${detail}). Make sure the YouTube Data API v3 is enabled ` +
-				`for this key's Google Cloud project and that the key has no referrer/IP restrictions.`
-			);
+			return {
+				kind: 'access',
+				message:
+					`YouTube refused the request (${detail}). Make sure the YouTube Data API v3 is enabled ` +
+					`for this key's Google Cloud project and that the key has no referrer/IP restrictions.`,
+			};
 		default:
-			return `YouTube API request failed: ${detail}`;
+			return { kind: 'unknown', message: `YouTube API request failed: ${detail}` };
 	}
 }
 

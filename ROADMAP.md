@@ -170,6 +170,10 @@ fallback now, for a problem that may not exist, would be the worse of the two mi
 Notify users when a podcast they follow goes live, and surface it in a dashboard health section.
 The `podping` flag is already ingested onto show notes; the notification side is the work.
 
+The dashboard's YouTube API tile is the first tenant of that idea — quota spent today plus the
+outcome of the last call, from `src/feeds/youtube-api-health.ts`. A podping equivalent would be a
+second tile rather than a second surface.
+
 ---
 
 ## Views

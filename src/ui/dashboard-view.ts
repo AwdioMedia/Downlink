@@ -11,6 +11,7 @@ import { applyDescriptionUpdates, pendingDescriptionUpdates } from '../feeds/des
 import { applyChapterUpdates, pendingChapterUpdates } from '../feeds/chapter-sync';
 import { applyXmlUpdates, pendingXmlUpdates } from '../feeds/xml-section';
 import { getNextRefreshDueAt, refreshAllFeeds } from '../feeds/refresh-scheduler';
+import { YouTubeApiErrorKind } from '../feeds/youtube-api-health';
 import { FeedSettingsModal } from './feed-settings-modal';
 import { onInternalLinkContextMenu, onLinkClick } from './link-clicks';
 import { createNetworkPickerState, networkChoice, networkChoiceError, renderNetworkPicker } from './network-picker';
@@ -30,6 +31,19 @@ import logoDataUrl from '../../media/logo.png';
 export const DOWNLINK_DASHBOARD_VIEW_TYPE = 'downlink-dashboard';
 
 const TRACKED_ITEM_TYPES = new Set(['podcast-episode', 'youtube-video']);
+
+/**
+ * What the health tile calls each way a YouTube API call can fail — two or three words, since it
+ * sits on the tile's one label line. The API's own sentence, which says what to do about it, is the
+ * tile's tooltip.
+ */
+const YOUTUBE_ERROR_STATUS: Record<YouTubeApiErrorKind, string> = {
+	quota: 'Quota exhausted',
+	key: 'Key rejected',
+	access: 'Access refused',
+	network: 'Unreachable',
+	unknown: 'Failing',
+};
 
 const FEED_URL_PLACEHOLDERS: Record<DownlinkFeedType, string> = {
 	podcast: 'https://example.com/feed.xml',
@@ -123,7 +137,6 @@ export class DownlinkDashboardView extends ItemView {
 		const trackedItemCount = Object.values(this.plugin.manifestStore.toJSON()).filter((entry) =>
 			TRACKED_ITEM_TYPES.has(entry.contentType),
 		).length;
-		const errorFeedCount = feeds.filter((feed) => feed.lastRefreshError).length;
 		const refreshTimestamps = feeds
 			.map((feed) => feed.lastRefreshedAt)
 			.filter((value): value is string => value !== undefined)
@@ -133,14 +146,100 @@ export class DownlinkDashboardView extends ItemView {
 		const row = container.createDiv({ cls: 'downlink-dashboard-metrics' });
 		this.renderStatTile(row, 'Feeds', String(feeds.length));
 		this.renderStatTile(row, 'Tracked items', String(trackedItemCount));
-		this.renderStatTile(row, 'Feeds with errors', String(errorFeedCount));
+		this.renderYouTubeHealthTile(row, feeds);
 		this.renderStatTile(row, 'Last refreshed', lastRefreshed ? moment(lastRefreshed).fromNow() : '—');
 	}
 
-	private renderStatTile(container: HTMLElement, label: string, value: string): void {
+	private renderStatTile(
+		container: HTMLElement,
+		label: string,
+		value: string,
+	): { tile: HTMLElement; labelEl: HTMLElement } {
 		const tile = container.createDiv({ cls: 'downlink-stat-tile' });
 		tile.createDiv({ cls: 'downlink-stat-value', text: value });
-		tile.createDiv({ cls: 'downlink-stat-label', text: label });
+		const labelEl = tile.createDiv({ cls: 'downlink-stat-label', text: label });
+		return { tile, labelEl };
+	}
+
+	/**
+	 * Whether the YouTube Data API is working, and what today's quota has gone on.
+	 *
+	 * Two facts in one tile because neither is worth a tile alone: a spend with no status doesn't say
+	 * whether the calls behind it succeeded, and a status with no spend doesn't say how close the next
+	 * refresh is to being refused. The numerator is exact — every request Downlink makes costs one
+	 * unit, tallied in youtube-api-health.ts — and the denominator is the `youtubeDailyQuota` setting,
+	 * since the API never reports a project's real limit.
+	 *
+	 * Drawn only once there's something for it to be about: a vault with no YouTube feeds and no
+	 * linked key gets three tiles rather than a fourth reporting on a service it doesn't use. Same
+	 * argument as the feeds list's tabs and sort control, which appear with the first feed.
+	 */
+	private renderYouTubeHealthTile(container: HTMLElement, feeds: DownlinkFeed[]): void {
+		const secretId = this.plugin.settings.youtubeApiKeySecretId;
+		if (!secretId && !feeds.some((feed) => feed.type === 'youtube')) return;
+
+		// Linked to a secret the keychain no longer holds — deleted or renamed since. Checked through
+		// listSecrets rather than getSecret so the key itself is never read to draw a tile; it's the
+		// same test requireYouTubeApiKey fails on, and its failure never reaches the reporter below
+		// because it happens before any request is made.
+		const secretMissing =
+			secretId !== '' && !(this.app.secretStorage?.listSecrets() ?? []).includes(secretId);
+
+		const { unitsUsed, lastSuccessAt, lastError } = this.plugin.youtubeApiHealth.snapshot();
+		const quota = this.plugin.settings.youtubeDailyQuota;
+		const spend = `${unitsUsed.toLocaleString()} / ${quota.toLocaleString()}`;
+
+		// An error only stands until something works: a call that got through clears it, so a stored
+		// failure older than the last success is one that has already been answered.
+		const failing = lastError && (!lastSuccessAt || lastError.at > lastSuccessAt) ? lastError : undefined;
+
+		let value = spend;
+		let status = lastSuccessAt ? 'Healthy' : 'Idle';
+		let tone: 'warning' | 'error' | undefined;
+		let fix: string | undefined;
+
+		if (!secretId) {
+			// Nothing has been spent and nothing can be, so the number would be a zero against a
+			// ceiling that doesn't apply yet — the missing key is the whole story.
+			value = 'Not linked';
+			status = 'link a key';
+			tone = 'warning';
+			fix = 'Open Downlink settings to link your YouTube Data API key.';
+		} else if (secretMissing) {
+			value = 'Key missing';
+			status = 're-link a key';
+			tone = 'warning';
+			fix = `The keychain has no secret named "${secretId}". Click to re-link your key in Downlink settings.`;
+		} else if (failing) {
+			status = YOUTUBE_ERROR_STATUS[failing.kind];
+			tone = 'error';
+			// The API's own message, which is where the actionable detail is. Never a URL — it would
+			// carry the key; see src/feeds/youtube-api.ts.
+			fix = failing.message;
+			if (failing.kind === 'key' || failing.kind === 'access') fix += '\nClick to open Downlink settings.';
+		}
+
+		const { tile, labelEl } = this.renderStatTile(container, 'YouTube API', value);
+		labelEl.appendText(' · ');
+		const statusEl = labelEl.createSpan({ cls: 'downlink-stat-status', text: status });
+		if (tone) statusEl.addClass(`downlink-stat-status-${tone}`);
+		if (fix) tile.setAttr('title', fix);
+
+		// Clickable only where settings are the answer. A quota that's run out or a network that's
+		// down isn't fixed in there, and a tile that opens settings for those teaches the wrong thing.
+		if (!secretId || secretMissing || failing?.kind === 'key' || failing?.kind === 'access') {
+			tile.addClass('downlink-stat-tile-actionable');
+			tile.setAttr('role', 'button');
+			tile.tabIndex = 0;
+			const open = () => openPluginSettings(this.app, this.plugin.manifest.id);
+			tile.addEventListener('click', open);
+			tile.addEventListener('keydown', (event) => {
+				if (event.key === 'Enter' || event.key === ' ') {
+					event.preventDefault();
+					open();
+				}
+			});
+		}
 	}
 
 	private renderAddFeedForm(container: HTMLElement): void {
@@ -273,8 +372,15 @@ export class DownlinkDashboardView extends ItemView {
 		// control with nothing to order. Both appear with the first feed.
 		if (feeds.length > 0) this.renderFeedFilterTabs(header);
 
-		const actions = header.createDiv({ cls: 'downlink-section-header-actions' });
+		// Sort leads, which looks like the odd order until you follow the column down: refresh and
+		// settings are the two buttons every feed row below repeats, and putting the odd one out on
+		// the *outside* is what leaves those two sitting directly above their counterparts. The
+		// stylesheet pays the row's own padding to finish the alignment.
+		const actions = header.createDiv({
+			cls: 'downlink-section-header-actions downlink-section-header-actions-inset',
+		});
 		if (feeds.length > 0) {
+			this.renderFeedSortButton(actions);
 			const syncButton = this.renderIconButton(actions, 'refresh-cw', 'Refresh all feeds', () =>
 				void this.syncAllFeeds(),
 			);
@@ -282,7 +388,6 @@ export class DownlinkDashboardView extends ItemView {
 				syncButton.disabled = true;
 				syncButton.addClass('downlink-syncing');
 			}
-			this.renderFeedSortButton(actions);
 		}
 		this.renderIconButton(actions, 'settings', 'Downlink settings', () => openPluginSettings(this.app, this.plugin.manifest.id));
 
@@ -665,7 +770,21 @@ export class DownlinkDashboardView extends ItemView {
 
 	private renderActivityStream(container: HTMLElement): void {
 		const section = container.createDiv({ cls: 'downlink-dashboard-section' });
-		section.createEl('h3', { text: 'Activity' });
+		const header = section.createDiv({ cls: 'downlink-section-header' });
+		header.createEl('h3', { text: 'Activity' });
+
+		// The feeds currently carrying a refresh error, counted beside the stream that explains them
+		// — every one of them put a `refresh-error` event in the list below. Drawn only when there
+		// are any: "0 feeds with errors" is a line that reports nothing, and the affected rows in the
+		// feeds list already say so themselves.
+		const errorFeedCount = this.plugin.feedRegistry.unique().filter((feed) => feed.lastRefreshError).length;
+		if (errorFeedCount > 0) {
+			const actions = header.createDiv({ cls: 'downlink-section-header-actions' });
+			actions.createSpan({
+				cls: 'downlink-activity-errors',
+				text: `${errorFeedCount} feed${errorFeedCount === 1 ? '' : 's'} with errors`,
+			});
+		}
 
 		const events = this.plugin.activityLog.list();
 		if (events.length === 0) {

@@ -15,6 +15,8 @@ import { DEFAULT_SETTINGS, DownlinkSettings, DownlinkSettingTab } from './settin
 import { DownlinkManifestStore } from './manifest';
 import { DownlinkFeedRegistry } from './feeds/feed-registry';
 import { DownlinkActivityLog } from './feeds/activity-log';
+import { DownlinkYouTubeApiHealth, YouTubeApiHealthData } from './feeds/youtube-api-health';
+import { setYouTubeApiReporter } from './feeds/youtube-api';
 import { refreshAllFeeds, refreshDueFeeds, SCHEDULER_TICK_MINUTES } from './feeds/refresh-scheduler';
 import { migrateChannelNotesIntoFeedFolders } from './feeds/migrate-folder-notes';
 import { backfillFeedAddedDates } from './feeds/backfill-added-dates';
@@ -26,6 +28,9 @@ interface DownlinkData {
 	manifest: DownlinkManifest;
 	feeds: DownlinkFeedRegistryData;
 	activity: DownlinkActivityLogData;
+	/** Today's YouTube Data API quota spend and the outcome of the last call — see the dashboard's
+	 *  health tile, which is the only thing that reads it. */
+	youtubeApi: YouTubeApiHealthData;
 	/** The retired `channelNotesFolder` setting, if this vault still carries one — the only trace
 	 *  left of the shared channel-notes folder, and what tells the migration where to look. */
 	legacyChannelNotesFolder?: string;
@@ -85,6 +90,7 @@ export default class DownlinkPlugin extends Plugin {
 	manifestStore!: DownlinkManifestStore;
 	feedRegistry!: DownlinkFeedRegistry;
 	activityLog!: DownlinkActivityLog;
+	youtubeApiHealth!: DownlinkYouTubeApiHealth;
 	/** Fires 'data-changed' after any manifest/feed/activity mutation is persisted; the dashboard view listens for this. */
 	events = new Events();
 
@@ -96,6 +102,13 @@ export default class DownlinkPlugin extends Plugin {
 		);
 		this.feedRegistry = new DownlinkFeedRegistry(data.feeds, () => this.savePluginData());
 		this.activityLog = new DownlinkActivityLog(data.activity, () => this.savePluginData());
+		this.youtubeApiHealth = new DownlinkYouTubeApiHealth(data.youtubeApi, () => this.savePluginData());
+
+		// The API client is stateless and reports here rather than accumulating anything of its own.
+		setYouTubeApiReporter({
+			call: (units) => this.youtubeApiHealth.recordCall(units),
+			error: (kind, message) => this.youtubeApiHealth.recordError(kind, message),
+		});
 
 		this.registerEvent(
 			this.app.vault.on('rename', (file, oldPath) => {
@@ -245,7 +258,13 @@ export default class DownlinkPlugin extends Plugin {
 	// ordinary unload, only from a user-initiated-disable hook that isn't available to community
 	// plugins — so leaving the leaf in place and reusing it via ensureSideLeaf next load is the
 	// correct behavior, not a leak.
-	onunload() {}
+	onunload() {
+		// The reporter closes over this plugin instance, so a reload would otherwise leave the API
+		// client feeding quota into the outgoing one. Flush first: successful calls save on a
+		// debounce, and there's no later write left to carry a pending one.
+		this.youtubeApiHealth.flush();
+		setYouTubeApiReporter(undefined);
+	}
 
 	async loadPluginData(): Promise<DownlinkData> {
 		const stored = (await this.loadData()) as Partial<DownlinkData> | null;
@@ -270,6 +289,7 @@ export default class DownlinkPlugin extends Plugin {
 			manifest: stored?.manifest ?? {},
 			feeds: stored?.feeds ?? {},
 			activity: stored?.activity ?? [],
+			youtubeApi: { unitsUsed: 0, ...stored?.youtubeApi },
 			legacyChannelNotesFolder: typeof legacyChannelNotesFolder === 'string' ? legacyChannelNotesFolder : undefined,
 		};
 	}
@@ -280,6 +300,7 @@ export default class DownlinkPlugin extends Plugin {
 			manifest: this.manifestStore.toJSON(),
 			feeds: this.feedRegistry.toJSON(),
 			activity: this.activityLog.toJSON(),
+			youtubeApi: this.youtubeApiHealth.toJSON(),
 		};
 		await this.saveData(data);
 		this.events.trigger('data-changed');

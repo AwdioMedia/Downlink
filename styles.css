@@ -1560,6 +1560,31 @@ button.downlink-preview-section-tab {
 .downlink-stat-label {
 	font-size: var(--font-ui-small);
 	color: var(--text-muted);
+	/* The YouTube tile's status can be a couple of words on top of the label, and the dashboard has no
+	 * max-width to give it room — see CLAUDE.md. It wraps rather than widening the row. */
+	overflow-wrap: anywhere;
+}
+
+/* The half of a stat tile's label that says how something is going, rather than what it is. Muted
+ * like the rest of the label while everything is fine — a green "Healthy" would draw the eye to the
+ * one tile with nothing to report. */
+.downlink-stat-status-warning {
+	color: var(--text-warning);
+}
+
+.downlink-stat-status-error {
+	color: var(--text-error);
+}
+
+/* Only tiles whose state is fixed in settings. Cursor and hover are the whole affordance, as on the
+ * Preview panel's copyable rows — a tile is already a box, so a button inside it would read as a
+ * second thing to press. */
+.downlink-stat-tile-actionable {
+	cursor: pointer;
+}
+
+.downlink-stat-tile-actionable:hover {
+	background: var(--background-modifier-hover);
 }
 
 .downlink-dashboard-section {
@@ -1591,6 +1616,16 @@ button.downlink-preview-section-tab {
 	align-items: center;
 	gap: var(--size-4-1);
 	margin-left: auto;
+}
+
+/* "In the same column" is only true if this pays what the rows beneath it pay: a feed row is a padded
+ * box, so its buttons are inset from the section's edge by that padding while a header sitting flush
+ * against the same edge is not — a few pixels of drift, which is exactly the amount that reads as a
+ * mistake rather than as a design. Same value as .downlink-feed-row's padding, and it belongs to the
+ * feeds header alone: the activity rows below carry no horizontal padding, so their header has
+ * nothing to be inset against. The button *order* is the other half of this — see renderFeedsList. */
+.downlink-section-header-actions-inset {
+	padding-inline-end: var(--size-4-2);
 }
 
 /* The feeds list's All / Podcasts / YouTube tabs. Deliberately the same type, case and accent
@@ -1983,6 +2018,18 @@ button.downlink-dashboard-tab {
 	--downlink-activity-row-height: calc(var(--font-ui-small) * var(--line-height-normal) + 2 * var(--size-4-1));
 	max-height: calc(10 * var(--downlink-activity-row-height) + 9 * var(--size-4-1));
 	overflow-y: auto;
+}
+
+/* How many feeds are currently failing, in the header above the stream that explains them. Offset the
+ * same way the header's icon buttons are: .downlink-section-header centers its children on the h3's
+ * box, and that box carries the heading's bottom margin, so anything short sits low against the
+ * heading's own text without this. */
+.downlink-activity-errors {
+	font-size: var(--font-ui-small);
+	color: var(--text-error);
+	transform: translateY(-5px);
+	min-width: 0;
+	overflow-wrap: anywhere;
 }
 
 .downlink-activity-row {
