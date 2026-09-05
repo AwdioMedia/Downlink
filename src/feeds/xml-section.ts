@@ -76,6 +76,20 @@ export function hashXml(xml: string | undefined): string {
 	return hashText(xmlBlock(xml));
 }
 
+/**
+ * Whether this feed embeds the publisher's markup — its own setting, or the vault's default.
+ *
+ * Takes the default *value* rather than the plugin, matching getEffectiveRefreshIntervalMinutes, the
+ * other per-feed override. Unset on the feed means inherit, so a feed the user never touched keeps
+ * following the global toggle when they change it.
+ *
+ * `??`, never `||` or a truthiness test: a stored `false` is falsy, and reading it as "unset" would
+ * make the off state unreachable for a single feed.
+ */
+export function embedsSourceXml(feed: DownlinkFeed, defaultEmbedSourceXml: boolean): boolean {
+	return feed.embedSourceXml ?? defaultEmbedSourceXml;
+}
+
 /** Seeds both hashes for a note created with its XML already in the body, so it starts out matching
  *  its source and only reports drift once the publisher actually edits the feed. */
 export function seedXmlHashes(entry: DownlinkManifestEntry, xml: string | undefined): void {
@@ -101,11 +115,12 @@ export function seedXmlHashes(entry: DownlinkManifestEntry, xml: string | undefi
  */
 export async function syncXml(
 	plugin: DownlinkPlugin,
+	feed: DownlinkFeed,
 	file: TFile,
 	entry: DownlinkManifestEntry,
 	xml: string | undefined,
 ): Promise<void> {
-	if (!plugin.settings.embedSourceXml) return;
+	if (!embedsSourceXml(feed, plugin.settings.embedSourceXml)) return;
 
 	const incoming = hashXml(xml);
 	// Always, and before the branch below: this is what the source published.
@@ -134,11 +149,12 @@ export async function syncXml(
  * entry behind it carries almost nothing the note doesn't already have in frontmatter — see
  * ROADMAP.md.
  *
- * Returns nothing at all when the setting is off: a note keeps a section it was already given (body
+ * Returns nothing at all when embedding is off for this feed — whether that's the feed's own
+ * override or the vault-wide default it inherits. A note keeps a section it was already given (body
  * content is never taken back), it just stops being counted and stops offering to change.
  */
 export function pendingXmlUpdates(plugin: DownlinkPlugin, feed: DownlinkFeed): DownlinkManifestEntry[] {
-	if (feed.type !== 'podcast' || !plugin.settings.embedSourceXml) return [];
+	if (feed.type !== 'podcast' || !embedsSourceXml(feed, plugin.settings.embedSourceXml)) return [];
 
 	return plugin.manifestStore
 		.getByFeedUrl(feed.feedUrl)

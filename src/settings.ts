@@ -66,6 +66,9 @@ export interface DownlinkSettings {
 	 * Turning it off stops new sections being written and stops pending updates being counted. It never
 	 * removes a section a note already has: that's body content, and Downlink doesn't take body content
 	 * back. See src/feeds/xml-section.ts.
+	 *
+	 * The vault-wide default rather than the last word: a feed carrying its own DownlinkFeed.embedSourceXml
+	 * overrides it, and one that doesn't follows this when it changes. See `embedsSourceXml`.
 	 */
 	embedSourceXml: boolean;
 	/**
@@ -249,7 +252,7 @@ export class DownlinkSettingTab extends PluginSettingTab {
 					'“XML” section at the bottom — the show’s note holds the feed header, each episode holds ' +
 					'its own entry. This is what lets a vault outlive the feed it came from, but it roughly ' +
 					'doubles the size of an episode note. Turning it off leaves sections already written in ' +
-					'place; it only stops new ones.',
+					'place; it only stops new ones. Individual feeds can override this from their own settings.',
 			)
 			.addToggle((toggle) =>
 				toggle.setValue(this.plugin.settings.embedSourceXml).onChange(async (value) => {

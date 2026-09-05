@@ -40,7 +40,7 @@ import {
 } from './description-sync';
 import { chaptersSection, ensureChaptersCssClass, fetchChapters } from './chapters';
 import { seedChapterHashes, syncChapters } from './chapter-sync';
-import { seedXmlHashes, syncXml, xmlSection } from './xml-section';
+import { embedsSourceXml, seedXmlHashes, syncXml, xmlSection } from './xml-section';
 import { flattenHtmlToText } from '../utils/html-text';
 import {
 	ensureAlias,
@@ -189,7 +189,7 @@ async function updateChannelNote(
 	// heading is missing is the safe equivalent, and the same judgement applyDescriptionUpdates makes
 	// when it appends a section the user renamed away — nothing already in the note is touched.
 	// Mutates the entry, which the refresh persists after the item loop.
-	if (channelEntry) await syncXml(plugin, channelFile, channelEntry, podcast.sourceXml);
+	if (channelEntry) await syncXml(plugin, feed, channelFile, channelEntry, podcast.sourceXml);
 
 	await plugin.app.fileManager.processFrontMatter(channelFile, (fm: Record<string, unknown>) => {
 		// Re-asserted on every refresh, not just at creation, so notes that predate the folder-note
@@ -743,8 +743,10 @@ async function createItemNote(
 	const chapters = isEpisode ? await fetchEpisodeChapters(item as PodcastEpisode) : undefined;
 	// The publisher's own markup, last — it's the one section nobody opens a note to read, and the
 	// only one that isn't Downlink's reading of the feed but the feed itself. Podcasts only, and only
-	// where the user hasn't turned it off; see src/feeds/xml-section.ts.
-	const sourceXml = isEpisode && plugin.settings.embedSourceXml ? (item as PodcastEpisode).sourceXml : undefined;
+	// where this feed embeds it — its own override, or the vault default it inherits. See
+	// src/feeds/xml-section.ts.
+	const sourceXml =
+		isEpisode && embedsSourceXml(feed, plugin.settings.embedSourceXml) ? (item as PodcastEpisode).sourceXml : undefined;
 	const file = await vault.create(
 		notePath,
 		joinSections(
@@ -826,7 +828,7 @@ async function updateItemNoteFrontmatter(
 	// a note gaining both on one refresh has to end up with the XML underneath the chapters rather
 	// than the other way round. Appends land at the end of the file, so the order they run in is the
 	// order they come out in.
-	if (isEpisode) await syncXml(plugin, file, entry, (item as PodcastEpisode).sourceXml);
+	if (isEpisode) await syncXml(plugin, feed, file, entry, (item as PodcastEpisode).sourceXml);
 
 	// Re-stamped after the pass above, because a refresh that did rewrite this note's frontmatter
 	// just moved its modified time to now. A refresh that changed nothing wrote nothing, so the time
