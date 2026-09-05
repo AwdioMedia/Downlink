@@ -57,6 +57,18 @@ export interface DownlinkSettings {
 	 */
 	setModifiedDateFromPublished: boolean;
 	/**
+	 * Whether podcast notes carry a `# XML` section holding the feed's own markup.
+	 *
+	 * On by default: it's what makes a vault an archive of the source rather than a summary of it, and
+	 * a show that changes host or goes offline leaves nothing else behind. The cost is real though — it
+	 * roughly doubles a typical episode note — so a user with thousands of episodes has a way out.
+	 *
+	 * Turning it off stops new sections being written and stops pending updates being counted. It never
+	 * removes a section a note already has: that's body content, and Downlink doesn't take body content
+	 * back. See src/feeds/xml-section.ts.
+	 */
+	embedSourceXml: boolean;
+	/**
 	 * Whether the one-time pass that gives existing chaptered notes their `cssclasses` entry has run.
 	 *
 	 * Internal bookkeeping with no control in this tab, the way `feedSort` above is set from
@@ -76,6 +88,7 @@ export const DEFAULT_SETTINGS: DownlinkSettings = {
 	feedSort: 'name-asc',
 	youtubeApiKeySecretId: '',
 	setModifiedDateFromPublished: false,
+	embedSourceXml: true,
 	chaptersCssClassClaimed: false,
 };
 
@@ -227,6 +240,22 @@ export class DownlinkSettingTab extends PluginSettingTab {
 						this.plugin.settings.preferStandardVideoOverHls = value;
 						await this.plugin.saveSettings();
 					}),
+			);
+
+		new Setting(containerEl)
+			.setName('Embed source XML in podcast notes')
+			.setDesc(
+				'Keep a copy of the publisher’s own RSS markup in every podcast note, in a collapsible ' +
+					'“XML” section at the bottom — the show’s note holds the feed header, each episode holds ' +
+					'its own entry. This is what lets a vault outlive the feed it came from, but it roughly ' +
+					'doubles the size of an episode note. Turning it off leaves sections already written in ' +
+					'place; it only stops new ones.',
+			)
+			.addToggle((toggle) =>
+				toggle.setValue(this.plugin.settings.embedSourceXml).onChange(async (value) => {
+					this.plugin.settings.embedSourceXml = value;
+					await this.plugin.saveSettings();
+				}),
 			);
 
 		this.addModifiedDateSetting(containerEl);

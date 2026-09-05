@@ -100,6 +100,15 @@ export interface PodcastFeedMetadata {
 	/** podcast:podroll — other podcasts this feed recommends. */
 	podroll: PodcastRemoteItem[];
 	alternateEnclosures: PodcastAlternateEnclosure[];
+	/**
+	 * The feed's own XML, re-serialized with every `<item>` removed — what goes in the show note's
+	 * `# XML` section. See src/feeds/xml-section.ts.
+	 *
+	 * The items are stripped rather than kept because each episode's note carries its own `<item>`
+	 * already: a show with a long back catalogue would otherwise make its `index.md` the largest file
+	 * in the vault and hold a second copy of every episode in it.
+	 */
+	sourceXml?: string;
 }
 
 export interface PodcastEpisode {
@@ -123,6 +132,9 @@ export interface PodcastEpisode {
 	alternateEnclosures: PodcastAlternateEnclosure[];
 	chapters?: PodcastChapters;
 	transcripts: PodcastTranscript[];
+	/** This episode's `<item>` element, re-serialized on its own — what goes in the note's `# XML`
+	 *  section. See src/feeds/xml-section.ts. */
+	sourceXml?: string;
 }
 
 export interface ParsedPodcastFeed {
@@ -268,6 +280,15 @@ export interface DownlinkManifestEntry {
 	/** The chapters file's `Last-Modified`, replayed as `If-Modified-Since` for servers that send one
 	 *  but no ETag. */
 	chaptersModifiedAt?: string;
+	// Source-XML drift tracking — the same two-hash mechanism again, over the `# XML` section holding
+	// the feed's own markup. Unlike the two above there's no second file to poll: the XML arrives with
+	// every refresh already. See src/feeds/xml-section.ts.
+	/** Hash of the XML block the note *body* holds. Only moves when the body does: when the section is
+	 *  first written, or when the user applies a pending update. */
+	xmlHash?: string;
+	/** Hash of the XML the *source* last published. Moves whenever the publisher edits the feed.
+	 *  Divergence from xmlHash is exactly "this note has a pending XML update". */
+	sourceXmlHash?: string;
 }
 
 /** Keyed by downlinkId. */

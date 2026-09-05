@@ -40,6 +40,7 @@ import {
 } from './description-sync';
 import { chaptersSection, ensureChaptersCssClass, fetchChapters } from './chapters';
 import { seedChapterHashes, syncChapters } from './chapter-sync';
+import { seedXmlHashes, syncXml, xmlSection } from './xml-section';
 import { flattenHtmlToText } from '../utils/html-text';
 import {
 	ensureAlias,
@@ -179,12 +180,16 @@ async function updateChannelNote(
 	// into the note *body* under its own H1, where Obsidian renders it and the publisher's links stay
 	// clickable. Frontmatter gets a flattened copy below; a property can only ever print the tags.
 	// Mutates the manifest entry, which the refresh persists after the item loop.
-	const descriptionChanges = await syncShowDescription(
-		plugin,
-		plugin.manifestStore.get(feed.channelNoteDownlinkId),
-		channelFile,
-		podcast,
-	);
+	const channelEntry = plugin.manifestStore.get(feed.channelNoteDownlinkId);
+	const descriptionChanges = await syncShowDescription(plugin, channelEntry, channelFile, podcast);
+
+	// The feed's own markup, with its <item> elements stripped — each episode's note carries its own.
+	// Deliberately not routed through seedEmptyBody the way the description above is: that only writes
+	// into a note with no body at all, and by now this one has a `# Description`. Appending when the
+	// heading is missing is the safe equivalent, and the same judgement applyDescriptionUpdates makes
+	// when it appends a section the user renamed away — nothing already in the note is touched.
+	// Mutates the entry, which the refresh persists after the item loop.
+	if (channelEntry) await syncXml(plugin, channelFile, channelEntry, podcast.sourceXml);
 
 	await plugin.app.fileManager.processFrontMatter(channelFile, (fm: Record<string, unknown>) => {
 		// Re-asserted on every refresh, not just at creation, so notes that predate the folder-note
@@ -736,9 +741,17 @@ async function createItemNote(
 	// nothing yet to compare against; every refresh after this one goes through syncChapters, which
 	// polls the same file and watches for the publisher editing it.
 	const chapters = isEpisode ? await fetchEpisodeChapters(item as PodcastEpisode) : undefined;
+	// The publisher's own markup, last — it's the one section nobody opens a note to read, and the
+	// only one that isn't Downlink's reading of the feed but the feed itself. Podcasts only, and only
+	// where the user hasn't turned it off; see src/feeds/xml-section.ts.
+	const sourceXml = isEpisode && plugin.settings.embedSourceXml ? (item as PodcastEpisode).sourceXml : undefined;
 	const file = await vault.create(
 		notePath,
-		joinSections(descriptionSection(item, isEpisode), chapters ? chaptersSection(chapters) : ''),
+		joinSections(
+			descriptionSection(item, isEpisode),
+			chapters ? chaptersSection(chapters) : '',
+			xmlSection(sourceXml),
+		),
 		publicationWriteOptions(publishedAt),
 	);
 
@@ -758,6 +771,9 @@ async function createItemNote(
 		// both hashes unset, which is what tells the next refresh this note still needs its section
 		// written rather than merely watched for drift.
 		if (chapters) seedChapterHashes(entry, chapters);
+		// Only where a block was actually written, for the same reason: leaving both hashes unset is
+		// what tells the next refresh this note still needs its section rather than merely watching it.
+		if (sourceXml) seedXmlHashes(entry, sourceXml);
 		await plugin.manifestStore.save();
 	}
 
@@ -805,6 +821,12 @@ async function updateItemNoteFrontmatter(
 	// this can write to the body, and a modified time set before that write would be undone by it.
 	// Mutates the entry; the caller persists the whole feed's worth in one write.
 	if (isEpisode) await syncChapters(plugin, file, entry, item as PodcastEpisode);
+
+	// After syncChapters, not before it: both can append a section to a note that predates them, and
+	// a note gaining both on one refresh has to end up with the XML underneath the chapters rather
+	// than the other way round. Appends land at the end of the file, so the order they run in is the
+	// order they come out in.
+	if (isEpisode) await syncXml(plugin, file, entry, (item as PodcastEpisode).sourceXml);
 
 	// Re-stamped after the pass above, because a refresh that did rewrite this note's frontmatter
 	// just moved its modified time to now. A refresh that changed nothing wrote nothing, so the time

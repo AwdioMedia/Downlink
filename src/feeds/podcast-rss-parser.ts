@@ -36,10 +36,120 @@ export function parsePodcastFeed(xml: string): ParsedPodcastFeed {
 		throw new PodcastFeedParseError('No <channel> element found in feed.');
 	}
 
+	const itemNodes = queryNodes(doc, channel, 'item');
+	const ranges = itemRanges(xml);
+	// Zipped by position, so a scanner that disagreed with the parser about how many items there are
+	// would attach one episode's markup to another — putting the wrong guid and enclosure in a note,
+	// silently. Absence is recoverable; misattribution isn't, so a mismatch yields no item XML at all.
+	// This is also what covers the odd shapes the scanner doesn't model: a self-closing `<item/>`, an
+	// unclosed one, anything that desynchronizes the two counts.
+	const aligned = ranges.length === itemNodes.length;
+
 	return {
-		podcast: parseChannel(doc, channel),
-		episodes: queryNodes(doc, channel, 'item').map((item) => parseEpisode(doc, item)),
+		podcast: { ...parseChannel(doc, channel), sourceXml: channelHeaderXml(xml, ranges) },
+		episodes: itemNodes.map((item, index) => {
+			const range = aligned ? ranges[index] : undefined;
+			return { ...parseEpisode(doc, item), sourceXml: range && xml.slice(range[0], range[1]) };
+		}),
 	};
+}
+
+/**
+ * Where each `<item>` element starts and ends in the feed's own text, as `[start, end)` offsets.
+ *
+ * The `# XML` sections are cut straight out of the source rather than re-serialized from the DOM,
+ * because the whole value of that section is that it's what the publisher actually sent — right down
+ * to their indentation, attribute order and entity style. A DOM round-trip normalizes all three, and
+ * `XMLSerializer` additionally *invents* `xmlns:` declarations for an extracted `<item>` (Blink emits
+ * them either on the element or scattered across whichever children need them; there's no way to ask
+ * for none). Stripping those back out of the serialized string is not an option either: a
+ * `<description>` holding Word-pasted HTML genuinely contains `xmlns:o="urn:schemas-microsoft-com…"`,
+ * and a regex over the whole block would corrupt the archive it exists to preserve.
+ *
+ * Comments and CDATA are skipped wholesale, which is exactly what makes that safe — a description
+ * quoting `</item>`, or discussing `<item>`, can't confuse the scan. `<item` and `</item` match only
+ * at a name boundary, so `<items>` and `<itemized>` don't trigger. Items don't nest in RSS, so this
+ * is a flat open/close scan with no depth counter.
+ */
+function itemRanges(xml: string): Array<[number, number]> {
+	const ranges: Array<[number, number]> = [];
+	let start = -1;
+	let i = 0;
+
+	while (i < xml.length) {
+		if (xml[i] !== '<') {
+			i++;
+			continue;
+		}
+
+		if (xml.startsWith('<!--', i)) {
+			const end = xml.indexOf('-->', i + 4);
+			i = end === -1 ? xml.length : end + 3;
+			continue;
+		}
+
+		if (xml.startsWith('<![CDATA[', i)) {
+			const end = xml.indexOf(']]>', i + 9);
+			i = end === -1 ? xml.length : end + 3;
+			continue;
+		}
+
+		if (start === -1 && xml.startsWith('<item', i) && endsName(xml[i + 5])) {
+			start = i;
+			i += 5;
+			continue;
+		}
+
+		if (start !== -1 && xml.startsWith('</item', i) && endsName(xml[i + 6])) {
+			const close = xml.indexOf('>', i + 6);
+			if (close === -1) break;
+			ranges.push([start, close + 1]);
+			start = -1;
+			i = close + 1;
+			continue;
+		}
+
+		i++;
+	}
+
+	return ranges;
+}
+
+/** Whether this character ends an element name — i.e. `<item` really is `<item`, not `<itemized`. */
+function endsName(char: string | undefined): boolean {
+	return char === undefined || char === '>' || char === '/' || /\s/.test(char);
+}
+
+/**
+ * The feed's own text with every `<item>` cut out — what the show note's `# XML` section holds.
+ *
+ * Items go because each episode's note already carries its own. A comment is left where the first one
+ * was: without it the block silently reads as the whole feed, which is the one thing it isn't.
+ *
+ * Everything else is untouched, `<?xml?>` declaration and root element included — so unlike a
+ * serialized copy this preserves `<rss version="2.0" xmlns:…>` in the order the publisher wrote it.
+ */
+function channelHeaderXml(xml: string, ranges: Array<[number, number]>): string {
+	if (ranges.length === 0) return xml;
+
+	const omitted =
+		`<!-- ${ranges.length} <item> element${ranges.length === 1 ? '' : 's'} omitted — ` +
+		`each episode has its own note, carrying its own <item>. -->`;
+
+	let out = '';
+	let cursor = 0;
+	for (const [index, [start, end]] of ranges.entries()) {
+		const gap = xml.slice(cursor, start);
+		// The first gap is the indentation in front of the items, and the comment inherits it. Later
+		// gaps are the whitespace *between* items, which is dropped — kept, a feed with 400 episodes
+		// would leave 400 blank lines behind. A gap holding anything else (a publisher's own comment
+		// between two items) is content, and survives.
+		if (index === 0) out += `${gap}${omitted}`;
+		else if (gap.trim()) out += gap;
+		cursor = end;
+	}
+
+	return out + xml.slice(cursor);
 }
 
 function parseChannel(doc: XMLDocument, channel: Node): PodcastFeedMetadata {

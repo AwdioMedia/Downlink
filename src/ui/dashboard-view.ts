@@ -9,6 +9,7 @@ import { addFeed } from '../feeds/add-feed';
 import { refreshFeed } from '../feeds/refresh-feed';
 import { applyDescriptionUpdates, pendingDescriptionUpdates } from '../feeds/description-sync';
 import { applyChapterUpdates, pendingChapterUpdates } from '../feeds/chapter-sync';
+import { applyXmlUpdates, pendingXmlUpdates } from '../feeds/xml-section';
 import { getNextRefreshDueAt, refreshAllFeeds } from '../feeds/refresh-scheduler';
 import { FeedSettingsModal } from './feed-settings-modal';
 import { onInternalLinkContextMenu, onLinkClick } from './link-clicks';
@@ -488,6 +489,7 @@ export class DownlinkDashboardView extends ItemView {
 		const actions = row.createDiv({ cls: 'downlink-feed-row-actions' });
 		this.renderDescriptionUpdateButton(actions, feed);
 		this.renderChapterUpdateButton(actions, feed);
+		this.renderXmlUpdateButton(actions, feed);
 		this.renderIconButton(actions, 'refresh-cw', 'Refresh feed', () => void refreshFeed(this.plugin, feed.feedId));
 		this.renderIconButton(actions, 'settings', 'Feed settings', () =>
 			new FeedSettingsModal(this.app, this.plugin, feed.feedId).open(),
@@ -565,6 +567,41 @@ export class DownlinkDashboardView extends ItemView {
 					updated > 0
 						? `Downlink: updated chapters on ${updated} episode${updated === 1 ? '' : 's'}.`
 						: 'Downlink: nothing to update — those episodes may have aged out of the feed.',
+				);
+				this.render();
+			});
+		});
+	}
+
+	/**
+	 * Offers to pull in feed markup the publisher has changed since these notes were written.
+	 *
+	 * A third button rather than a line in either of the two above, for the reason the chapters button
+	 * gives: these are separate pieces of a note, and a user may well want a corrected chapter list
+	 * without also taking a rewritten description. Here the separation matters more than usual — this
+	 * is the archival copy of the source, so replacing it is the one update that discards a record of
+	 * what a feed *used* to say. Nothing but a click does that.
+	 *
+	 * Counts the show's own note alongside its episodes, which is why the label names neither.
+	 */
+	private renderXmlUpdateButton(container: HTMLElement, feed: DownlinkFeed): void {
+		const pending = pendingXmlUpdates(this.plugin, feed).length;
+		if (pending === 0) return;
+
+		const label = `Update XML (${pending})`;
+		const button = container.createEl('button', {
+			cls: 'downlink-feed-row-update',
+			text: label,
+			attr: { 'aria-label': `${label} — replaces the XML section from the source` },
+		});
+
+		button.addEventListener('click', () => {
+			button.disabled = true;
+			void applyXmlUpdates(this.plugin, feed.feedId).then((updated) => {
+				new Notice(
+					updated > 0
+						? `Downlink: updated XML on ${updated} note${updated === 1 ? '' : 's'}.`
+						: 'Downlink: nothing to update — those items may have aged out of the feed.',
 				);
 				this.render();
 			});

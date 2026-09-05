@@ -111,6 +111,24 @@ tracking to it means an extra `channels.list` call on every apply, and `trackedT
 `description-sync.ts` would need the channel type only once that call exists. Revisit once the show
 note's arrangement has proven itself across a few feeds.
 
+### Source XML for YouTube notes
+
+Podcast notes now carry the publisher's own markup in a `# XML` section — the feed header on the
+show's note, each episode's `<item>` on its own (`src/feeds/xml-section.ts`). YouTube notes
+deliberately get nothing, and the reason is that there is no equivalent source to keep.
+
+A YouTube note is built from the Data API, which answers in JSON that Downlink has already unpacked
+into frontmatter field by field; the Atom feed behind it is only the polling signal, and one
+`<entry>` carries a title, an id, a link, a thumbnail and a publish date — every one of which is
+already a property on the note. Storing it would be storing a second copy of the note's own
+frontmatter in a less readable format, which is the opposite of what the section is for on the
+podcast side, where a feed carries dozens of tags Downlink doesn't parse.
+
+If this is ever revisited, the thing actually worth keeping is the **`channels.list` / `videos.list`
+JSON response**, not the Atom entry — that does hold fields the note drops. It would want its own
+heading (`# JSON`, not `# XML`), and it would need a decision about the API key: a response can echo
+request parameters, and the key must never reach a note. Not planned.
+
 ### Podcast Index API
 
 The second search source. Finding a show by name rather than by its feed URL is built and shipped —
