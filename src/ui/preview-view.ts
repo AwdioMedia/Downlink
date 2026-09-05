@@ -724,9 +724,8 @@ export class PreviewView extends ItemView {
 	 * — a tab bar with a single tab is a control with one reachable state, the same reason the
 	 * audio/video switch isn't drawn for an episode that publishes one track.
 	 *
-	 * Every section is rendered up front and hidden rather than built on demand. Switching tabs then
-	 * costs nothing, and — the part that matters — the show notes are measured for their collapse
-	 * toggle while they're the visible tab, which is the only moment their height means anything.
+	 * Every section is rendered up front and hidden rather than built on demand, so switching tabs
+	 * costs nothing and neither pane arrives a moment after the tab that opened it.
 	 */
 	private async renderSections(
 		notes: PreviewNotes | undefined,
@@ -757,8 +756,8 @@ export class PreviewView extends ItemView {
 		if (panes.length === 1 && only) tabsEl.createSpan({ cls: 'downlink-preview-section-label', text: only.label });
 		else this.renderSectionTabs(tabsEl, panes);
 
-		// Sequential rather than parallel: the first section is the visible one, and rendering it while
-		// nothing else is competing for layout is what makes its own height measurement trustworthy.
+		// Sequential rather than parallel: the first section is the visible one, so it reaches the
+		// screen without waiting on a hidden pane's markdown render.
 		for (const pane of panes) await pane.render(pane.paneEl);
 	}
 
@@ -1105,8 +1104,10 @@ export class PreviewView extends ItemView {
 	 * their own — MarkdownRenderer handles all three, where assigning text content would print the
 	 * tags and innerHTML would hand untrusted feed markup a direct route into the DOM.
 	 *
-	 * Collapsed by default and toggled open, per the properties panel: a full set of show notes runs
-	 * to link lists and credits, long enough to bury the artwork and detail rows above it.
+	 * Rendered in full, never clamped: this band is the part of the panel that scrolls, and everything
+	 * a reader reads it against — the artwork, the detail rows, the player — is fixed above it. So a
+	 * long set of show notes costs a scroll rather than burying anything, which is cheaper than a
+	 * control standing between the reader and the rest of the prose.
 	 *
 	 * Renders into the pane it's given rather than into the panel directly: what the section is called
 	 * is drawn once, above every pane, by renderSections — as a heading when it's the only one and as
@@ -1120,7 +1121,7 @@ export class PreviewView extends ItemView {
 	): Promise<void> {
 		const generation = this.renderGeneration;
 
-		const section = paneEl.createDiv({ cls: 'downlink-preview-show-notes is-collapsed' });
+		const section = paneEl.createDiv({ cls: 'downlink-preview-show-notes' });
 
 		// `markdown-rendered` earns the output the vault's own reading-view typography, so notes look
 		// the same here as in the note itself.
@@ -1168,38 +1169,6 @@ export class PreviewView extends ItemView {
 			// getAttribute, not .href, for annotateExternalLinks' reason: the property resolves a
 			// relative URL against the app's own origin, which would hand the menu an app:// path.
 			showExternalLinkMenu(this.app, evt, anchor.getAttribute('href') ?? '');
-		});
-
-		// Nothing hidden means no toggle: short notes shouldn't grow a control that does nothing.
-		// Two cases deliberately count as "might overflow" rather than "fits": unloaded images, whose
-		// height isn't in scrollHeight yet, and a zero-height measurement, which means the pane isn't
-		// laid out (a background sidebar tab) and the numbers can't be trusted. Both keep the toggle,
-		// so the worst case is an unnecessary control rather than content clipped out of reach.
-		const measured = bodyEl.clientHeight > 0;
-		const fits = measured && bodyEl.scrollHeight <= bodyEl.clientHeight + 1 && !bodyEl.querySelector('img');
-		if (fits) {
-			section.removeClass('is-collapsed');
-			return;
-		}
-
-		const toggle = section.createEl('button', {
-			cls: 'downlink-preview-show-notes-toggle',
-			text: 'Show more',
-		});
-		toggle.addEventListener('click', () => {
-			const collapsed = section.classList.toggle('is-collapsed');
-			toggle.setText(collapsed ? 'Show more' : 'Show less');
-		});
-
-		// Clicking the clamped text opens it too, matching the properties panel. Expand-only: the
-		// button handles collapsing, so a stray click while reading can't shut the notes again.
-		// Anchors and zoomable images are exempt so following a link or opening the viewer doesn't
-		// double as a toggle.
-		bodyEl.addEventListener('click', (evt) => {
-			if (!section.hasClass('is-collapsed')) return;
-			if ((evt.target as HTMLElement).closest('a, img.downlink-preview-zoomable')) return;
-			section.removeClass('is-collapsed');
-			toggle.setText('Show less');
 		});
 	}
 

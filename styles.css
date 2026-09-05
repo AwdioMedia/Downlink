@@ -1150,9 +1150,9 @@ a.downlink-preview-card:hover {
 /* An episode's show-notes section: the `# Show Notes` body of the note, run through
  * MarkdownRenderer (see preview-view.ts's renderNotes).
  *
- * Collapsed with max-height rather than the -webkit-line-clamp used for channel descriptions above:
- * line-clamp only works on a single text run, and rendered notes are a tree of block children
- * (paragraphs, link lists, credits, sometimes an image), which it clamps unreliably or not at all. */
+ * Never clamped, unlike the channel description above: this band is the part of the panel that
+ * scrolls, so a long set of notes is scrolled past rather than hiding anything — nothing above it
+ * moves. */
 /* No margin-top: the panel's own flex gap already separates this band from the details above it, and
  * stacking a margin on top of that gap just reintroduces dead space. The rule that divides the two
  * belongs to the heading above rather than to this box — see .downlink-preview-section-tabs. */
@@ -1246,17 +1246,6 @@ button.downlink-preview-section-tab {
 	overflow-wrap: anywhere;
 }
 
-.downlink-preview-show-notes.is-collapsed .downlink-preview-show-notes-body {
-	max-height: 8em;
-	overflow: hidden;
-	/* Fades the clipped edge instead of guillotining a line mid-height, which is what signals there's
-	 * more to read. Both spellings: Chromium only dropped the prefix requirement recently, and
-	 * Obsidian ships whatever Electron build it ships. */
-	-webkit-mask-image: linear-gradient(to bottom, black 60%, transparent 100%);
-	mask-image: linear-gradient(to bottom, black 60%, transparent 100%);
-	cursor: pointer;
-}
-
 /* Rendered markdown brings its own vertical rhythm, sized for a full-width note. Tightening the
  * first and last child keeps the section from opening with a blank gap under its label. */
 .downlink-preview-show-notes-body > :first-child {
@@ -1284,27 +1273,6 @@ button.downlink-preview-section-tab {
  * isn't wired for the viewer and shouldn't advertise that it is. */
 .downlink-preview-show-notes-body img.downlink-preview-zoomable {
 	cursor: zoom-in;
-}
-
-/* A link-styled control rather than a button-styled one: it sits inside a block of prose, and
- * Obsidian's default button chrome would read as the section's primary action. */
-/* The section lost its column gap when the heading became sticky (the heading carries its own padding
- * instead, so the two together would have doubled it), so the button spaces itself off the prose. */
-.downlink-preview-show-notes-toggle {
-	margin-top: var(--size-4-1);
-	align-self: flex-start;
-	background: none;
-	border: none;
-	box-shadow: none;
-	padding: 0;
-	color: var(--text-accent);
-	font-size: var(--font-ui-smaller);
-	cursor: pointer;
-}
-
-.downlink-preview-show-notes-toggle:hover {
-	background: none;
-	text-decoration: underline;
 }
 
 /* How many there are, above the list — the one thing a chapter list can say about itself that reading
