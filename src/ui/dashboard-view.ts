@@ -16,6 +16,13 @@ import { FeedSettingsModal } from './feed-settings-modal';
 import { onInternalLinkContextMenu, onLinkClick } from './link-clicks';
 import { createNetworkPickerState, networkChoice, networkChoiceError, renderNetworkPicker } from './network-picker';
 import {
+	createSubfolderPickerState,
+	renderSubfolderPicker,
+	resetSubfolderPickerState,
+	subfolderChoice,
+} from './subfolder-picker';
+import { promptSeasonlessStructure } from './seasonless-feed-modal';
+import {
 	createPodcastSearchState,
 	podcastSearchError,
 	podcastSearchFeedUrl,
@@ -86,6 +93,8 @@ export class DownlinkDashboardView extends ItemView {
 	private readonly networkState = createNetworkPickerState();
 	/** Likewise: a term, its results and the picked show all come back as the user left them. */
 	private readonly searchState = createPodcastSearchState();
+	/** Likewise again — a chosen subfolder structure survives a background refresh mid-add. */
+	private readonly subfolderState = createSubfolderPickerState();
 	/** Which feeds the list is showing. On the view rather than in settings — see the tab renderer. */
 	private feedFilter: FeedFilter = 'all';
 	private isSyncingAll = false;
@@ -260,7 +269,7 @@ export class DownlinkDashboardView extends ItemView {
 		typeSelect.addEventListener('change', () => {
 			this.newFeedType = typeSelect.value as DownlinkFeedType;
 			renderSource();
-			renderNetwork();
+			renderPodcastRows();
 		});
 
 		const submitButton = form.createEl('button', { text: 'Add feed', cls: 'mod-cta' });
@@ -284,12 +293,18 @@ export class DownlinkDashboardView extends ItemView {
 		// to answer *before* picking a show, and lands a feed at the vault root instead. It belongs
 		// with the row it qualifies, not after the list it applies to.
 		const networkRow = section.createDiv();
-		const renderNetwork = () => {
+		const subfolderRow = section.createDiv();
+		// Under the network picker and above the results for the same reason it is: it's a question
+		// about the feed being added, and one that has to be answered before scrolling into 25 rows of
+		// cover art. Podcasts only — a channel's videos have no structure to file them by yet.
+		const renderPodcastRows = () => {
 			networkRow.empty();
+			subfolderRow.empty();
 			if (this.newFeedType !== 'podcast') return;
 			renderNetworkPicker(this.plugin, networkRow, this.networkState, { compact: true });
+			renderSubfolderPicker(this.plugin, subfolderRow, this.subfolderState, { compact: true });
 		};
-		renderNetwork();
+		renderPodcastRows();
 
 		// Search results go under the whole row, at section width: a list of cover art and two lines
 		// of text has nowhere to go in a field sharing its line with a dropdown and a button.
@@ -360,11 +375,16 @@ export class DownlinkDashboardView extends ItemView {
 			await addFeed(this.plugin, feedUrl, this.newFeedType, {
 				network: choice?.network,
 				networkIsNew: choice?.networkIsNew,
+				subfolderStructure: isPodcast ? subfolderChoice(this.subfolderState) : undefined,
+				// Only reachable for a podcast filed by season whose feed publishes none; addFeed asks
+				// before it creates anything, so cancelling here leaves nothing behind.
+				resolveSeasonlessStructure: (title) => promptSeasonlessStructure(this.app, title),
 			});
 			// Emptied so the form is ready for the next feed rather than still showing the term that
 			// found the one just added.
 			this.newFeedUrl = '';
 			this.resetSearchState();
+			resetSubfolderPickerState(this.subfolderState);
 			// Rendered here rather than left to the re-render the registry change brings: that one is
 			// debounced and fires from wherever in the ingest the last data change landed, which is
 			// while this is still awaiting rather than after it. Clearing the state alone leaves the

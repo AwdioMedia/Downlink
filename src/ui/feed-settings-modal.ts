@@ -1,8 +1,10 @@
-import { App, Modal, Notice, Setting, moment, setIcon } from 'obsidian';
+import { App, Modal, Notice, Setting, TFile, moment, setIcon } from 'obsidian';
 import DownlinkPlugin from '../main';
 import { refreshFeed } from '../feeds/refresh-feed';
 import { getNextRefreshDueAt, REFRESH_INTERVAL_OPTIONS } from '../feeds/refresh-scheduler';
-import { DownlinkFeed } from '../types';
+import { SUBFOLDER_STRUCTURE_OPTIONS, subfolderStructureLabel } from '../feeds/subfolders';
+import { reorganizeSubfolders } from '../feeds/reorganize-subfolders';
+import { DownlinkFeed, DownlinkSubfolderStructure } from '../types';
 
 /**
  * The dropdown value standing for "inherit the global setting", shared by every override below.
@@ -81,8 +83,89 @@ export class FeedSettingsModal extends Modal {
 
 		// Podcasts only, so a YouTube feed doesn't get a control that can't do anything: a video note
 		// is built from the Data API rather than from feed XML, and pendingXmlUpdates refuses YouTube
-		// feeds outright.
-		if (feed.type === 'podcast') this.addEmbedSourceXmlSetting(contentEl, feed);
+		// feeds outright. The subfolder structure is podcast-only for its own reason — see
+		// DownlinkSubfolderStructure.
+		if (feed.type === 'podcast') {
+			this.addSubfolderStructureSetting(contentEl, feed);
+			this.addEmbedSourceXmlSetting(contentEl, feed);
+		}
+	}
+
+	/**
+	 * The per-feed half of DownlinkSettings.subfolderStructure, and the one control that can refuse an
+	 * option.
+	 *
+	 * Seasons is disabled for a show whose notes carry no season number, because there's no fetch here
+	 * to hang the add-feed flow's modal off — so this refuses before the click rather than after it.
+	 * Read off the notes rather than a stored flag, which is the same stance the chapters table takes:
+	 * the note is the record, and metadataCache is already in memory so it costs nothing.
+	 *
+	 * Changing this files new episodes only. The button below is what moves the ones already here.
+	 */
+	private addSubfolderStructureSetting(contentEl: HTMLElement, feed: DownlinkFeed): void {
+		const hasSeasons = this.feedNotesCarrySeasons(feed);
+
+		const setting = new Setting(contentEl)
+			.setName('Subfolder structure')
+			.setDesc(
+				'How this show’s episode notes are filed inside its folder. Overrides the global default. ' +
+					'Applies to episodes added from now on — use “Reorganize episodes” below to move the ones ' +
+					'you already have.',
+			)
+			.addDropdown((dropdown) => {
+				dropdown.addOption(
+					USE_DEFAULT,
+					`Use default (${subfolderStructureLabel(this.plugin.settings.subfolderStructure)})`,
+				);
+				for (const option of SUBFOLDER_STRUCTURE_OPTIONS) dropdown.addOption(option.value, option.label);
+
+				if (!hasSeasons) {
+					// DropdownComponent exposes no way to disable one option, so the <option> element is
+					// reached for directly. Left visible rather than removed: "this show has no seasons"
+					// is the answer to the question, and an option that simply isn't there doesn't give it.
+					const seasons = dropdown.selectEl.querySelector<HTMLOptionElement>('option[value="seasons"]');
+					if (seasons) seasons.disabled = true;
+				}
+
+				dropdown.setValue(feed.subfolderStructure ?? USE_DEFAULT).onChange(async (value) => {
+					feed.subfolderStructure = value === USE_DEFAULT ? undefined : (value as DownlinkSubfolderStructure);
+					await this.plugin.feedRegistry.update(feed);
+				});
+			})
+			.addButton((button) =>
+				button
+					.setButtonText('Reorganize episodes')
+					// Here as well as in the command palette because this is where the structure was just
+					// changed, and "what about the episodes I already have?" is asked at exactly this point.
+					.setTooltip('Move this show’s existing episode notes into the folders above')
+					.onClick(async () => {
+						this.close();
+						await reorganizeSubfolders(this.plugin, [feed]);
+					}),
+			);
+
+		if (!hasSeasons) {
+			setting.descEl.createDiv({
+				cls: 'downlink-setting-warning',
+				text: 'This podcast publishes no season metadata, so its episodes cannot be filed by season.',
+			});
+		}
+	}
+
+	/**
+	 * Whether any of this show's episode notes records a season number.
+	 *
+	 * Stops at the first one that does, so a show with seasons costs a single lookup and only a show
+	 * without them walks its whole catalogue — the cheap case is the common one either way, since this
+	 * reads the metadata cache rather than the disk.
+	 */
+	private feedNotesCarrySeasons(feed: DownlinkFeed): boolean {
+		return this.plugin.manifestStore.getByFeedUrl(feed.feedUrl).some((entry) => {
+			if (entry.contentType !== 'podcast-episode') return false;
+			const file = this.app.vault.getAbstractFileByPath(entry.path);
+			if (!(file instanceof TFile)) return false;
+			return this.app.metadataCache.getFileCache(file)?.frontmatter?.['season-number'] !== undefined;
+		});
 	}
 
 	/**

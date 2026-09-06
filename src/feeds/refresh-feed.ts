@@ -41,6 +41,7 @@ import {
 import { chaptersSection, ensureChaptersCssClass, fetchChapters } from './chapters';
 import { seedChapterHashes, syncChapters } from './chapter-sync';
 import { embedsSourceXml, seedXmlHashes, syncXml, xmlSection } from './xml-section';
+import { episodeSubfolder, subfolderStructureFor } from './subfolders';
 import { flattenHtmlToText } from '../utils/html-text';
 import {
 	ensureAlias,
@@ -720,11 +721,24 @@ async function createItemNote(
 	const isEpisode = feed.type === 'podcast';
 	const sourceId = isEpisode ? (item as PodcastEpisode).guid : (item as YouTubeVideo).videoId;
 
-	// The episode folder can go missing the same way a channel note can (user deletes it, moves
-	// it, etc.) — recreate it rather than letting vault.create() below throw ENOENT.
-	await ensureFolder(vault, feed.episodeFolderPath);
+	// Which subfolder of the feed's own folder this note belongs in — '' for the folder itself, which
+	// is what a flat feed, an unseasoned episode, or a YouTube video all resolve to. `episodeFolderPath`
+	// stays the feed root: the playlists folder, the folder note, the network the show sits in and the
+	// folder-note migration all key off it, and it is not this note's parent to redefine.
+	const subfolder = isEpisode
+		? episodeSubfolder(
+				subfolderStructureFor(feed, plugin.settings.subfolderStructure),
+				item as PodcastEpisode,
+			)
+		: '';
+	const folderPath = subfolder ? `${feed.episodeFolderPath}/${subfolder}` : feed.episodeFolderPath;
 
-	const notePath = uniqueNotePath(vault, `${feed.episodeFolderPath}/${sanitizeFileName(item.title)}`);
+	// The episode folder can go missing the same way a channel note can (user deletes it, moves
+	// it, etc.) — recreate it rather than letting vault.create() below throw ENOENT. Creating the
+	// subfolder is the same call: vault.createFolder makes intermediate folders.
+	await ensureFolder(vault, folderPath);
+
+	const notePath = uniqueNotePath(vault, `${folderPath}/${sanitizeFileName(item.title)}`);
 	// The source's description becomes the note body up front, under its own H1, so it survives as
 	// body content rather than frontmatter. Chapters, transcripts and captions are deferred to their
 	// own pass; they'll get their own H1 sections the same way. Written once, here, at creation only
@@ -920,6 +934,10 @@ function applyItemFrontmatter(
 		writeDuration(fm, episode.durationSeconds);
 		if (episode.episodeNumber !== undefined) fm['episode-number'] = episode.episodeNumber;
 		if (episode.seasonNumber !== undefined) fm['season-number'] = episode.seasonNumber;
+		// podcast:season's `name` attribute — a season's own title, which the number alone can't carry
+		// ("The Book of the Dead" rather than "Season 2"). Not used to name the season's folder; see
+		// PodcastEpisode.seasonName for why.
+		if (episode.seasonName) fm['season-name'] = episode.seasonName;
 		if (episode.episodeType) fm['episode-type'] = episode.episodeType;
 		if (episode.explicit !== undefined) fm.explicit = episode.explicit;
 		if (episode.imageUrl) fm['image-url'] = episode.imageUrl;

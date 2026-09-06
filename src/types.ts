@@ -143,7 +143,17 @@ export interface PodcastEpisode {
 	enclosureLength?: number;
 	durationSeconds?: number;
 	episodeNumber?: number;
+	/** itunes:season, falling back to podcast:season — the two say the same thing, and plenty of
+	 *  Podcasting 2.0 feeds publish only the newer one. */
 	seasonNumber?: number;
+	/**
+	 * The `name` attribute on `<podcast:season>` — a season's own title, e.g. "The Book of the Dead".
+	 *
+	 * Recorded on the note and deliberately **not** used to name a season's folder: the attribute is
+	 * per-`<item>`, so a publisher who renames a season mid-run, or spells it differently in one
+	 * episode, would split one season across two folders. See src/feeds/subfolders.ts.
+	 */
+	seasonName?: string;
 	episodeType?: 'full' | 'trailer' | 'bonus';
 	explicit?: boolean;
 	imageUrl?: string;
@@ -325,6 +335,19 @@ export type DownlinkFeedType = 'podcast' | 'youtube';
  */
 export type DownlinkFeedSort = 'name-asc' | 'name-desc' | 'added-desc' | 'added-asc' | 'items-desc' | 'items-asc';
 
+/**
+ * How a podcast feed's episode notes are filed *inside* its own folder.
+ *
+ * A show with a thousand episodes puts a thousand sibling notes in one file-explorer folder, where
+ * every episode is a peer of every other and there is nothing to scroll past. The note-dates pass
+ * orders that list; this shortens it.
+ *
+ * Podcasts only. A YouTube channel has the same problem, but `seasons` has no equivalent there until
+ * the Data API exposes series — see ROADMAP.md. The labels these values carry live in
+ * SUBFOLDER_STRUCTURE_OPTIONS (src/feeds/subfolders.ts), which is the one place they're spelled.
+ */
+export type DownlinkSubfolderStructure = 'seasons' | 'years' | 'flat';
+
 export interface DownlinkFeed {
 	/** UUID, this feed's key in DownlinkFeedRegistryData. */
 	feedId: string;
@@ -366,6 +389,17 @@ export interface DownlinkFeed {
 	 * global default when they change it. Podcasts only; a YouTube note is built from the Data API.
 	 */
 	embedSourceXml?: boolean;
+	/**
+	 * How this show's episode notes are filed inside its folder. Falls back to
+	 * DownlinkSettings.subfolderStructure when unset — see `subfolderStructureFor` in
+	 * src/feeds/subfolders.ts.
+	 *
+	 * Unset means inherit, exactly as `embedSourceXml` above does, so a feed the user never chose for
+	 * keeps following the vault default when they change it. A show that publishes no seasons gets an
+	 * explicit value written at ingest instead, because the default that would otherwise apply is the
+	 * one that doesn't work for it. Podcasts only.
+	 */
+	subfolderStructure?: DownlinkSubfolderStructure;
 }
 
 /** Keyed by feedId. */

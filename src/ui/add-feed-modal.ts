@@ -2,6 +2,8 @@ import { App, ButtonComponent, Modal, Notice, Setting } from 'obsidian';
 import DownlinkPlugin from '../main';
 import { addFeed } from '../feeds/add-feed';
 import { createNetworkPickerState, networkChoice, networkChoiceError, renderNetworkPicker } from './network-picker';
+import { createSubfolderPickerState, renderSubfolderPicker, subfolderChoice } from './subfolder-picker';
+import { promptSeasonlessStructure } from './seasonless-feed-modal';
 import {
 	createPodcastSearchState,
 	podcastSearchError,
@@ -22,9 +24,11 @@ export class AddFeedModal extends Modal {
 	private sourceSetting?: Setting;
 	private sourceResultsEl?: HTMLElement;
 	private networkSetting?: Setting;
+	private subfolderSetting?: Setting;
 	private submitButton?: ButtonComponent;
 	private readonly networkState = createNetworkPickerState();
 	private readonly searchState = createPodcastSearchState();
+	private readonly subfolderState = createSubfolderPickerState();
 
 	constructor(app: App, private readonly plugin: DownlinkPlugin) {
 		super(app);
@@ -57,6 +61,7 @@ export class AddFeedModal extends Modal {
 						this.type = value as DownlinkFeedType;
 						this.renderSourceSetting();
 						this.renderNetworkSetting();
+						this.renderSubfolderSetting();
 					}),
 			);
 
@@ -69,6 +74,15 @@ export class AddFeedModal extends Modal {
 			// column, which a dropdown and a text field don't fit in.
 			.setClass('downlink-network-setting');
 		this.renderNetworkSetting();
+
+		// Podcasts only, for the reason above it: a channel's videos have no structure to file them by
+		// yet. Stacked the same way, so the two questions about where this feed's notes land read as a
+		// pair.
+		this.subfolderSetting = new Setting(contentEl)
+			.setName('Subfolder structure')
+			.setDesc('How this show’s episode notes are filed inside its own folder.')
+			.setClass('downlink-subfolder-setting');
+		this.renderSubfolderSetting();
 
 		new Setting(contentEl).addButton((button) => {
 			this.submitButton = button
@@ -147,6 +161,18 @@ export class AddFeedModal extends Modal {
 		renderNetworkPicker(this.plugin, setting.controlEl, this.networkState);
 	}
 
+	/** Shown for podcasts only, and rebuilt whenever the feed type changes — as above. */
+	private renderSubfolderSetting(): void {
+		const setting = this.subfolderSetting;
+		if (!setting) return;
+
+		setting.settingEl.toggleClass('downlink-hidden', this.type !== 'podcast');
+		setting.controlEl.empty();
+		if (this.type !== 'podcast') return;
+
+		renderSubfolderPicker(this.plugin, setting.controlEl, this.subfolderState, { showLabel: false });
+	}
+
 	private isSearching(): boolean {
 		return this.type === 'podcast' && this.plugin.settings.searchApplePodcasts;
 	}
@@ -181,6 +207,10 @@ export class AddFeedModal extends Modal {
 			await addFeed(this.plugin, feedUrl, this.type, {
 				network: choice?.network,
 				networkIsNew: choice?.networkIsNew,
+				subfolderStructure: isPodcast ? subfolderChoice(this.subfolderState) : undefined,
+				// This modal has already closed by now, which is fine: the re-choice opens as a dialog of
+				// its own rather than as part of this one.
+				resolveSeasonlessStructure: (title) => promptSeasonlessStructure(this.app, title),
 			});
 		} catch (error) {
 			new Notice(`Downlink: failed to add feed — ${error instanceof Error ? error.message : String(error)}`);

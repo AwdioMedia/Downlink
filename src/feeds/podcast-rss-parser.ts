@@ -12,6 +12,7 @@ import {
 	PodcastRemoteItem,
 	PodcastTranscript,
 } from '../types';
+import { seasonNumberOf } from './subfolders';
 import { PODLOVE_CHAPTERS_REL, parsePodloveChapters } from './chapters';
 import {
 	parseDurationSeconds,
@@ -289,13 +290,61 @@ function parseEpisode(doc: XMLDocument, item: Node): PodcastEpisode {
 		enclosureLength: queryNumber(doc, item, 'enclosure/@length'),
 		durationSeconds: parseDurationSeconds(queryText(doc, item, 'itunes:duration')),
 		episodeNumber: queryNumber(doc, item, 'itunes:episode'),
-		seasonNumber: queryNumber(doc, item, 'itunes:season'),
+		...parseSeason(doc, item),
 		episodeType: parseEpisodeType(queryText(doc, item, 'itunes:episodeType')),
 		explicit: parseExplicit(queryText(doc, item, 'itunes:explicit')),
 		imageUrl: queryText(doc, item, 'itunes:image/@href'),
 		alternateEnclosures: parseAlternateEnclosures(doc, item),
 		chapters: parseChapters(doc, item),
 		transcripts: parseTranscripts(doc, item),
+	};
+}
+
+/**
+ * Which of the two season tags an episode's `season-number` comes from, and whether
+ * `<podcast:season>`'s `name` attribute describes it.
+ *
+ * The two tags say the same thing — `<itunes:season>` carries the number alone, `<podcast:season>`
+ * carries the number plus an optional `name`. Kept as a pure function over the two numbers so the
+ * precedence can be read (and tested) without a DOM; parseSeason below does the lookups.
+ *
+ * **`<itunes:season>` wins the number**, for the reason `<podcast:chapters>` wins over Podlove: it's
+ * the tag Downlink already read, so preferring it guarantees no already-ingested note's
+ * `season-number` changes value. That matters more here than there — `season-number` is what the
+ * reorganize command files notes by, so a value that changed would move the note with it.
+ * `<podcast:season>` is purely additive: it rescues the feeds Apple's tag alone reads as seasonless.
+ */
+export function resolveSeason(
+	itunes: number | undefined,
+	podcast: number | undefined,
+): { seasonNumber?: number; nameApplies: boolean } {
+	// A number that can't be a season must not block the other tag. `??` alone would keep a literal
+	// `<itunes:season>0</itunes:season>` — 0 being neither null nor undefined — and leave the episode
+	// seasonless with a perfectly good <podcast:season> sitting beside it. Apple specifies a non-zero
+	// integer, so a 0 is already outside the spec.
+	//
+	// The trailing pair is a last resort: where *neither* tag holds a usable season, whatever was
+	// published is still recorded rather than dropped, so the property says what the feed said. It
+	// can't produce a folder — seasonNumberOf gates that too — but the note keeps the fact.
+	const seasonNumber = seasonNumberOf(itunes) ?? seasonNumberOf(podcast) ?? itunes ?? podcast;
+
+	// The name only where the number in force is the one <podcast:season> carried. A feed whose two
+	// tags disagree would otherwise label season 2 with season 3's title.
+	return { seasonNumber, nameApplies: seasonNumber !== undefined && seasonNumber === podcast };
+}
+
+/** resolveSeason against the item's actual tags, shaped for spreading into the episode. */
+function parseSeason(doc: XMLDocument, item: Node): { seasonNumber?: number; seasonName?: string } {
+	const { seasonNumber, nameApplies } = resolveSeason(
+		queryNumber(doc, item, 'itunes:season'),
+		queryNumber(doc, item, 'podcast:season'),
+	);
+
+	return {
+		seasonNumber,
+		// The season's own title, which only podcast:season carries. Written to the note; never used
+		// to name a folder — see PodcastEpisode.seasonName.
+		seasonName: nameApplies ? queryText(doc, item, 'podcast:season/@name') : undefined,
 	};
 }
 

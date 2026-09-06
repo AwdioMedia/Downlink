@@ -20,6 +20,7 @@ Downlink transforms RSS feeds (podcasts, YouTube, blogs, etc.) into a local know
 # Podcasts
 - podcasting 2.0
 - stream or download media
+- file a long-running show into subfolders — by season, by year, or not at all
 
 # YouTube
 - bring your own API key

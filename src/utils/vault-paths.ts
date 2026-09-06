@@ -38,8 +38,11 @@ const RESERVED_NAMES = /^(CON|PRN|AUX|NUL|COM[0-9]|LPT[0-9])$/i;
  * 180 rather than 255 is headroom, and it's spent on two things the component limit doesn't cover:
  * the `.md` suffix and a ` 2` dedupe suffix appended after sanitizing, and Windows' 260-character
  * MAX_PATH ceiling on the *whole absolute* path. Downlink can't see the vault's own prefix, but it
- * does stack up to three components of its own (`Network/Show/Episode.md`), so leaving room is the
- * only lever it has. Nothing here can guarantee MAX_PATH; the 255 floor is the guarantee.
+ * does stack up to four components of its own (`Network/Show/Season 2/Episode.md`), so leaving room
+ * is the only lever it has. Nothing here can guarantee MAX_PATH; the 255 floor is the guarantee.
+ *
+ * Only three of those four are ever title-derived, though — an episode subfolder is `Season 12` or
+ * `2024`, a dozen characters at most, which is why the budget didn't move when they were added.
  */
 const MAX_NAME_BYTES = 180;
 

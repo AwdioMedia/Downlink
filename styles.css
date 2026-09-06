@@ -1946,6 +1946,39 @@ button.downlink-dashboard-tab {
 	min-width: 200px;
 }
 
+/* The subfolder-structure choice on the add-feed surfaces (see src/ui/subfolder-picker.ts). One
+ * control rather than the network picker's three, so there's nothing to stack — but it takes the same
+ * top margin in the dashboard's form, since the two sit under the same row and answer the same kind of
+ * question about where this feed's notes will land. */
+.downlink-subfolder-picker.is-compact {
+	margin-top: var(--size-4-2);
+}
+
+/* Label and dropdown on one line, and the whole label a hit target for it — as .downlink-network-toggle
+ * is for its checkbox. */
+.downlink-subfolder-label {
+	display: inline-flex;
+	align-items: center;
+	gap: var(--size-4-2);
+	cursor: pointer;
+	font-size: var(--font-ui-small);
+	/* The row wraps rather than pushing the dropdown off a narrow pane — the dashboard has no
+	 * max-width, so nothing else is holding this back. */
+	flex-wrap: wrap;
+}
+
+/* In the modal, stacked under the label for the reason .downlink-network-setting is: Obsidian's
+ * default setting layout squeezes the control into a narrow right-hand column, and this dropdown's
+ * longest option ("Use default (Chronological (by year))") doesn't fit in it. */
+.downlink-subfolder-setting {
+	display: block;
+}
+
+.downlink-subfolder-setting .setting-item-control {
+	justify-content: flex-start;
+	margin-top: var(--size-4-2);
+}
+
 /* Feed type is a per-feed answer, and networks are a podcast idea — the row is kept in the DOM so
  * the modal doesn't reflow as the type changes, but takes no space while a YouTube feed is selected. */
 .downlink-hidden {

@@ -36,6 +36,27 @@ whether season/episode numbers arrive on `playlistItems` rather than on the play
 **Where it lands:** playlist notes gain the series designation alongside `is-podcast`; video notes
 in a series gain `season-number` / `episode-number`, matching podcast episodes exactly.
 
+### Subfolders for YouTube channels
+
+Podcast episodes can be filed into subfolders inside their show's folder — by season, by year, or
+not at all (see the Episode subfolders section of `CLAUDE.md`). A channel with two thousand videos
+has exactly the same problem, and two of the three structures already apply to it unchanged: a video
+has a `published` date, and Flat is what it does today.
+
+**Why not yet:** `seasons` has no YouTube equivalent. Offering a channel two of the three structures
+means either a picker that silently differs between the two mediums, or a Seasons option that can
+never do anything there — and both read as an oversight rather than as a decision. It's a small gap
+and it's the whole gap.
+
+**What unblocks it:** the YouTube series work above. Once a video in a series carries
+`season-number`, the same vocabulary covers both mediums and the pickers stop needing a medium
+check at all.
+
+**What's already in place:** `episodeSubfolder` takes the item, not the feed type, and
+`createItemNote` computes the subfolder for podcasts only by an explicit `isEpisode` test — the
+placement rules themselves are medium-agnostic. `DownlinkSubfolderStructure` lives on the feed, not
+on a podcast-specific record.
+
 ### `<podcast:publisher>`
 
 Two features off one tag, because it points at a **publisher feed** — a feed whose job is to
@@ -67,6 +88,20 @@ subscribe has to stay resumable, since forty feeds is forty chances for one to f
 ---
 
 ## Ingestion and metadata
+
+### Manifest paths survive a network folder rename
+
+`DownlinkManifestStore.handleFolderRename` rewrites every tracked note path under a renamed folder,
+which is what stops a renamed `Show/Season 2` stranding its episodes. `DownlinkFeedRegistry`'s
+handler of the same name is still an **exact match** on `episodeFolderPath`, so renaming or moving a
+*network* folder leaves every feed inside it pointing at a folder that no longer exists.
+
+**Why it hasn't bitten:** `reconcile()` re-finds the notes by `downlink-id` at the next startup, so
+the notes recover. The feed's own `episodeFolderPath` does not — it stays stale until the feed is
+touched, which is what `feedNetworkPath` reads the show's network from.
+
+**Where it lands:** the same prefix rewrite, in `feed-registry.ts`, re-keying `folderIndex` as it
+goes. Worth doing alongside anything else that touches feed folder paths.
 
 ### Transcripts
 

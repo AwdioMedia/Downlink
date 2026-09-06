@@ -4,7 +4,7 @@
 
 import DownlinkPlugin from '../main';
 import { assignDownlinkId } from '../manifest';
-import { DownlinkFeed, DownlinkFeedType } from '../types';
+import { DownlinkFeed, DownlinkFeedType, DownlinkSubfolderStructure, ParsedPodcastFeed, PodcastEpisode } from '../types';
 import { fetchFeedXml } from './fetch-feed';
 import { parsePodcastFeed } from './podcast-rss-parser';
 import { parseYouTubeFeed } from './youtube-feed-parser';
@@ -13,6 +13,7 @@ import { resolveYouTubeFeedUrl } from './resolve-youtube-feed-url';
 import { fetchYouTubeChannelMetadata, requireYouTubeApiKey } from './youtube-api';
 import { ensureAlias, ensureFolderNoteCssClass, FOLDER_NOTE_BASENAME } from './folder-note';
 import { resolveNetworkFolder } from './podcast-network';
+import { feedPublishesSeasons } from './subfolders';
 import { createUniqueFolder, ensureFolder, sanitizeFileName } from '../utils/vault-paths';
 
 export interface AddFeedOptions {
@@ -24,6 +25,21 @@ export interface AddFeedOptions {
 	network?: string;
 	/** Whether `network` came from the user's keyboard rather than the list of existing ones. */
 	networkIsNew?: boolean;
+	/**
+	 * How this show's episode notes should be filed inside its folder. Absent means inherit the vault
+	 * default, and is stored as absent — see DownlinkFeed.subfolderStructure. Ignored for YouTube.
+	 */
+	subfolderStructure?: DownlinkSubfolderStructure;
+	/**
+	 * Asked when the effective structure is `seasons` and the feed turns out to publish no season
+	 * metadata at all. Returning a structure files the show that way instead; returning undefined
+	 * cancels the whole add.
+	 *
+	 * A callback so this module stays free of modals, the same separation `network` above keeps: the
+	 * UI reports a choice, addFeed acts on it. Absent — a caller with no UI to ask through — falls
+	 * back to filing the show flat, which is what `seasons` would have done for it anyway.
+	 */
+	resolveSeasonlessStructure?: (title: string) => Promise<DownlinkSubfolderStructure | undefined>;
 }
 
 export async function addFeed(
@@ -45,12 +61,28 @@ export async function addFeed(
 	}
 
 	const xml = await fetchFeedXml(feedUrl);
-	// The YouTube branch calls the API here rather than trusting the feed's <title>, so a bad or
-	// unauthorized key surfaces now — while this is still a cancellable "add feed" action — instead
+
+	// A podcast's parsed feed is kept rather than read once for its title: its episodes are what say
+	// whether the show publishes seasons, which is what the subfolder structure below turns on.
+	//
+	// The YouTube branch calls the API for the title rather than trusting the feed's <title>, so a bad
+	// or unauthorized key surfaces now — while this is still a cancellable "add feed" action — instead
 	// of first appearing as a refresh error on an already-registered feed.
-	const title = youtubeApiKey
-		? (await fetchYouTubeChannelMetadata(youtubeApiKey, parseYouTubeFeed(xml).channel)).title
-		: parsePodcastFeed(xml).podcast.title;
+	let parsed: ParsedPodcastFeed | undefined;
+	let title: string;
+	if (youtubeApiKey) {
+		title = (await fetchYouTubeChannelMetadata(youtubeApiKey, parseYouTubeFeed(xml).channel)).title;
+	} else {
+		parsed = parsePodcastFeed(xml);
+		title = parsed.podcast.title;
+	}
+
+	// Settled here, before anything is created, for the reason the YouTube key is checked at the top:
+	// this can end in the user cancelling, and cancelling has to leave no folder, note or registry
+	// entry behind for them to clean up. Only ever set for a podcast, since `parsed` is.
+	const subfolderStructure = parsed
+		? await resolveSubfolderStructure(plugin, options, title, parsed.episodes)
+		: undefined;
 
 	const { vault } = plugin.app;
 
@@ -95,6 +127,10 @@ export async function addFeed(
 		// The moment the user subscribed, which nothing else in the vault records — see the field's
 		// own note in types.ts.
 		addedAt: new Date().toISOString(),
+		// Left off entirely when the user took the vault default, which is what keeps this feed
+		// following it later. Present only where they chose for this show specifically — including the
+		// re-choice a seasonless feed forces.
+		...(subfolderStructure ? { subfolderStructure } : {}),
 	};
 
 	await plugin.feedRegistry.register(feed);
@@ -108,4 +144,36 @@ export async function addFeed(
 	await refreshFeed(plugin, feed.feedId);
 
 	return feed;
+}
+
+/**
+ * What to store as this show's subfolder structure — undefined to inherit the vault default.
+ *
+ * The whole of the work here is the seasonless case. Filing a show with no season metadata by season
+ * isn't destructive (every episode resolves to no folder and lands in the show's own, which is what
+ * Flat does) but it reads as the setting having silently failed, and the user can't tell whether
+ * Downlink or the publisher is at fault. So the choice goes back to them, with the reason, while
+ * this is still a cancellable action.
+ *
+ * The re-choice is stored **explicitly**, unlike a plain "use default" pick: the vault default is
+ * what just failed for this show, so re-attaching it to that default would only ask the same question
+ * again on some future refresh.
+ */
+async function resolveSubfolderStructure(
+	plugin: DownlinkPlugin,
+	options: AddFeedOptions,
+	title: string,
+	episodes: PodcastEpisode[],
+): Promise<DownlinkSubfolderStructure | undefined> {
+	const chosen = options.subfolderStructure;
+	const effective = chosen ?? plugin.settings.subfolderStructure;
+	if (effective !== 'seasons' || feedPublishesSeasons(episodes)) return chosen;
+
+	// No way to ask (a caller with no UI attached): file it flat, which is what `seasons` would have
+	// amounted to for this feed anyway, rather than failing an add over a folder layout.
+	if (!options.resolveSeasonlessStructure) return 'flat';
+
+	const replacement = await options.resolveSeasonlessStructure(title);
+	if (!replacement) throw new Error(`Adding "${title}" was cancelled.`);
+	return replacement;
 }

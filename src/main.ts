@@ -22,6 +22,7 @@ import { migrateChannelNotesIntoFeedFolders } from './feeds/migrate-folder-notes
 import { backfillFeedAddedDates } from './feeds/backfill-added-dates';
 import { claimChaptersCssClasses } from './feeds/claim-chapters-css-class';
 import { syncNoteDates } from './feeds/note-dates';
+import { reorganizeSubfolders } from './feeds/reorganize-subfolders';
 
 interface DownlinkData {
 	settings: DownlinkSettings;
@@ -232,6 +233,12 @@ export default class DownlinkPlugin extends Plugin {
 			id: 'sync-created-dates',
 			name: 'Set note dates from publication dates',
 			callback: () => void syncNoteDates(this),
+		});
+
+		this.addCommand({
+			id: 'reorganize-subfolders',
+			name: 'Reorganize episode subfolders',
+			callback: () => void reorganizeSubfolders(this, this.feedRegistry.unique()),
 		});
 
 		this.addCommand({

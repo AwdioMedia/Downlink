@@ -5,7 +5,10 @@ import { REFRESH_INTERVAL_OPTIONS } from './feeds/refresh-scheduler';
 // fill this dropdown and the menu on the jump buttons themselves, so neither can drift from the other.
 import { SKIP_INTERVAL_OPTIONS } from './ui/media-player';
 import { NEEDS_MODIFIED_DATE_FALLBACK } from './utils/file-times';
-import { DownlinkFeedSort } from './types';
+// The subfolders module owns the option list for the same reason refresh-scheduler owns the refresh
+// intervals: this dropdown, the add-feed picker and the feed settings modal all read it.
+import { SUBFOLDER_STRUCTURE_OPTIONS } from './feeds/subfolders';
+import { DownlinkFeedSort, DownlinkSubfolderStructure } from './types';
 
 export interface DownlinkSettings {
 	preferStandardVideoOverHls: boolean;
@@ -15,6 +18,19 @@ export interface DownlinkSettings {
 	skipForwardSeconds: number;
 	/** Default minutes between automatic feed refreshes; individual feeds can override this. */
 	refreshIntervalMinutes: number;
+	/**
+	 * How a podcast's episode notes are filed inside its folder, by default; individual feeds can
+	 * override it. See src/feeds/subfolders.ts.
+	 *
+	 * `seasons` because it's the organization a show that has one already declares, and it costs
+	 * nothing where there isn't one: an episode with no season sits at the feed root, so a show
+	 * publishing none is filed exactly as it is today. The add-feed flow refuses to leave a seasonless
+	 * show on it regardless, rather than letting the default quietly do nothing.
+	 *
+	 * Applies to notes written from here on. Existing notes are never moved by a refresh — that's the
+	 * "Reorganize episode subfolders" command, which is the user asking for it once.
+	 */
+	subfolderStructure: DownlinkSubfolderStructure;
 	/**
 	 * Whether adding a podcast starts by searching Apple's public podcast directory.
 	 *
@@ -96,6 +112,7 @@ export const DEFAULT_SETTINGS: DownlinkSettings = {
 	skipBackSeconds: 10,
 	skipForwardSeconds: 30,
 	refreshIntervalMinutes: 1440,
+	subfolderStructure: 'seasons',
 	searchApplePodcasts: true,
 	feedSort: 'name-asc',
 	youtubeApiKeySecretId: '',
@@ -132,6 +149,25 @@ export class DownlinkSettingTab extends PluginSettingTab {
 				}
 				dropdown.setValue(String(this.plugin.settings.refreshIntervalMinutes)).onChange(async (value) => {
 					this.plugin.settings.refreshIntervalMinutes = Number(value);
+					await this.plugin.saveSettings();
+				});
+			});
+
+		new Setting(containerEl)
+			.setName('Subfolder structure')
+			.setDesc(
+				'How a podcast’s episode notes are filed inside its folder — a show with hundreds of ' +
+					'episodes is otherwise one very long list. “Seasons” uses the season numbers the feed ' +
+					'publishes, leaving episodes that have none (trailers and bonuses, usually) in the show’s own ' +
+					'folder. “Chronological” files by year of publication. This is the default for new ' +
+					'podcasts; individual feeds can override it from their own settings. It applies to episodes added ' +
+					'from now on — to move episodes you already have, run the “Reorganize episode ' +
+					'subfolders” command.',
+			)
+			.addDropdown((dropdown) => {
+				for (const option of SUBFOLDER_STRUCTURE_OPTIONS) dropdown.addOption(option.value, option.label);
+				dropdown.setValue(this.plugin.settings.subfolderStructure).onChange(async (value) => {
+					this.plugin.settings.subfolderStructure = value as DownlinkSubfolderStructure;
 					await this.plugin.saveSettings();
 				});
 			});
