@@ -88,19 +88,22 @@ Create a local repository of content metadata.
 - Publish your vaults to the web to build fandoms around your favorite creators
 
 # 3 Support Downlink
-Downlink is free and open-source. Purchase <ins>optional</ins> licenses to support ongoing development.
+Downlink is free for personal, commercial, and non-profit use. We encourage you to purchase an <ins>optional</ins> license to support ongoing development.
 
 Licenses are not refundable. See our refund policy (DRAFT AND LINK REFUND POLICY).
 
-## 3.1 Commercial License (Businesses and Teams)
-One-time, $100 (USD) per user.
+## 3.1 Institutional — Standard
+$100, one-time. For production companies and other for-profit organizations.
 
 Purchase of a commercial license is redeemable as a credit toward a custom vault setup. (LINK TO PROTON CALENDAR SCHEDULING). 
 
-## 3.2 Supporter License (Individuals)
-Pay what you want (recurring or one-time). We suggest $60 per year.
+## 3.3 Institutional — Education & Non-profit (40% off)
+$60, one-time. For educational institutions and registered non-profit organizations.
 
-## 3.3 Merch
+## 3.3 Supporter License (Individuals)
+Pay what you want, one-time or recurring. We suggest $60 per year.
+
+## 3.4 Merch
 We also have [merch](https://merch.downlink.io)
 - [Shirts](https://merch.downlink.io/products/downlink-shirt)
 - [Stickers](https://merch.downlink.io/products/downlink-sticker)
