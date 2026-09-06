@@ -116,13 +116,26 @@ export function podcastSearchError(state: PodcastSearchState): string | undefine
 	return 'select a podcast from the search results.';
 }
 
+export interface PodcastSearchOptions {
+	placeholder?: string;
+	/**
+	 * Called whenever what's addable may have changed: a term typed, a search landing, a row picked
+	 * or unpicked, the field cleared.
+	 *
+	 * All of those already go through the repaint, so this is the one place a caller can hang off
+	 * rather than re-deriving when a selection happens. It's what both add-feed surfaces gray their
+	 * Add button from — nothing is passed, because the state is the caller's to read back.
+	 */
+	onChange?: () => void;
+}
+
 /** Renders into `hosts`, which it takes over. Results and status repaint in place as searches land;
  *  the field itself is built once per call, so a search finishing never interrupts typing. */
 export function renderPodcastSearch(
 	plugin: DownlinkPlugin,
 	hosts: PodcastSearchHosts,
 	state: PodcastSearchState,
-	options: { placeholder?: string } = {},
+	options: PodcastSearchOptions = {},
 ): void {
 	// A timer from a previous render would fire holding detached elements. The term it was going to
 	// search is still in state, so it gets rescheduled below if it's still unanswered.
@@ -148,7 +161,7 @@ export function renderPodcastSearch(
 	const statusEl = hosts.resultsEl.createDiv({ cls: 'downlink-podcast-search-status' });
 	const listEl = hosts.resultsEl.createDiv({ cls: 'downlink-podcast-results' });
 
-	const paint = () => {
+	const paintResults = () => {
 		statusEl.empty();
 		statusEl.removeClass('downlink-podcast-search-error');
 		listEl.empty();
@@ -181,6 +194,13 @@ export function renderPodcastSearch(
 		const count = state.results.length;
 		statusEl.setText(`${count} result${count === 1 ? '' : 's'} — select one to add.`);
 		for (const result of state.results) renderResult(plugin, listEl, state, result, paint);
+	};
+
+	// Repainting and telling the caller are one step, so there's no way for what's on screen to change
+	// without the Add button above it hearing about it.
+	const paint = () => {
+		paintResults();
+		options.onChange?.();
 	};
 
 	state.paint = paint;

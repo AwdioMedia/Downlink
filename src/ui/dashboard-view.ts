@@ -266,6 +266,31 @@ export class DownlinkDashboardView extends ItemView {
 		const submitButton = form.createEl('button', { text: 'Add feed', cls: 'mod-cta' });
 		submitButton.addEventListener('click', () => void this.submitAddFeed());
 
+		// Grayed while searching until a row has actually been picked (or a URL pasted). The button is
+		// the only thing in the row that does anything, and one that looks live against a list nobody
+		// has chosen from invites a click whose entire answer is a Notice saying to go back and
+		// choose. The URL box is deliberately left alone: an empty field is visibly empty, where "no
+		// selection" among 25 covers isn't.
+		const syncSubmitState = () => {
+			submitButton.disabled = this.isSearching() && !podcastSearchFeedUrl(this.searchState);
+		};
+
+		// Below the row rather than in it: the picker grows as it's used, and a control that changes
+		// height would otherwise reflow the URL field and the button around it. Networks are a podcast
+		// idea, so this is empty for YouTube.
+		//
+		// Above the results rather than below them, which is where it used to sit: 25 rows of cover
+		// art push it clean off the screen, so the user scrolls past the one question they were meant
+		// to answer *before* picking a show, and lands a feed at the vault root instead. It belongs
+		// with the row it qualifies, not after the list it applies to.
+		const networkRow = section.createDiv();
+		const renderNetwork = () => {
+			networkRow.empty();
+			if (this.newFeedType !== 'podcast') return;
+			renderNetworkPicker(this.plugin, networkRow, this.networkState, { compact: true });
+		};
+		renderNetwork();
+
 		// Search results go under the whole row, at section width: a list of cover art and two lines
 		// of text has nowhere to go in a field sharing its line with a dropdown and a button.
 		const resultsRow = section.createDiv();
@@ -274,7 +299,10 @@ export class DownlinkDashboardView extends ItemView {
 			resultsRow.empty();
 
 			if (this.isSearching()) {
-				renderPodcastSearch(this.plugin, { inputEl: sourceEl, resultsEl: resultsRow }, this.searchState);
+				renderPodcastSearch(this.plugin, { inputEl: sourceEl, resultsEl: resultsRow }, this.searchState, {
+					onChange: syncSubmitState,
+				});
+				syncSubmitState();
 				return;
 			}
 
@@ -287,19 +315,9 @@ export class DownlinkDashboardView extends ItemView {
 			urlInput.addEventListener('input', () => {
 				this.newFeedUrl = urlInput.value;
 			});
+			syncSubmitState();
 		};
 		renderSource();
-
-		// Below the row rather than in it: the picker grows as it's used, and a control that changes
-		// height would otherwise reflow the URL field and the button around it. Networks are a podcast
-		// idea, so this is empty for YouTube.
-		const networkRow = section.createDiv();
-		const renderNetwork = () => {
-			networkRow.empty();
-			if (this.newFeedType !== 'podcast') return;
-			renderNetworkPicker(this.plugin, networkRow, this.networkState, { compact: true });
-		};
-		renderNetwork();
 	}
 
 	/** Whether the source field is the podcast search rather than a URL box — podcasts only, and

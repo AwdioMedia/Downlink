@@ -1712,6 +1712,14 @@ button.downlink-dashboard-tab {
 	flex-wrap: wrap;
 }
 
+/* Grayed until there's a feed to add — while searching, that means a result has been picked. Stated
+ * here rather than left to the theme: an accent-filled button is the loudest thing in the section,
+ * and how loudly it reads when it can't be pressed shouldn't depend on which theme is installed. */
+.downlink-add-feed-form button:disabled {
+	opacity: 0.5;
+	cursor: default;
+}
+
 .downlink-add-feed-form input[type='text'] {
 	flex: 1;
 	/* min(): a bare 240px is a floor the field can't go under, so a narrow pane pushes it past the
@@ -1805,7 +1813,8 @@ button.downlink-dashboard-tab {
 }
 
 /* Capped and scrolled rather than run down the page: the results are a step on the way to adding a
- * feed, and 25 rows of them would push the network picker and the Add button out of sight. */
+ * feed, and 25 rows of them would otherwise run the whole section off the screen. The network picker
+ * sits above this list for the same reason — see renderAddFeedForm. */
 .downlink-podcast-results {
 	display: flex;
 	flex-direction: column;

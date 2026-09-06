@@ -1,4 +1,4 @@
-import { App, Modal, Notice, Setting } from 'obsidian';
+import { App, ButtonComponent, Modal, Notice, Setting } from 'obsidian';
 import DownlinkPlugin from '../main';
 import { addFeed } from '../feeds/add-feed';
 import { createNetworkPickerState, networkChoice, networkChoiceError, renderNetworkPicker } from './network-picker';
@@ -22,6 +22,7 @@ export class AddFeedModal extends Modal {
 	private sourceSetting?: Setting;
 	private sourceResultsEl?: HTMLElement;
 	private networkSetting?: Setting;
+	private submitButton?: ButtonComponent;
 	private readonly networkState = createNetworkPickerState();
 	private readonly searchState = createPodcastSearchState();
 
@@ -69,12 +70,14 @@ export class AddFeedModal extends Modal {
 			.setClass('downlink-network-setting');
 		this.renderNetworkSetting();
 
-		new Setting(contentEl).addButton((button) =>
-			button
+		new Setting(contentEl).addButton((button) => {
+			this.submitButton = button
 				.setButtonText('Add feed')
 				.setCta()
-				.onClick(() => void this.submit()),
-		);
+				.onClick(() => void this.submit());
+			// The source row is built before this button exists, so its first sync happens here.
+			this.syncSubmitState();
+		});
 	}
 
 	onClose(): void {
@@ -99,7 +102,10 @@ export class AddFeedModal extends Modal {
 		if (this.isSearching()) {
 			// No description: the field's own placeholder already says both of the things one would.
 			setting.setName('Podcast').setDesc('');
-			renderPodcastSearch(this.plugin, { inputEl: setting.controlEl, resultsEl }, this.searchState);
+			renderPodcastSearch(this.plugin, { inputEl: setting.controlEl, resultsEl }, this.searchState, {
+				onChange: () => this.syncSubmitState(),
+			});
+			this.syncSubmitState();
 			return;
 		}
 
@@ -115,6 +121,18 @@ export class AddFeedModal extends Modal {
 		input.addEventListener('input', () => {
 			this.feedUrl = input.value;
 		});
+		this.syncSubmitState();
+	}
+
+	/**
+	 * Grays the Add button, while searching, until a row has been picked (or a URL pasted) — the
+	 * dashboard's form does the same off the same hook, so the two surfaces can't drift.
+	 *
+	 * The URL field is deliberately left alone: an empty box is visibly empty, where "nothing
+	 * selected" among a list of covers is not.
+	 */
+	private syncSubmitState(): void {
+		this.submitButton?.setDisabled(this.isSearching() && !podcastSearchFeedUrl(this.searchState));
 	}
 
 	/** Shown for podcasts only, and rebuilt whenever the feed type changes. */
