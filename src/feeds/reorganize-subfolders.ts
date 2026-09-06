@@ -1,9 +1,14 @@
 // Moves episode notes that already exist into the subfolders the current structure calls for.
 //
-// A command, and a per-feed button, rather than something a refresh does — for the reason syncNoteDates
-// is a command. Every note this touches is a write, a move is a rename every wikilink in the vault has
-// to be rewritten against, and doing that on a schedule is exactly the churn CLAUDE.md's refresh rules
-// exist to avoid. A refresh only ever decides where a *new* note goes.
+// A button in the feed's own settings rather than something a refresh does — for the reason
+// syncNoteDates is a command. Every note this touches is a write, a move is a rename every wikilink in
+// the vault has to be rewritten against, and doing that on a schedule is exactly the churn CLAUDE.md's
+// refresh rules exist to avoid. A refresh only ever decides where a *new* note goes.
+//
+// It is asked per feed and never vault-wide. The question is "what about the episodes I already have?",
+// and it's asked at the moment one show's structure changes, about that show. A palette command running
+// the pass over every feed at once was tried and removed: it moves notes for shows the user wasn't
+// thinking about, and it can't be aimed at the one they were.
 //
 // Placement is read off each note's own frontmatter, never re-fetched from the feed. Two reasons, both
 // load-bearing: a feed's window doesn't reach a back catalogue, so re-fetching would leave most of a

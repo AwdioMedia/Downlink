@@ -107,7 +107,7 @@ export function episodeSubfolder(
 }
 
 /**
- * The same question asked of a note rather than of a feed item — what the reorganize command reads.
+ * The same question asked of a note rather than of a feed item — what the reorganize pass reads.
  *
  * Off the note's own frontmatter, deliberately: a feed's window doesn't reach a back catalogue, and a
  * season number or date the user corrected by hand is the one that should decide where the note goes.
@@ -129,7 +129,7 @@ export function noteSubfolder(
 }
 
 /**
- * Every folder name a structure can produce, as a test — what the reorganize command uses to tell a
+ * Every folder name a structure can produce, as a test — what the reorganize pass uses to tell a
  * folder it made from one the user made.
  *
  * Deliberately covers all three structures at once rather than only the active one: switching from

@@ -155,9 +155,9 @@ export class FeedSettingsModal extends Modal {
 				button
 					.setButtonText('Reorganize')
 					.setCta()
-					// Here as well as in the command palette because this is where the structure was just
-					// changed, and "what about the episodes I already have?" is asked at exactly this point.
-					// The tooltip carries what the label no longer spells out.
+					// The only way to run the pass, and the right place for it: this is where the structure was
+					// just changed, and "what about the episodes I already have?" is asked at exactly this point,
+					// about this show. The tooltip carries what the label no longer spells out.
 					.setTooltip('Move this show’s existing episode notes into the folders above')
 					.onClick(async () => {
 						this.close();

@@ -311,7 +311,7 @@ function parseEpisode(doc: XMLDocument, item: Node): PodcastEpisode {
  * **`<itunes:season>` wins the number**, for the reason `<podcast:chapters>` wins over Podlove: it's
  * the tag Downlink already read, so preferring it guarantees no already-ingested note's
  * `season-number` changes value. That matters more here than there — `season-number` is what the
- * reorganize command files notes by, so a value that changed would move the note with it.
+ * reorganize pass files notes by, so a value that changed would move the note with it.
  * `<podcast:season>` is purely additive: it rescues the feeds Apple's tag alone reads as seasonless.
  */
 export function resolveSeason(

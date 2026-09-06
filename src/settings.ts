@@ -28,7 +28,7 @@ export interface DownlinkSettings {
 	 * show on it regardless, rather than letting the default quietly do nothing.
 	 *
 	 * Applies to notes written from here on. Existing notes are never moved by a refresh — that's the
-	 * "Reorganize episode subfolders" command, which is the user asking for it once.
+	 * Reorganize button in a feed's own settings, which is the user asking for it once, for one show.
 	 */
 	subfolderStructure: DownlinkSubfolderStructure;
 	/**
@@ -161,8 +161,8 @@ export class DownlinkSettingTab extends PluginSettingTab {
 					'publishes, leaving episodes that have none (trailers and bonuses, usually) in the show’s own ' +
 					'folder. “Year” files by year of publication. This is the default for new ' +
 					'podcasts; individual feeds can override it from their own settings. It applies to episodes added ' +
-					'from now on — to move episodes you already have, run the “Reorganize episode ' +
-					'subfolders” command.',
+					'from now on — to move episodes a show already has, use the “Reorganize” button in that ' +
+					'feed’s own settings.',
 			)
 			.addDropdown((dropdown) => {
 				for (const option of SUBFOLDER_STRUCTURE_OPTIONS) dropdown.addOption(option.value, option.label);
