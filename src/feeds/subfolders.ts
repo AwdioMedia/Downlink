@@ -17,19 +17,48 @@
 import { DownlinkFeed, DownlinkSubfolderStructure, PodcastEpisode } from '../types';
 
 export const SUBFOLDER_STRUCTURE_OPTIONS: { value: DownlinkSubfolderStructure; label: string }[] = [
-	{ value: 'seasons', label: 'Seasons' },
-	{ value: 'years', label: 'Chronological (by year)' },
-	{ value: 'flat', label: 'Flat (no subfolders)' },
+	{ value: 'seasons', label: 'Season' },
+	{ value: 'years', label: 'Year' },
+	{ value: 'flat', label: 'None' },
 ];
 
-/** The label a value carries in every dropdown, so no caller spells one itself. */
-export function subfolderStructureLabel(structure: DownlinkSubfolderStructure): string {
-	return SUBFOLDER_STRUCTURE_OPTIONS.find((option) => option.value === structure)?.label ?? structure;
+/**
+ * The structures a *feed's* own dropdown offers: the same three, with the one matching the vault
+ * default naming itself.
+ *
+ * Three entries rather than four. A separate "Use default (Season)" row sat directly above a
+ * "Season" row that files this show's episodes identically, and the only difference between them —
+ * whether the feed follows the vault default when that default later changes — is invisible in a
+ * dropdown. Merging them keeps the behaviour (see `storedSubfolderStructure`) and drops the
+ * duplicate row. It also closes a hole: the feed settings modal disables `seasons` for a show that
+ * publishes none, and the separate "Use default (Season)" row stayed selectable straight past it.
+ *
+ * The global setting's own dropdown reads SUBFOLDER_STRUCTURE_OPTIONS unmarked — it *is* the default,
+ * so there's nothing there to point at.
+ */
+export function subfolderStructureChoices(
+	vaultDefault: DownlinkSubfolderStructure,
+): { value: DownlinkSubfolderStructure; label: string }[] {
+	return SUBFOLDER_STRUCTURE_OPTIONS.map((option) => ({
+		value: option.value,
+		label: option.value === vaultDefault ? `${option.label} (default)` : option.label,
+	}));
 }
 
-/** Whether `value` is one of the three, for reading a dropdown or a stored value back. */
-export function isSubfolderStructure(value: unknown): value is DownlinkSubfolderStructure {
-	return SUBFOLDER_STRUCTURE_OPTIONS.some((option) => option.value === value);
+/**
+ * What to store on the feed for a picked structure — nothing when it's the vault default, so the
+ * feed keeps inheriting.
+ *
+ * One consequence, and it's the trade that buys the duplicate row back: a feed can't be *pinned* to
+ * a value equal to the current vault default, because picking that entry means inherit. The two
+ * behave identically until the vault default next changes, and a feed already pinned that way (the
+ * seasonless re-choice writes one) keeps its pin until the user touches the dropdown.
+ */
+export function storedSubfolderStructure(
+	picked: DownlinkSubfolderStructure,
+	vaultDefault: DownlinkSubfolderStructure,
+): DownlinkSubfolderStructure | undefined {
+	return picked === vaultDefault ? undefined : picked;
 }
 
 /**
@@ -104,7 +133,7 @@ export function noteSubfolder(
  * folder it made from one the user made.
  *
  * Deliberately covers all three structures at once rather than only the active one: switching from
- * Seasons to Chronological has to be able to empty the season folders it's leaving behind.
+ * Season to Year has to be able to empty the season folders it's leaving behind.
  */
 export function isStructureFolderName(name: string): boolean {
 	return /^Season \d+$/.test(name) || /^\d{4}$/.test(name);

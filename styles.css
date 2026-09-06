@@ -1969,7 +1969,7 @@ button.downlink-dashboard-tab {
 
 /* In the modal, stacked under the label for the reason .downlink-network-setting is: Obsidian's
  * default setting layout squeezes the control into a narrow right-hand column, and this dropdown's
- * longest option ("Use default (Chronological (by year))") doesn't fit in it. */
+ * longest option (the one marked "(default)") doesn't fit in it. */
 .downlink-subfolder-setting {
 	display: block;
 }

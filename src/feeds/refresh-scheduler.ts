@@ -20,6 +20,28 @@ export const REFRESH_INTERVAL_OPTIONS: { value: number; label: string }[] = [
 	{ value: 10080, label: 'Every week' },
 ];
 
+/**
+ * The intervals a *feed's* own dropdown offers: the same five, with the one matching the vault
+ * default naming itself.
+ *
+ * Five entries rather than six. A separate "Use default (every day)" row sat directly above the
+ * "Every day" row that refreshes this feed on exactly the same schedule, and the only difference
+ * between them — whether the feed follows the vault default when that default later changes — is
+ * invisible in a dropdown. Merging them keeps the behaviour (picking the marked entry stores
+ * nothing, so the feed keeps inheriting) and drops the duplicate row.
+ *
+ * A default matching no option is only reachable from a hand-edited data.json, but it still gets an
+ * entry of its own — without one, inherit would be unreachable for every feed in the vault.
+ */
+export function refreshIntervalChoices(defaultIntervalMinutes: number): { value: number; label: string }[] {
+	const known = REFRESH_INTERVAL_OPTIONS.some((option) => option.value === defaultIntervalMinutes);
+	const choices = REFRESH_INTERVAL_OPTIONS.map((option) => ({
+		value: option.value,
+		label: option.value === defaultIntervalMinutes ? `${option.label} (default)` : option.label,
+	}));
+	return known ? choices : [{ value: defaultIntervalMinutes, label: 'Use default' }, ...choices];
+}
+
 /** How often the interval timer re-checks for due feeds. Short enough to keep the shortest
  *  selectable interval (15 minutes) reasonably accurate without polling excessively. */
 export const SCHEDULER_TICK_MINUTES = 5;

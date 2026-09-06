@@ -157,9 +157,9 @@ export class DownlinkSettingTab extends PluginSettingTab {
 			.setName('Subfolder structure')
 			.setDesc(
 				'How a podcast’s episode notes are filed inside its folder — a show with hundreds of ' +
-					'episodes is otherwise one very long list. “Seasons” uses the season numbers the feed ' +
+					'episodes is otherwise one very long list. “Season” uses the season numbers the feed ' +
 					'publishes, leaving episodes that have none (trailers and bonuses, usually) in the show’s own ' +
-					'folder. “Chronological” files by year of publication. This is the default for new ' +
+					'folder. “Year” files by year of publication. This is the default for new ' +
 					'podcasts; individual feeds can override it from their own settings. It applies to episodes added ' +
 					'from now on — to move episodes you already have, run the “Reorganize episode ' +
 					'subfolders” command.',

@@ -376,7 +376,8 @@ export interface DownlinkFeed {
 	lastRefreshedAt?: string;
 	lastRefreshError?: string;
 	/** Minutes between automatic refreshes. Falls back to DownlinkSettings.refreshIntervalMinutes
-	 *  when unset — see src/feeds/refresh-scheduler.ts. */
+	 *  when unset — which is what the feed settings modal's "(default)"-marked entry writes. See
+	 *  src/feeds/refresh-scheduler.ts. */
 	refreshIntervalMinutes?: number;
 	/**
 	 * Whether this feed's notes carry a `# XML` section holding the publisher's own markup. Falls back
@@ -385,8 +386,9 @@ export interface DownlinkFeed {
 	 *
 	 * The trade the global setting makes isn't the same for every show: the section roughly doubles an
 	 * episode note, which is worth paying for the shows a user produces and often isn't for the ones
-	 * they merely follow. Unset means inherit, so a feed the user never touched keeps following the
-	 * global default when they change it. Podcasts only; a YouTube note is built from the Data API.
+	 * they merely follow. Unset means inherit — what the "(default)"-marked entry in the feed settings
+	 * modal writes — so a feed the user never touched keeps following the global default when they
+	 * change it. Podcasts only; a YouTube note is built from the Data API.
 	 */
 	embedSourceXml?: boolean;
 	/**
@@ -395,9 +397,10 @@ export interface DownlinkFeed {
 	 * src/feeds/subfolders.ts.
 	 *
 	 * Unset means inherit, exactly as `embedSourceXml` above does, so a feed the user never chose for
-	 * keeps following the vault default when they change it. A show that publishes no seasons gets an
-	 * explicit value written at ingest instead, because the default that would otherwise apply is the
-	 * one that doesn't work for it. Podcasts only.
+	 * keeps following the vault default when it changes. That's what the feed settings modal's
+	 * "(default)"-marked entry writes: picking it stores nothing at all. A show that publishes no
+	 * seasons gets an explicit value written at ingest instead, because the default that would
+	 * otherwise apply is the one that doesn't work for it. Podcasts only.
 	 */
 	subfolderStructure?: DownlinkSubfolderStructure;
 }
