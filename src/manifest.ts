@@ -91,6 +91,34 @@ export class DownlinkManifestStore {
 	}
 
 	/**
+	 * Rewrites every tracked path under a folder that was just renamed or moved.
+	 *
+	 * Obsidian fires one 'rename' event for the **folder**, never one per descendant file, so without
+	 * this every note inside it keeps a path that no longer resolves. That is not a cosmetic drift:
+	 * refreshFeed decides a note is missing by testing `entry.path` against the vault, and unregisters
+	 * and re-creates anything that fails — so a renamed subfolder would come back as a duplicate of
+	 * every note in it, at the feed root, on the very next refresh.
+	 *
+	 * Matters as soon as item notes live in subfolders (see src/feeds/subfolders.ts), and covers the
+	 * `Playlists` folder that already did.
+	 */
+	async handleFolderRename(newPath: string, oldPath: string): Promise<void> {
+		const prefix = `${oldPath}/`;
+		let moved = 0;
+
+		for (const entry of Object.values(this.manifest)) {
+			if (!entry.path.startsWith(prefix)) continue;
+
+			this.pathIndex.delete(entry.path);
+			entry.path = `${newPath}/${entry.path.slice(prefix.length)}`;
+			this.pathIndex.set(entry.path, entry.downlinkId);
+			moved++;
+		}
+
+		if (moved > 0) await this.onChange();
+	}
+
+	/**
 	 * Repairs entries whose expected path no longer holds a file (e.g. moves made while Obsidian
 	 * was closed, or by an external sync client). Only scans the vault for entries that are
 	 * actually missing, so this stays cheap on the common case of nothing having moved.

@@ -113,7 +113,14 @@ export default class DownlinkPlugin extends Plugin {
 		this.registerEvent(
 			this.app.vault.on('rename', (file, oldPath) => {
 				if (file instanceof TFile) void this.manifestStore.handleRename(file.path, oldPath);
-				else if (file instanceof TFolder) void this.feedRegistry.handleFolderRename(file.path, oldPath);
+				else if (file instanceof TFolder) {
+					void this.feedRegistry.handleFolderRename(file.path, oldPath);
+					// Both, not either: the registry follows the feed's own folder, while the manifest
+					// has to follow every note *under* it. Obsidian fires this once for the folder and
+					// never for its descendants, so a renamed season/year/Playlists subfolder strands
+					// its notes — and the next refresh re-creates every one as a duplicate.
+					void this.manifestStore.handleFolderRename(file.path, oldPath);
+				}
 			}),
 		);
 
