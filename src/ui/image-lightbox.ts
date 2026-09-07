@@ -1,4 +1,5 @@
-// Fullscreen viewer for the artwork in the Preview sidebar.
+// Fullscreen viewer for artwork — the levels stacked on a Preview card, and the cover art or avatar
+// on a row of feed search results.
 //
 // Built on the DOM shape and class names of Obsidian's own fullscreen image viewer (1.13.4+): a
 // bare `.lightbox` div appended to the document body, holding `.lightbox-bg` and a
@@ -28,7 +29,7 @@
 // own scrollbars around the image. A full-viewport box with `object-fit: contain` does that in
 // CSS, so the sizing pass and its resize listener are gone.
 
-import { setIcon } from 'obsidian';
+import { App, Scope, setIcon } from 'obsidian';
 
 /** One image in the viewer, in the order it reads on screen. */
 export interface LightboxImage {
@@ -50,14 +51,30 @@ export class ImageLightbox {
 	private restoreFocusEl: HTMLElement | null = null;
 	private isSpaceHeld = false;
 	private index: number;
+	/**
+	 * Claimed while the viewer is open, so Escape reaches it first.
+	 *
+	 * Its own keydown handler is on the container, which is too late: Keymap listens on the window in
+	 * the capture phase and hands the key to the topmost scope before anything in the DOM sees it. A
+	 * Modal has already claimed Escape there — so opening this from the Add feed modal would close the
+	 * modal underneath and leave the viewer stranded over whatever was behind it. Parentless, because a
+	 * fullscreen viewer is not a state the vault's other hotkeys should be firing in.
+	 */
+	private readonly scope = new Scope();
 
 	/**
+	 * @param app        Whose keymap Escape is claimed on while the viewer is open.
 	 * @param images     Every image reachable from this viewer.
 	 * @param startIndex Which of them the user clicked.
 	 * @param sourceEl   The clicked element, used only for its document — so the viewer opens in the
 	 *                   pop-out window the panel lives in rather than always in the main one.
 	 */
-	constructor(private readonly images: LightboxImage[], startIndex: number, sourceEl: HTMLElement) {
+	constructor(
+		private readonly app: App,
+		private readonly images: LightboxImage[],
+		startIndex: number,
+		sourceEl: HTMLElement,
+	) {
 		this.doc = sourceEl.ownerDocument;
 		this.index = startIndex;
 
@@ -87,6 +104,13 @@ export class ImageLightbox {
 			this.wrapperEls.push(wrapperEl);
 		}
 
+		// Truthy rather than false: false means preventDefault *and* stopPropagation, which would take
+		// the key away from every DOM listener beneath it. Stopping the scope chain is the whole job.
+		this.scope.register([], 'Escape', () => {
+			this.close();
+			return true;
+		});
+
 		this.containerEl.addEventListener('keydown', (evt) => this.onKeyDown(evt));
 		this.containerEl.addEventListener('keyup', (evt) => this.onKeyUp(evt));
 
@@ -106,14 +130,18 @@ export class ImageLightbox {
 		const active = this.doc.activeElement;
 		this.restoreFocusEl = active instanceof HTMLElement ? active : null;
 
+		this.app.keymap.pushScope(this.scope);
 		this.doc.body.appendChild(this.containerEl);
-		// The container is what holds the key handlers, so it has to take focus for Escape and the
-		// arrows to reach them at all — hence its tabIndex of -1.
+		// The container is what holds the key handlers, so it has to take focus for the arrows and Space
+		// to reach them at all — hence its tabIndex of -1. Escape comes through the scope instead,
+		// which needs no focus; the container keeps its own handler for it too, for a pop-out window
+		// whose keymap never sees the key.
 		this.containerEl.focus({ preventScroll: true });
 	}
 
 	close(): void {
 		if (!this.containerEl.isConnected) return;
+		this.app.keymap.popScope(this.scope);
 		this.containerEl.detach();
 		this.restoreFocusEl?.focus({ preventScroll: true });
 	}

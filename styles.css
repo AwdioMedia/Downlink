@@ -1854,18 +1854,19 @@ button.downlink-dashboard-tab {
 	gap: var(--size-4-2);
 	width: 100%;
 	padding: var(--size-2-2);
-	text-align: left;
-	background: transparent;
 	border: 1px solid transparent;
 	border-radius: var(--radius-s);
-	box-shadow: none;
 	cursor: pointer;
-	/* The row is a button, and a button's default line-height would centre two lines of text on the
-	 * cover art rather than letting them stack against it. */
-	height: auto;
 }
 
-.downlink-feed-result:hover:not(:disabled) {
+/* The row claims a button role rather than being one (see renderResult), so its focus ring is the
+ * one thing it has to draw for itself. */
+.downlink-feed-result:focus-visible {
+	box-shadow: 0 0 0 2px var(--background-modifier-border-focus);
+	outline: none;
+}
+
+.downlink-feed-result:hover:not(.is-subscribed) {
 	background: var(--background-modifier-hover);
 }
 
@@ -1881,6 +1882,9 @@ button.downlink-dashboard-tab {
 	cursor: default;
 }
 
+/* A button where there is an image to open full size, a plain block where there isn't — see
+ * renderResultArtwork. This rule holds the row's shape either way; the button-only ones after it undo
+ * what Obsidian's own button styling does to a 48px square. */
 .downlink-feed-result-art {
 	flex: 0 0 auto;
 	width: 48px;
@@ -1888,6 +1892,20 @@ button.downlink-dashboard-tab {
 	border-radius: var(--radius-s);
 	overflow: hidden;
 	background: var(--background-modifier-border);
+}
+
+button.downlink-feed-result-art {
+	padding: 0;
+	border: none;
+	box-shadow: none;
+	/* The cursor the Preview panel's zoomable artwork carries, and it stays on a subscribed row: that
+	 * row is not a choice, but its cover is still worth a look. */
+	cursor: zoom-in;
+}
+
+button.downlink-feed-result-art:focus-visible {
+	box-shadow: 0 0 0 2px var(--background-modifier-border-focus);
+	outline: none;
 }
 
 /* A channel avatar is round everywhere YouTube draws it, and it's what says at a glance that this

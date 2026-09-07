@@ -55,7 +55,9 @@ export function applePodcastsSource(): FeedSearchSource {
 				feedUrl: result.feedUrl,
 				title: result.title,
 				subtitle: result.author,
-				artworkUrl: result.artworkUrl,
+				artwork: result.artworkUrl
+					? { url: result.artworkUrl, largeUrl: result.largeArtworkUrl, label: 'Cover' }
+					: undefined,
 				details: [
 					...(result.genre ? [result.genre] : []),
 					...(result.episodeCount === undefined
@@ -99,14 +101,13 @@ export function youtubeChannelsSource(plugin: DownlinkPlugin): FeedSearchSource 
 				feedUrl: youtubeFeedUrl(result.channelId),
 				title: result.title,
 				subtitle: result.handle,
-				artworkUrl: result.avatarUrl,
+				artwork: result.avatarUrl ? { url: result.avatarUrl, label: 'Avatar', round: true } : undefined,
 				// Compact rather than grouped: "16.7M subscribers" is what tells two similarly named
 				// channels apart at a glance, where "16,700,000" is a number to be read.
 				details: [
 					...(result.subscriberCount === undefined ? [] : [`${compact(result.subscriberCount)} subscribers`]),
 					...(result.videoCount === undefined ? [] : [`${compact(result.videoCount)} videos`]),
 				],
-				roundArtwork: true,
 			}));
 		},
 	};

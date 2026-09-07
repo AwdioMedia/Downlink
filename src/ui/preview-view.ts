@@ -1243,7 +1243,7 @@ export class PreviewView extends ItemView {
 			// The class is what carries the zoom cursor, and it's also how the expand-on-click handler
 			// below recognizes an image it should keep its hands off.
 			el.addClass('downlink-preview-zoomable');
-			el.addEventListener('click', () => new ImageLightbox(images, index, el).open());
+			el.addEventListener('click', () => new ImageLightbox(this.app, images, index, el).open());
 		});
 	}
 
@@ -1383,7 +1383,7 @@ export class PreviewView extends ItemView {
 			0,
 			images.findIndex((image) => image.url === art.url),
 		);
-		img.addEventListener('click', () => new ImageLightbox(images, index, img).open());
+		img.addEventListener('click', () => new ImageLightbox(this.app, images, index, img).open());
 	}
 
 	/** `parentEl` because the same row markup serves both the card's own details and the compressed

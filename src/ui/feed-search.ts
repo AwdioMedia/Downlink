@@ -24,6 +24,7 @@
 import { setIcon } from 'obsidian';
 import DownlinkPlugin from '../main';
 import { addClearButton } from './clear-button';
+import { ImageLightbox, LightboxImage } from './image-lightbox';
 
 /**
  * Idle time before a typed term is searched, for a `debounce` source.
@@ -37,6 +38,24 @@ const SEARCH_DEBOUNCE_MS = 500;
 /** Below this a term matches most of the directory, so it's not yet a search worth sending. */
 const MIN_TERM_LENGTH = 2;
 
+/**
+ * A row’s image, and what the fullscreen viewer opens when it’s clicked.
+ *
+ * Two sizes rather than one because they are two different jobs: a 48px square in a list of 25, and
+ * a picture filling the screen. Where a source publishes only one image big enough for both — a
+ * YouTube avatar arrives at 800px — `largeUrl` stays absent and the row’s own URL is what opens.
+ */
+export interface FeedSearchArtwork {
+	/** Row-sized — 48px on screen. */
+	url: string;
+	/** What the viewer opens, where the source publishes something larger than a row needs. */
+	largeUrl?: string;
+	/** What this image is: 'Cover', 'Avatar'. Names the zoom control, and is the viewer's alt text. */
+	label: string;
+	/** Channel avatars are round; podcast cover art is square. */
+	round?: boolean;
+}
+
 /** One row, flattened out of whatever the source's own result type is. Only `feedUrl` goes any
  *  further than the picker; the rest is what the user reads to tell one row from another. */
 export interface FeedSearchResult {
@@ -45,11 +64,9 @@ export interface FeedSearchResult {
 	title: string;
 	/** The publisher, or the channel's @handle. Empty when the source has none. */
 	subtitle: string;
-	artworkUrl?: string;
+	artwork?: FeedSearchArtwork;
 	/** The `·`-joined line under the title. "Already in your vault" is appended by the renderer. */
 	details: string[];
-	/** Channel avatars are round; podcast cover art is square. */
-	roundArtwork?: boolean;
 }
 
 /** Where results come from, and how the field asking for them behaves. */
@@ -293,7 +310,27 @@ export function renderFeedSearch(
 
 		const count = state.results.length;
 		statusEl.setText(`${count} result${count === 1 ? '' : 's'} — select one to add.`);
-		for (const result of state.results) renderResult(plugin, listEl, state, result, paint);
+
+		// Built once for the whole list rather than per row: clicking one row's artwork opens every
+		// result's, so the viewer's arrow keys walk the results the way the eye does. Each image is a
+		// different show, which is why the titlebar carries the title rather than the level's name —
+		// the opposite of the Preview panel, where every level is one thing at a different scale.
+		const images: LightboxImage[] = [];
+		const imageIndexes = new Map<string, number>();
+		for (const result of state.results) {
+			const artwork = result.artwork;
+			if (!artwork) continue;
+			imageIndexes.set(result.feedUrl, images.length);
+			images.push({
+				url: artwork.largeUrl ?? artwork.url,
+				label: result.title,
+				alt: `${artwork.label}: ${result.title}`,
+			});
+		}
+
+		for (const result of state.results) {
+			renderResult(plugin, listEl, state, result, images, imageIndexes.get(result.feedUrl) ?? 0, paint);
+		}
 	};
 
 	// Repainting and telling the caller are one step, so there's no way for what's on screen to change
@@ -417,32 +454,39 @@ async function runSearch(state: FeedSearchState, source: FeedSearchSource): Prom
  * row that looks addable until it's clicked is worse than one that says why it isn't. It's still
  * listed rather than filtered out, because "you already have this" is the actual answer to someone
  * searching for a show they subscribed to months ago.
+ *
+ * A div with a button role rather than a real <button>, which is what it used to be: the artwork is
+ * a control of its own now, and nesting one interactive element inside another is neither valid nor
+ * reliably clickable — the same call renderChapter makes in the Preview panel, and the same keyboard
+ * handling to pay for it. A `disabled` button was also the wrong way to say "already in your vault":
+ * it swallows pointer events across its whole subtree, so the artwork would be dead on exactly the
+ * rows where a user is most likely to be checking they have the right show.
  */
 function renderResult(
 	plugin: DownlinkPlugin,
 	listEl: HTMLElement,
 	state: FeedSearchState,
 	result: FeedSearchResult,
+	images: LightboxImage[],
+	imageIndex: number,
 	paint: () => void,
 ): void {
 	const subscribed = plugin.feedRegistry.getByFeedUrl(result.feedUrl) !== undefined;
 	const selected = state.selectedFeedUrl === result.feedUrl;
 
-	// A button rather than a clickable div: it's a control, and this way the keyboard reaches it
-	// without a hand-rolled tabindex/Enter/Space of its own.
-	const row = listEl.createEl('button', {
+	const row = listEl.createDiv({
 		cls: 'downlink-feed-result',
-		attr: { type: 'button', 'aria-pressed': String(selected) },
+		attr: {
+			role: 'button',
+			tabindex: '0',
+			'aria-pressed': String(selected),
+			...(subscribed ? { 'aria-disabled': 'true' } : {}),
+		},
 	});
 	row.toggleClass('is-selected', selected);
 	row.toggleClass('is-subscribed', subscribed);
-	row.disabled = subscribed;
 
-	const artEl = row.createDiv({ cls: 'downlink-feed-result-art' });
-	artEl.toggleClass('is-round', result.roundArtwork === true);
-	if (result.artworkUrl) {
-		artEl.createEl('img', { attr: { src: result.artworkUrl, alt: '', loading: 'lazy' } });
-	}
+	renderResultArtwork(plugin, row, result, images, imageIndex);
 
 	const info = row.createDiv({ cls: 'downlink-feed-result-info' });
 	info.createDiv({ cls: 'downlink-feed-result-title', text: result.title });
@@ -452,8 +496,61 @@ function renderResult(
 	if (subscribed) details.push('Already in your vault');
 	if (details.length > 0) info.createDiv({ cls: 'downlink-feed-result-meta', text: details.join(' · ') });
 
-	row.addEventListener('click', () => {
+	const select = (): void => {
+		if (subscribed) return;
 		state.selectedFeedUrl = selected ? '' : result.feedUrl;
 		paint();
+	};
+	row.addEventListener('click', select);
+	// The keyboard half of the button role it claims. The target check keeps the artwork's own Enter
+	// and Space from selecting the row as well as opening the viewer, and Space has to be prevented —
+	// left alone it scrolls the results list out from under the row that was just activated.
+	row.addEventListener('keydown', (evt) => {
+		if (evt.target !== row || (evt.key !== 'Enter' && evt.key !== ' ')) return;
+		evt.preventDefault();
+		select();
+	});
+}
+
+/**
+ * The row's image, and the control that opens it full size.
+ *
+ * A real <button> inside the row's button role, so the keyboard reaches it and Enter/Space work
+ * without being hand-rolled again. Its click is stopped from reaching the row, which would otherwise
+ * select the feed as well: one gesture doing two unrelated things, one of them silently.
+ *
+ * It stays live on a subscribed row. "You already have this" is an answer about adding the feed, not
+ * about looking at its cover — and a user searching for a show they subscribed to months ago is
+ * exactly someone checking they have the right one.
+ *
+ * A result with no artwork still gets the empty block: it holds the row's shape, so a listing Apple
+ * has no image for doesn't sit a step to the left of every row around it.
+ */
+function renderResultArtwork(
+	plugin: DownlinkPlugin,
+	row: HTMLElement,
+	result: FeedSearchResult,
+	images: LightboxImage[],
+	imageIndex: number,
+): void {
+	const artwork = result.artwork;
+	if (!artwork) {
+		row.createDiv({ cls: 'downlink-feed-result-art' });
+		return;
+	}
+
+	const artEl = row.createEl('button', {
+		cls: 'downlink-feed-result-art',
+		attr: {
+			type: 'button',
+			'aria-label': `View ${artwork.label.toLowerCase()}: ${result.title}`,
+		},
+	});
+	artEl.toggleClass('is-round', artwork.round === true);
+	artEl.createEl('img', { attr: { src: artwork.url, alt: '', loading: 'lazy' } });
+
+	artEl.addEventListener('click', (evt) => {
+		evt.stopPropagation();
+		new ImageLightbox(plugin.app, images, imageIndex, artEl).open();
 	});
 }

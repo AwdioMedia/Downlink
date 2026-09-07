@@ -45,6 +45,13 @@ export interface ApplePodcastResult {
 	author: string;
 	/** Square cover art, ~100px. Absent for the occasional listing with no artwork. */
 	artworkUrl?: string;
+	/**
+	 * The same cover at 600px, which is what a fullscreen viewer opens.
+	 *
+	 * Apple publishes both sizes in the same payload, so this costs nothing to read; the row still
+	 * wants the small one, where a 600px image is six times the bytes for a 48px square.
+	 */
+	largeArtworkUrl?: string;
 	genre?: string;
 	/** Episodes Apple counts in the feed — a rough sense of how long the show has been running. */
 	episodeCount?: number;
@@ -59,6 +66,7 @@ interface AppleSearchResult {
 	artistName?: string;
 	artworkUrl100?: string;
 	artworkUrl60?: string;
+	artworkUrl600?: string;
 	primaryGenreName?: string;
 	trackCount?: number;
 }
@@ -116,6 +124,7 @@ export async function searchApplePodcasts(term: string): Promise<ApplePodcastRes
 			title,
 			author: text(entry?.artistName) ?? '',
 			artworkUrl: httpUrl(entry?.artworkUrl100) ?? httpUrl(entry?.artworkUrl60),
+			largeArtworkUrl: httpUrl(entry?.artworkUrl600),
 			genre: text(entry?.primaryGenreName),
 			episodeCount: typeof entry?.trackCount === 'number' ? entry.trackCount : undefined,
 		});
