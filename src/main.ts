@@ -1,6 +1,7 @@
 import { Events, Notice, Plugin, TFile, TFolder, WorkspaceLeaf } from 'obsidian';
 import { LEGACY_MEDIA_PLAYER_VIEW_TYPE, PreviewView, PREVIEW_VIEW_TYPE } from './ui/preview-view';
 import { DownlinkDashboardView, DOWNLINK_DASHBOARD_VIEW_TYPE } from './ui/dashboard-view';
+import { REVIEW_UPDATES_VIEW_TYPE, ReviewRequest, ReviewUpdatesView } from './ui/review-updates-view';
 import { AddFeedModal } from './ui/add-feed-modal';
 import { AddNetworkModal } from './ui/add-network-modal';
 import { registerFeedFolderContextMenu } from './ui/feed-folder-menu';
@@ -141,6 +142,7 @@ export default class DownlinkPlugin extends Plugin {
 		// instead of run inline, which is why this only ever broke on reload.
 		this.registerView(PREVIEW_VIEW_TYPE, (leaf) => new PreviewView(leaf, this));
 		this.registerView(DOWNLINK_DASHBOARD_VIEW_TYPE, (leaf) => new DownlinkDashboardView(leaf, this));
+		this.registerView(REVIEW_UPDATES_VIEW_TYPE, (leaf) => new ReviewUpdatesView(leaf, this));
 
 		// Repairs manifest entries against moves made while Obsidian was closed (external sync, OS-level moves),
 		// then refreshes any feed that's due (covers "Obsidian just opened" — feeds refreshed recently are
@@ -183,6 +185,16 @@ export default class DownlinkPlugin extends Plugin {
 			name: 'Open dashboard',
 			callback: () => {
 				void this.activateDashboardView();
+			},
+		});
+
+		// Always offered, never gated behind having something pending: a command that disappears when
+		// there's nothing to review is harder to find than one that opens and says so.
+		this.addCommand({
+			id: 'review-updates',
+			name: 'Review updates',
+			callback: () => {
+				void this.activateReviewUpdatesView();
 			},
 		});
 
@@ -365,6 +377,35 @@ export default class DownlinkPlugin extends Plugin {
 		const leaf = this.app.workspace.getLeaf('tab');
 		await leaf.setViewState({ type: DOWNLINK_DASHBOARD_VIEW_TYPE, active: true });
 		await this.app.workspace.revealLeaf(leaf);
+		return leaf;
+	}
+
+	/**
+	 * Opens the review view, on the index or straight on one feed's updates of one kind.
+	 *
+	 * Public, because the dashboard's drift buttons are the other way in: they navigate here rather than
+	 * collecting and opening a dialog of their own, so the fetch, the diff and the writing all live in
+	 * one place. A main-area tab rather than a sidebar leaf — a side-by-side diff needs the width, which
+	 * is the whole reason this stopped being a modal.
+	 *
+	 * An existing leaf is reused and re-loaded rather than joined by a second: two reviews open at once
+	 * would each hold verdicts the other knows nothing about.
+	 */
+	async activateReviewUpdatesView(request?: ReviewRequest): Promise<WorkspaceLeaf | null> {
+		const [existingLeaf] = this.app.workspace.getLeavesOfType(REVIEW_UPDATES_VIEW_TYPE);
+		if (existingLeaf) {
+			await this.app.workspace.revealLeaf(existingLeaf);
+			if (existingLeaf.view instanceof ReviewUpdatesView) existingLeaf.view.load(request);
+			return existingLeaf;
+		}
+
+		const leaf = this.app.workspace.getLeaf('tab');
+		await leaf.setViewState({ type: REVIEW_UPDATES_VIEW_TYPE, active: true });
+		await this.app.workspace.revealLeaf(leaf);
+		// After setViewState, so there's a view to point at. onOpen has already drawn the index by this
+		// point; a request re-renders it into the loading state a moment later, which is the right order
+		// — the view is on screen before the fetch it names starts.
+		if (leaf.view instanceof ReviewUpdatesView) leaf.view.load(request);
 		return leaf;
 	}
 

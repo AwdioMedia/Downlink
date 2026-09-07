@@ -1579,6 +1579,14 @@ button.downlink-preview-section-tab {
 /* Only tiles whose state is fixed in settings. Cursor and hover are the whole affordance, as on the
  * Preview panel's copyable rows — a tile is already a box, so a button inside it would read as a
  * second thing to press. */
+/* The Review button in the pending-updates tile. `mod-cta` is core's own accent styling — the same
+ * button the Add feed form uses — so the colour follows the vault's theme rather than being picked here.
+ * The tiles are flex children of one row, so this one being taller stretches its neighbours to match,
+ * which is the behaviour wanted and needs no rule of its own. */
+.downlink-stat-action {
+	margin-top: var(--size-4-2);
+}
+
 .downlink-stat-tile-actionable {
 	cursor: pointer;
 }
@@ -2065,75 +2073,197 @@ button.downlink-dashboard-tab {
 	margin-bottom: var(--size-4-3);
 }
 
-/* The review a drift button opens before it writes anything (src/ui/review-updates-modal.ts).
+/* The Review updates view (src/ui/review-updates-view.ts).
  *
- * Wider than Obsidian's default modal, because the content is a diff: lines that wrap are lines that
- * stop reading as lines, and an XML element is longer than a sentence. Capped against the viewport so
- * a narrow window or a popped-out one still gets a modal that fits in it. */
-.downlink-review {
-	width: min(760px, 90vw);
+ * This element is `.view-content` itself — the leaf's own scroll container — so it follows the
+ * dashboard's rule and takes no max-width: capping it would narrow the scrollbar's box too, stranding
+ * the scrollbar in the middle of the pane. Everything inside wraps or scrolls within itself instead.
+ *
+ * The named container is what the narrow-pane rules at the bottom of this block measure. It has to be
+ * this element rather than the diff grid, because what those rules are actually asking is how much room
+ * the *pane* has — a user who drags this view into a sidebar is the case they exist for. */
+.downlink-review-view {
+	padding: var(--size-4-4);
+	container: downlink-review / inline-size;
 }
 
-/* Each settled/unavailable note gets its own line rather than being run together: they're separate
- * facts about separate items, and a reader is scanning for whether their count changed. */
-.downlink-review .downlink-modal-status > div + div {
-	margin-top: var(--size-2-2);
-}
-
-.downlink-review-toolbar {
+.downlink-review-header {
 	display: flex;
 	align-items: center;
-	justify-content: space-between;
+	flex-wrap: wrap;
 	gap: var(--size-4-2);
 	margin-bottom: var(--size-2-3);
 }
 
-.downlink-review-accept-all {
+.downlink-review-header h2 {
+	margin: 0;
+	line-height: 1.3;
+	min-width: 0;
+	overflow-wrap: anywhere;
+}
+
+/* Nudged the way the dashboard's section-header icons are: an icon button next to a heading sits low
+ * against its cap height otherwise. */
+.downlink-review-back {
+	flex: 0 0 auto;
+	margin-inline-start: calc(var(--size-4-2) * -1);
+}
+
+/* What's being reviewed, beside the feed it belongs to — "chapters", "show notes", "XML". Uppercase and
+ * faint for the reason the Preview panel's kind line is: it classifies everything below it rather than
+ * being one more fact about the feed. */
+.downlink-review-kind {
+	font-size: var(--font-ui-smaller);
+	color: var(--text-muted);
+	text-transform: uppercase;
+	letter-spacing: 0.06em;
+}
+
+.downlink-review-subtitle,
+.downlink-review-status {
+	font-size: var(--font-ui-small);
+	color: var(--text-muted);
+	margin-bottom: var(--size-4-3);
+}
+
+/* Each settled/unavailable note gets its own line rather than being run together: they're separate facts
+ * about separate items, and a reader is scanning for whether their count changed. */
+.downlink-review-status > div + div {
+	margin-top: var(--size-2-2);
+}
+
+.downlink-review-empty {
+	max-width: 62ch;
+	color: var(--text-muted);
+}
+
+.downlink-review-empty-note {
+	max-width: 62ch;
+	margin-top: var(--size-4-2);
+	font-size: var(--font-ui-small);
+	color: var(--text-faint);
+}
+
+/* ---- The index: every feed with something outstanding ---- */
+
+.downlink-review-index {
+	display: flex;
+	flex-direction: column;
+	gap: var(--size-4-3);
+}
+
+.downlink-review-index-group {
+	display: flex;
+	flex-direction: column;
+	gap: var(--size-2-1);
+}
+
+.downlink-review-index-feed {
+	display: flex;
+	align-items: center;
+	gap: var(--size-2-2);
+	min-width: 0;
+	overflow-wrap: anywhere;
+	font-weight: var(--font-semibold);
+}
+
+.downlink-review-index-icon {
+	display: inline-flex;
+	flex: 0 0 auto;
+	color: var(--text-muted);
+	--icon-size: var(--icon-s);
+}
+
+/* The whole row is the target: it says one thing and does one thing, and a narrow pane has nowhere to
+ * put a separate button on the end of it. */
+.downlink-review-index-row {
+	display: flex;
+	align-items: center;
+	gap: var(--size-2-2);
+	width: 100%;
+	padding: var(--size-2-2) var(--size-4-2);
+	background: var(--background-secondary);
+	border: none;
+	border-radius: var(--radius-s);
+	text-align: left;
+	cursor: pointer;
+	height: auto;
+}
+
+.downlink-review-index-row:hover {
+	background: var(--background-modifier-hover);
+}
+
+.downlink-review-index-label {
+	flex: 1;
+	min-width: 0;
+	overflow-wrap: anywhere;
+}
+
+.downlink-review-index-chevron {
+	display: inline-flex;
+	flex: 0 0 auto;
+	color: var(--text-muted);
+	--icon-size: var(--icon-s);
+}
+
+/* ---- The review ---- */
+
+.downlink-review-toolbar {
+	display: flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: var(--size-4-2);
+	margin-bottom: var(--size-2-3);
+}
+
+.downlink-review-toolbar-button {
 	display: inline-flex;
 	align-items: center;
 	gap: var(--size-2-2);
 	cursor: pointer;
 }
 
-.downlink-review-accept-all-icon {
+.downlink-review-toolbar-icon {
 	display: inline-flex;
 	--icon-size: var(--icon-s);
 }
 
 .downlink-review-count {
+	margin-left: auto;
 	font-size: var(--font-ui-small);
 	color: var(--text-muted);
+	font-variant-numeric: tabular-nums;
 }
 
-/* Capped and scrolled rather than run down the page, the same judgement .downlink-feed-results makes:
- * a feed can have hundreds of pending updates, and a modal that grows past the window puts its own
- * Cancel and Apply buttons off the bottom of the screen. The height is a constant rather than
- * something measured — a background layout comes back zero, which would collapse this to nothing. */
+/* Not capped and not scrolled, unlike the modal's list: the view is the leaf's own scroll container, so
+ * the page scrolls and the rows can be as tall as their diffs need. */
 .downlink-review-list {
 	display: flex;
 	flex-direction: column;
 	gap: var(--size-2-2);
-	max-height: min(420px, 45vh);
-	overflow-y: auto;
 }
 
+/* No `overflow: hidden`, deliberately, though the rounded border invites it: an overflow other than
+ * visible makes the element a scroll container, and a sticky child then positions against *that* — a box
+ * with no scrolling of its own — so the diff's column headings would silently never stick. Nothing here
+ * needs the clip: every background inside sits within the diff's own padding, clear of the corners. */
 .downlink-review-item {
 	border: 1px solid var(--background-modifier-border);
 	border-radius: var(--radius-s);
-	overflow: hidden;
 }
 
-/* The two verdicts read as state, not as decoration: an accepted row is what the Apply button is
- * about to act on, so it earns a visible edge. Inset box-shadow rather than a border, so the row
- * doesn't shift by a pixel when its verdict changes. */
+/* The two verdicts read as state, not as decoration: an accepted row is what the Apply button is about
+ * to act on, so it earns a visible edge. Inset box-shadow rather than a border, so the row doesn't shift
+ * by a pixel when its verdict changes. */
 .downlink-review-item.is-accepted {
 	box-shadow: inset 3px 0 0 var(--text-success);
 }
 
 .downlink-review-item.is-declined {
 	box-shadow: inset 3px 0 0 var(--text-error);
-	/* Dimmed the way an already-subscribed search result is: it's been dealt with, and the list is
-	 * also a record of what the reader has worked through. */
+	/* Dimmed the way an already-subscribed search result is: it's been dealt with, and the list is also
+	 * a record of what the reader has worked through. */
 	opacity: 0.6;
 }
 
@@ -2168,8 +2298,8 @@ button.downlink-dashboard-tab {
 	--icon-size: var(--icon-s);
 }
 
-/* min-width: 0 is what lets the ellipsis happen — a flex item's default min-width is its content, so
- * a long episode title would widen the row rather than be truncated in it. */
+/* min-width: 0 is what lets the ellipsis happen — a flex item's default min-width is its content, so a
+ * long episode title would widen the row rather than be truncated in it. */
 .downlink-review-item-title {
 	flex: 1;
 	min-width: 0;
@@ -2203,45 +2333,77 @@ button.downlink-dashboard-tab {
 	color: var(--text-error);
 }
 
+/* ---- The diff, side by side ---- */
+
+/* One grid rather than two panes, with the cells appended in pair order. That's what keeps the columns
+ * aligned: a line that wraps on one side makes its grid row taller, taking its partner with it, where
+ * two independently scrolling panes would drift apart by exactly the lines that wrapped.
+ *
+ * The columns are `minmax(0, 1fr)`, not `1fr`: a grid track's default minimum is its content, so a
+ * single unbroken 400-character line — a minified feed, a base64 image URL — would push the column
+ * wider than the pane and take the whole view scrolling sideways. */
 .downlink-review-diff {
-	max-height: 320px;
-	overflow-y: auto;
-	padding: var(--size-2-2) 0;
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+	gap: 1px var(--size-2-3);
+	padding: var(--size-2-2) var(--size-4-2) var(--size-4-2);
 	border-top: 1px solid var(--background-modifier-border);
 	font-family: var(--font-monospace);
 	font-size: var(--font-ui-smaller);
 	line-height: var(--line-height-tight);
 }
 
-/* A minified feed serializes to one enormous line, and a URL or a base64 image inside a description
- * has nothing to break at. Wrapping is what keeps that inside the modal instead of taking the whole
- * dialog scrolling sideways — the diff is read for its shape, not measured to the column. */
-.downlink-review-diff-line {
-	display: flex;
-	gap: var(--size-2-2);
-	padding: 0 var(--size-4-2);
-	min-height: 1.4em;
-	overflow-wrap: anywhere;
-	white-space: pre-wrap;
+/* Which side is which, said once at the top of each diff rather than left to colour. Sticky, because a
+ * long diff scrolls the page under it and a column with no heading is a column you have to scroll back
+ * up to identify. */
+.downlink-review-diff-head {
+	position: sticky;
+	top: 0;
+	z-index: 1;
+	padding: var(--size-2-1) var(--size-2-2);
+	margin-bottom: var(--size-2-1);
+	background: var(--background-primary);
+	border-bottom: 1px solid var(--background-modifier-border);
+	font-family: var(--font-interface);
+	font-size: var(--font-ui-smaller);
+	color: var(--text-muted);
+	text-transform: uppercase;
+	letter-spacing: 0.06em;
 }
 
-/* Backgrounds rather than text colour: a diff has to stay readable, and tinting the text is what
- * makes a red line harder to read than the black one above it. */
-.downlink-review-diff-line.is-added {
+/* A minified feed serializes to one enormous line, and a URL or a base64 image inside a description has
+ * nothing to break at. Wrapping is what keeps that inside the column instead of taking the whole view
+ * scrolling sideways — the diff is read for its shape, not measured to the column. */
+.downlink-review-diff-cell {
+	display: flex;
+	gap: var(--size-2-2);
+	padding: 0 var(--size-2-2);
+	min-height: 1.4em;
+	min-width: 0;
+	overflow-wrap: anywhere;
+	white-space: pre-wrap;
+	border-radius: var(--radius-s);
+}
+
+/* Backgrounds rather than text colour: a diff has to stay readable, and tinting the text is what makes
+ * a red line harder to read than the black one above it. */
+.downlink-review-diff-cell.is-added {
 	background: var(--background-modifier-success);
 }
 
-.downlink-review-diff-line.is-removed {
+.downlink-review-diff-cell.is-removed {
 	background: var(--background-modifier-error);
 }
 
-.downlink-review-diff-line.is-gap {
-	color: var(--text-faint);
-	font-style: italic;
+/* The side a change has nothing on. Drawn faint rather than left blank, so a pure insertion reads as
+ * "nothing here" rather than as a gap the renderer forgot to fill. */
+.downlink-review-diff-cell.is-empty {
+	background: var(--background-secondary);
+	opacity: 0.4;
 }
 
-/* Fixed width, so the +/- column lines up whatever the line beside it holds. It carries the meaning
- * for anyone who can't tell the two backgrounds apart, so it is not decoration. */
+/* Fixed width, so the +/- column lines up whatever the line beside it holds. It carries the meaning for
+ * anyone who can't tell the two backgrounds apart, so it is not decoration. */
 .downlink-review-diff-marker {
 	flex: 0 0 1ch;
 	color: var(--text-muted);
@@ -2253,15 +2415,47 @@ button.downlink-dashboard-tab {
 	min-width: 0;
 }
 
+/* Spans both columns: a run of unchanged lines was unchanged on both sides by definition, so splitting
+ * it in two would state the same fact twice. */
+.downlink-review-diff-gap,
 .downlink-review-diff-more {
-	padding: var(--size-2-2) var(--size-4-2);
+	grid-column: 1 / -1;
+	padding: var(--size-2-2) var(--size-2-2);
 	color: var(--text-faint);
 	font-style: italic;
 }
 
-/* Below this the verdict buttons and the title fight for the same row. The summary is the first thing
- * to go: it's a convenience for scanning, where the title says which note is at stake. */
-@media (max-width: 400px) {
+.downlink-review-footer {
+	display: flex;
+	justify-content: flex-end;
+	gap: var(--size-4-2);
+	margin-top: var(--size-4-4);
+}
+
+/* Below this there isn't room for two columns of monospace text, so the grid becomes one and the cells
+ * — already in pair order — read as before above after. That's the case a user dragging this view into
+ * a sidebar lands in; the tab it's designed for is never this narrow. */
+@container downlink-review (max-width: 700px) {
+	.downlink-review-diff {
+		grid-template-columns: minmax(0, 1fr);
+	}
+
+	/* The second heading would sit directly under the first, labelling nothing. The remaining one names
+	 * the pair rather than a column, and the markers carry the rest. */
+	.downlink-review-diff-head.is-after {
+		display: none;
+	}
+
+	/* An empty cell in a single column is a blank row saying nothing — in two columns it was holding a
+	 * position open opposite its partner, and here there is no partner beside it. */
+	.downlink-review-diff-cell.is-empty {
+		display: none;
+	}
+}
+
+/* Below this the verdict buttons and the title fight for the same row. The summary is the first thing to
+ * go: it's a convenience for scanning, where the title says which note is at stake. */
+@container downlink-review (max-width: 400px) {
 	.downlink-review-item-summary {
 		display: none;
 	}

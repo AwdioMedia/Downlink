@@ -235,7 +235,7 @@ A view for a single playlist, showing its videos in playlist order.
 
 ### Refinements to the update review
 
-The review modal (`src/ui/review-updates-modal.ts`) covers what it needs to; three things were
+The review view (`src/ui/review-updates-view.ts`) covers what it needs to; three things were
 considered during its design and deliberately left out.
 
 **No word-level diff inside a changed line.** The diff is line-level, which is right for what it
@@ -249,12 +249,15 @@ not abandoning the line diff.
 **No rendered-markdown preview of a description beside its source.** A podcast description arrives as
 publisher HTML, so the diff shows tags rather than the prose a reader would see. Rendering both sides
 through `MarkdownRenderer` would read better and lose the ability to point at what changed, which is
-the modal's entire job. A third "rendered" tab per row is the shape this would take if asked for.
+the review's entire job. A third "rendered" tab per row is the shape this would take if asked for.
 
-**No cross-feed "review everything" surface.** The review is per feed and per kind, reached from the
-button that raised the question, which is the same argument the Reorganize button makes against a
-vault-wide command: a combined review acts on feeds the user wasn't thinking about and can't be aimed
-at the one they were.
+**No combined "apply everything" surface.** The view's index now lists every feed with something
+outstanding, so finding the work no longer depends on spotting a button on a feed row — but picking a
+row still opens one feed and one kind, and Apply still acts only on that. A single button that wrote
+across feeds and kinds at once is the thing left out, on the argument the Reorganize button makes
+against a vault-wide command: it acts on feeds the user wasn't thinking about and can't be aimed at
+the one they were. Collecting all three kinds for one feed is the smaller version of this, and costs
+up to three full feed fetches to answer what the index answers in a click.
 
 ### Whether volatile-value churn needs suppressing
 

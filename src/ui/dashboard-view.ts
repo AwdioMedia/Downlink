@@ -7,11 +7,7 @@ import { ItemView, Menu, Notice, Scope, TFile, WorkspaceLeaf, debounce, moment, 
 import DownlinkPlugin from '../main';
 import { addFeed } from '../feeds/add-feed';
 import { refreshFeed } from '../feeds/refresh-feed';
-import { collectDescriptionUpdates, pendingDescriptionUpdates } from '../feeds/description-sync';
-import { collectChapterUpdates, pendingChapterUpdates } from '../feeds/chapter-sync';
-import { collectXmlUpdates, pendingXmlUpdates } from '../feeds/xml-section';
-import { applyUpdates, type UpdateCollection } from '../feeds/pending-updates';
-import { reviewUpdates } from './review-updates-modal';
+import { PendingUpdateGroup, pendingUpdateGroups, updateActionLabel } from './update-actions';
 import { getNextRefreshDueAt, refreshAllFeeds } from '../feeds/refresh-scheduler';
 import { YouTubeApiErrorKind } from '../feeds/youtube-api-health';
 import { FeedSettingsModal } from './feed-settings-modal';
@@ -43,22 +39,6 @@ import logoDataUrl from '../../media/logo.png';
 export const DOWNLINK_DASHBOARD_VIEW_TYPE = 'downlink-dashboard';
 
 const TRACKED_ITEM_TYPES = new Set(['podcast-episode', 'youtube-video']);
-
-/**
- * What separates one drift button from the other two: its wording, and which collector it calls.
- *
- * Everything else about them — disable on click, collect, review, apply what was accepted, re-render —
- * is identical and lives in one place, so the three can't drift into behaving differently.
- */
-interface UpdateButtonSpec {
-	label: string;
-	/** Completes the aria-label, after the button's own text. */
-	hint: string;
-	collect: (plugin: DownlinkPlugin, feed: DownlinkFeed) => Promise<UpdateCollection>;
-	/** Said when the feed answered but had nothing pending left to offer. */
-	nothing: string;
-	done: (updated: number) => string;
-}
 
 /**
  * What the health tile calls each way a YouTube API call can fail — two or three words, since it
@@ -128,6 +108,15 @@ export class DownlinkDashboardView extends ItemView {
 	private readonly subfolderState = createSubfolderPickerState();
 	/** Which feeds the list is showing. On the view rather than in settings — see the tab renderer. */
 	private feedFilter: FeedFilter = 'all';
+	/**
+	 * What's outstanding, by feedId — recomputed at the top of every render and read by both the tile
+	 * and the feed rows.
+	 *
+	 * One pass rather than one per row, the judgement the item counts already make: every counter behind
+	 * it walks the whole manifest, so a row asking for its own would walk a few thousand entries once per
+	 * feed per re-render. It's also what stops the tile's total and the buttons below it disagreeing.
+	 */
+	private pendingUpdates = new Map<string, PendingUpdateGroup>();
 	private isSyncingAll = false;
 
 	constructor(leaf: WorkspaceLeaf, private readonly plugin: DownlinkPlugin) {
@@ -182,6 +171,8 @@ export class DownlinkDashboardView extends ItemView {
 		const container = this.contentEl;
 		container.empty();
 
+		this.pendingUpdates = new Map(pendingUpdateGroups(this.plugin).map((group) => [group.feed.feedId, group]));
+
 		const header = container.createDiv({ cls: 'downlink-dashboard-header' });
 		header.createEl('img', { cls: 'downlink-dashboard-logo', attr: { src: logoDataUrl, alt: 'Downlink dashboard' } });
 
@@ -196,17 +187,12 @@ export class DownlinkDashboardView extends ItemView {
 		const trackedItemCount = Object.values(this.plugin.manifestStore.toJSON()).filter((entry) =>
 			TRACKED_ITEM_TYPES.has(entry.contentType),
 		).length;
-		const refreshTimestamps = feeds
-			.map((feed) => feed.lastRefreshedAt)
-			.filter((value): value is string => value !== undefined)
-			.sort();
-		const lastRefreshed = refreshTimestamps[refreshTimestamps.length - 1];
 
 		const row = container.createDiv({ cls: 'downlink-dashboard-metrics' });
 		this.renderStatTile(row, 'Feeds', String(feeds.length));
 		this.renderStatTile(row, 'Tracked items', String(trackedItemCount));
 		this.renderYouTubeHealthTile(row, feeds);
-		this.renderStatTile(row, 'Last refreshed', lastRefreshed ? moment(lastRefreshed).fromNow() : '—');
+		this.renderPendingUpdatesTile(row);
 	}
 
 	private renderStatTile(
@@ -299,6 +285,43 @@ export class DownlinkDashboardView extends ItemView {
 				}
 			});
 		}
+	}
+
+	/**
+	 * Whether there is anything to review, and the way in.
+	 *
+	 * The slot this took over held "Last refreshed", which was the newest `lastRefreshedAt` across every
+	 * feed — the maximum of a value the list below prints in full, on every row, next to when that feed is
+	 * next due. That fails the test these tiles are held to: a tile has to be a fact the rest of the
+	 * dashboard doesn't already give you. Pending updates is one, and until now the only way to notice any
+	 * was to scan down the feeds list for a row that had grown an "Update chapters (25)" button.
+	 *
+	 * **Drawn only when something is pending**, the rule the YouTube tile follows and the argument that
+	 * removed the old "Feeds with errors" tile: a tile reporting nothing is a tile teaching the eye to skip
+	 * it, and the counts are already zero-hidden everywhere else they appear.
+	 */
+	private renderPendingUpdatesTile(container: HTMLElement): void {
+		const groups = [...this.pendingUpdates.values()];
+		const total = groups.reduce((sum, group) => sum + group.total, 0);
+		if (total === 0) return;
+
+		const { tile, labelEl } = this.renderStatTile(container, 'Pending updates', String(total));
+		// Across how many feeds, because 26 updates on one show and 26 across nine are different amounts
+		// of work. Appended to the label the way the YouTube tile appends its status.
+		labelEl.appendText(` · ${groups.length} ${groups.length === 1 ? 'feed' : 'feeds'}`);
+
+		const button = tile.createEl('button', {
+			cls: 'mod-cta downlink-stat-action',
+			text: 'Review',
+			attr: {
+				type: 'button',
+				'aria-label': `Review ${total} pending ${total === 1 ? 'update' : 'updates'}`,
+			},
+		});
+		// No request: the view opens on its index, which is the same list this tile is counting. The tile
+		// itself is deliberately not also a click target — the YouTube tile is one only because nothing
+		// inside it is, and two targets in one box is one more than the box has meanings.
+		button.addEventListener('click', () => void this.plugin.activateReviewUpdatesView());
 	}
 
 	private renderAddFeedForm(container: HTMLElement): void {
@@ -694,9 +717,7 @@ export class DownlinkDashboardView extends ItemView {
 		}
 
 		const actions = row.createDiv({ cls: 'downlink-feed-row-actions' });
-		this.renderDescriptionUpdateButton(actions, feed);
-		this.renderChapterUpdateButton(actions, feed);
-		this.renderXmlUpdateButton(actions, feed);
+		this.renderUpdateButtons(actions, feed);
 		this.renderIconButton(actions, 'refresh-cw', 'Refresh feed', () => void refreshFeed(this.plugin, feed.feedId));
 		this.renderIconButton(actions, 'settings', 'Feed settings', () =>
 			new FeedSettingsModal(this.app, this.plugin, feed.feedId).open(),
@@ -704,136 +725,41 @@ export class DownlinkDashboardView extends ItemView {
 	}
 
 	/**
-	 * Offers to pull in descriptions the source has rewritten since these notes were created.
+	 * The drift buttons: what a publisher has changed since these notes were written.
 	 *
-	 * Rendered only when there's something pending, so it reads as a notification rather than a
-	 * permanent control — a refresh detects the drift, and this is what makes that detection
-	 * actionable. Rewriting the body is a deliberate click and never a side effect of refreshing:
-	 * that section of a note is the user's to keep or replace (see CLAUDE.md's Note Content Safety),
-	 * and this is where they say which.
+	 * One per kind, drawn only when that kind has something pending, so each reads as a notification
+	 * rather than as a permanent control — a refresh detects the drift, and these are what make that
+	 * detection actionable. Three rather than one combined "update everything": they're separate pieces
+	 * of a note, a user may well want a corrected chapter list without also taking a rewritten
+	 * description, and a single count would say nothing about which.
+	 *
+	 * **The button navigates and nothing else.** It used to fetch the feed here and open a modal over the
+	 * dashboard; reviewing has a view of its own now, which is where the fetch, the diff and the writing
+	 * live. Rewriting a note's body is still a deliberate click and never a side effect of refreshing —
+	 * that section is the user's to keep or replace (see CLAUDE.md's Note Content Safety) — this is just
+	 * no longer the surface they say it on.
 	 */
-	private renderDescriptionUpdateButton(container: HTMLElement, feed: DownlinkFeed): void {
-		const entries = pendingDescriptionUpdates(this.plugin, feed);
-		const pending = entries.length;
-		if (pending === 0) return;
+	private renderUpdateButtons(container: HTMLElement, feed: DownlinkFeed): void {
+		// Off the pass render() already made, never a scan per row: every counter behind these numbers
+		// filters the whole manifest, so asking again here would walk a few thousand entries three times
+		// per feed on every re-render. It's also what keeps this row and the tile above it counting the
+		// same thing. `kinds` is already filtered to the ones with something pending.
+		const group = this.pendingUpdates.get(feed.feedId);
+		if (!group) return;
 
-		// Each medium's own word for the same section, matching the H1 it will rewrite. "Show notes"
-		// only once an episode is actually in the set: a podcast feed's pending updates can be nothing
-		// but the show note's own blurb, which sits under `# Description` like every other kind.
-		const noun = entries.some((entry) => entry.contentType === 'podcast-episode') ? 'show notes' : 'description';
-
-		this.renderUpdateButton(container, feed, {
-			label: `Update ${pending === 1 ? noun : `${noun}s`} (${pending})`,
-			hint: `review and replace the ${noun} section from the source`,
-			collect: collectDescriptionUpdates,
-			nothing: 'Downlink: nothing to update — those items may have aged out of the feed.',
-			done: (updated) => `Downlink: updated ${updated} ${updated === 1 ? noun : `${noun}s`}.`,
-		});
-	}
-
-	/**
-	 * Offers to pull in chapters the publisher has edited since these notes were written.
-	 *
-	 * A separate button from the description one beside it, not a combined "update everything": these
-	 * are two different pieces of a note, a user may well want one and not the other, and a single
-	 * count would say nothing about which. Both stay hidden until there's something pending, so a feed
-	 * with nothing outstanding still shows a clean row.
-	 *
-	 * A publisher editing chapters after publication is the thing the JSON format exists to allow — a
-	 * chapter added a day after release, a title corrected, a start time nudged — so unlike a
-	 * rewritten description this is usually a straightforward improvement. It still waits for a click:
-	 * the table is in the note body, which the user is free to have corrected themselves, and
-	 * Downlink doesn't overwrite that on a schedule.
-	 */
-	private renderChapterUpdateButton(container: HTMLElement, feed: DownlinkFeed): void {
-		const pending = pendingChapterUpdates(this.plugin, feed).length;
-		if (pending === 0) return;
-
-		this.renderUpdateButton(container, feed, {
-			label: `Update chapters (${pending})`,
-			hint: 'review and replace the chapters table from the source',
-			collect: collectChapterUpdates,
-			nothing: 'Downlink: nothing to update — those episodes may have aged out of the feed.',
-			done: (updated) => `Downlink: updated chapters on ${updated} episode${updated === 1 ? '' : 's'}.`,
-		});
-	}
-
-	/**
-	 * Offers to pull in feed markup the publisher has changed since these notes were written.
-	 *
-	 * A third button rather than a line in either of the two above, for the reason the chapters button
-	 * gives: these are separate pieces of a note, and a user may well want a corrected chapter list
-	 * without also taking a rewritten description. Here the separation matters more than usual — this
-	 * is the archival copy of the source, so replacing it is the one update that discards a record of
-	 * what a feed *used* to say. Nothing but a click does that, and the review says so out loud.
-	 *
-	 * Counts the show's own note alongside its episodes, which is why the label names neither.
-	 */
-	private renderXmlUpdateButton(container: HTMLElement, feed: DownlinkFeed): void {
-		const pending = pendingXmlUpdates(this.plugin, feed).length;
-		if (pending === 0) return;
-
-		this.renderUpdateButton(container, feed, {
-			label: `Update XML (${pending})`,
-			hint: 'review and replace the XML section from the source',
-			collect: collectXmlUpdates,
-			nothing: 'Downlink: nothing to update — those items may have aged out of the feed.',
-			done: (updated) => `Downlink: updated XML on ${updated} note${updated === 1 ? '' : 's'}.`,
-		});
-	}
-
-	/**
-	 * The shared body of all three buttons above: collect, review, apply what was accepted.
-	 *
-	 * The three differ only in wording and in which collector they call, and the sequence itself is the
-	 * part that must not drift between them — a button that applied without asking, next to two that
-	 * ask, would be the worst of both.
-	 */
-	private renderUpdateButton(container: HTMLElement, feed: DownlinkFeed, spec: UpdateButtonSpec): void {
-		const button = container.createEl('button', {
-			cls: 'downlink-feed-row-update',
-			text: spec.label,
-			attr: { 'aria-label': `${spec.label} — ${spec.hint}` },
-		});
-
-		button.addEventListener('click', () => {
-			button.disabled = true;
-			// Collecting fetches the feed, so without this the row sits inert for a second and the
-			// click reads as having done nothing.
-			button.setText('Checking…');
-			void this.reviewAndApply(feed, spec);
-		});
-	}
-
-	/**
-	 * Works out what would change, asks, and writes only what the user accepted.
-	 *
-	 * Nothing reaches a note between the click and the confirm — see src/feeds/pending-updates.ts. A
-	 * dismissed review writes nothing at all, and leaves every entry still pending so the same offer
-	 * comes back next time.
-	 */
-	private async reviewAndApply(feed: DownlinkFeed, spec: UpdateButtonSpec): Promise<void> {
-		const collection = await spec.collect(this.plugin, feed);
-
-		if (collection.error) {
-			new Notice(`Downlink: couldn't fetch "${feed.title}" — ${collection.error}`);
-		} else if (collection.updates.length === 0) {
-			// Collecting can empty the set by settling entries that were counted but unresolvable, so
-			// say which happened rather than reporting a flat "nothing to update" over real work.
-			const settled = collection.settled.gone + collection.settled.matched;
-			new Notice(
-				settled > 0
-					? `Downlink: nothing to review — ${settled} ${settled === 1 ? 'item was' : 'items were'} already up to date or no longer in the feed.`
-					: spec.nothing,
-			);
-		} else {
-			const accepted = await reviewUpdates(this.app, collection);
-			if (accepted && accepted.length > 0) new Notice(spec.done(await applyUpdates(this.plugin, accepted)));
+		for (const { action, entries } of group.kinds) {
+			const label = updateActionLabel(action, entries);
+			const button = container.createEl('button', {
+				cls: 'downlink-feed-row-update',
+				text: label,
+				attr: {
+					'aria-label': `${label} — review and replace the ${action.noun(entries)} section from the source`,
+				},
+			});
+			button.addEventListener('click', () => {
+				void this.plugin.activateReviewUpdatesView({ feedId: feed.feedId, kind: action.kind });
+			});
 		}
-
-		// Every exit path, because every one of them can have changed what's pending: entries settled
-		// during collection, updates written, or neither because the review was dismissed.
-		this.render();
 	}
 
 	/** The handler takes the event because one of these opens a menu, which has to be positioned at

@@ -174,3 +174,71 @@ export function diffStat(lines: DiffLine[]): { added: number; removed: number } 
 	}
 	return { added: addedCount, removed: removedCount };
 }
+
+/** One side of a split row. `empty` is the side a change has nothing on — a pure addition's left. */
+export interface DiffCell {
+	kind: 'context' | 'added' | 'removed' | 'empty';
+	text: string;
+}
+
+/** One line of the diff as the two columns show it: what the note holds, and what would replace it. */
+export interface DiffSplitRow {
+	kind: 'row';
+	left: DiffCell;
+	right: DiffCell;
+}
+
+export type DiffSplitEntry = DiffSplitRow | DiffGap;
+
+const EMPTY_CELL: DiffCell = { kind: 'empty', text: '' };
+
+/**
+ * Pairs a unified diff into the two columns the review view draws.
+ *
+ * A layout pass over what collapseContext already returned, not a second diff: the alignment comes from
+ * zipping each run of removals against the run of additions that follows it, which is exactly the pairing
+ * `diffLines` already implies by emitting the removal first on a tie. Where one run is longer, the short
+ * side runs out into `empty` cells — a pure addition is an empty left and a filled right, which is what
+ * makes an insertion read as one at a glance rather than as a line that changed into something else.
+ *
+ * Gaps pass straight through; the renderer spans them across both columns, since a run of unchanged lines
+ * was unchanged on both sides by definition.
+ */
+export function splitRows(rows: DiffRow[]): DiffSplitEntry[] {
+	const split: DiffSplitEntry[] = [];
+	let removals: DiffLine[] = [];
+	let additions: DiffLine[] = [];
+
+	const flush = () => {
+		for (let i = 0; i < Math.max(removals.length, additions.length); i++) {
+			split.push({
+				kind: 'row',
+				left: removals[i] ?? EMPTY_CELL,
+				right: additions[i] ?? EMPTY_CELL,
+			});
+		}
+		removals = [];
+		additions = [];
+	};
+
+	for (const row of rows) {
+		if (row.kind === 'removed') {
+			// A removal after an addition starts a new pairing: the run that addition belonged to is
+			// over, and holding both open would align this line against a change it isn't part of.
+			if (additions.length > 0) flush();
+			removals.push(row);
+			continue;
+		}
+		if (row.kind === 'added') {
+			additions.push(row);
+			continue;
+		}
+
+		flush();
+		if (row.kind === 'gap') split.push(row);
+		else split.push({ kind: 'row', left: row, right: row });
+	}
+	flush();
+
+	return split;
+}
