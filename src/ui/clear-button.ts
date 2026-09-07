@@ -4,6 +4,10 @@
 // It wraps the input it's given rather than building one, so a caller keeps whatever field it
 // already had — the podcast search's own `<input type="search">`, or the input inside a Setting's
 // TextComponent, which the caller never builds in the first place.
+//
+// Escape in the field does the same thing, through the same code: it's the keyboard's name for this
+// gesture, and a field offering one and not the other is a control that answers half the hands
+// reaching for it.
 
 import { setIcon } from 'obsidian';
 
@@ -42,14 +46,29 @@ export function addClearButton(input: HTMLInputElement, options: ClearButtonOpti
 
 	const sync = () => button.toggleClass('downlink-hidden', input.value === '');
 
-	input.addEventListener('input', sync);
-	button.addEventListener('click', () => {
+	const clear = () => {
 		input.value = '';
 		options.onClear?.();
 		sync();
 		// Back where the user was: clearing a field is the start of typing the next thing into it,
 		// not a way of leaving it.
 		input.focus();
+	};
+
+	input.addEventListener('input', sync);
+	button.addEventListener('click', clear);
+
+	// Escape is the same gesture from the keyboard, and it runs the same `clear` so the two can never
+	// come to mean different things. Guarded on there being something to clear: an empty field has
+	// nothing to answer with, and a key that swallows itself to do nothing is worse than one that
+	// falls through.
+	input.addEventListener('keydown', (evt: KeyboardEvent) => {
+		if (evt.key !== 'Escape' || evt.isComposing || input.value === '') return;
+		// Chromium empties an `<input type="search">` on Escape by itself and tells nothing behind it,
+		// so the default has to go — otherwise the field is cleared by two routes and only one of them
+		// reaches `onClear`.
+		evt.preventDefault();
+		clear();
 	});
 	sync();
 

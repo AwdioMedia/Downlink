@@ -3,7 +3,7 @@
 // here is read from the in-memory manifest/feed-registry/activity-log (backed by data.json),
 // never by scanning note YAML, so it stays cheap regardless of vault size.
 
-import { ItemView, Menu, Notice, TFile, WorkspaceLeaf, debounce, moment, setIcon } from 'obsidian';
+import { ItemView, Menu, Notice, Scope, TFile, WorkspaceLeaf, debounce, moment, setIcon } from 'obsidian';
 import DownlinkPlugin from '../main';
 import { addFeed } from '../feeds/add-feed';
 import { refreshFeed } from '../feeds/refresh-feed';
@@ -114,6 +114,25 @@ export class DownlinkDashboardView extends ItemView {
 
 	constructor(leaf: WorkspaceLeaf, private readonly plugin: DownlinkPlugin) {
 		super(leaf);
+		// Escape belongs to whatever is on screen, and on this view that's the search field or nothing
+		// at all — never a way of leaving the dashboard.
+		//
+		// Obsidian registers a global Escape on `app.scope` that, whenever the active leaf's view has
+		// `navigation === false` — which every ItemView does, it's set in View's own constructor —
+		// walks the workspace for the most recently active *navigable* leaf and makes that one active.
+		// So Escape here threw the user into whatever note they last had open. Verified against
+		// obsidian.asar; a view's own `scope` is the documented way out, since the workspace scope
+		// delegates wholly to it while this leaf is active.
+		//
+		// It has to be parented to `app.scope` — that's the chain the workspace scope would have used
+		// had this view declared no scope, and it's what keeps every other hotkey working here.
+		this.scope = new Scope(this.app.scope);
+		// `true`, deliberately, not `false`. `false` is what makes Obsidian's keymap call
+		// `stopPropagation()` from its window-level *capture* listener, which would take the key away
+		// from the search field's own Escape-to-clear before the event ever reached the DOM. Any
+		// non-undefined return stops the scope chain, which is the whole of what's wanted here; the
+		// event then travels normally and nothing that isn't listening for it does anything.
+		this.scope.register([], 'Escape', () => true);
 	}
 
 	getViewType(): string {
