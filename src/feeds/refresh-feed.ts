@@ -32,9 +32,11 @@ import {
 	DESCRIPTION_HEADING,
 	descriptionBody,
 	descriptionSection,
+	entryHeading,
 	escapeYouTubeDescription,
 	headedSection,
 	joinSections,
+	syncDescription,
 	syncShowDescription,
 	trackDescriptionDrift,
 } from './description-sync';
@@ -182,7 +184,13 @@ async function updateChannelNote(
 	// clickable. Frontmatter gets a flattened copy below; a property can only ever print the tags.
 	// Mutates the manifest entry, which the refresh persists after the item loop.
 	const channelEntry = plugin.manifestStore.get(feed.channelNoteDownlinkId);
-	const descriptionChanges = await syncShowDescription(plugin, channelEntry, channelFile, podcast);
+	const { changes: descriptionChanges, wrote: wroteDescription } = await syncShowDescription(
+		plugin,
+		feed,
+		channelEntry,
+		channelFile,
+		podcast,
+	);
 
 	// The feed's own markup, with its <item> elements stripped — each episode's note carries its own.
 	// Deliberately not routed through seedEmptyBody the way the description above is: that only writes
@@ -190,7 +198,14 @@ async function updateChannelNote(
 	// heading is missing is the safe equivalent, and the same judgement replaceSection makes
 	// when it appends a section the user renamed away — nothing already in the note is touched.
 	// Mutates the entry, which the refresh persists after the item loop.
-	if (channelEntry) await syncXml(plugin, feed, channelFile, channelEntry, podcast.sourceXml);
+	//
+	// Carries whether the description pass above wrote to this same note, because an accepted update
+	// *replaces* a section and replaceSection slices at offsets read from a metadata cache that write
+	// has just invalidated. At most one replace per note per refresh; the other stays divergent and
+	// lands on the next one.
+	if (channelEntry) {
+		await syncXml(plugin, feed, channelFile, channelEntry, podcast.sourceXml, !wroteDescription);
+	}
 
 	await plugin.app.fileManager.processFrontMatter(channelFile, (fm: Record<string, unknown>) => {
 		// Re-asserted on every refresh, not just at creation, so notes that predate the folder-note
@@ -821,8 +836,22 @@ async function updateItemNoteFrontmatter(
 	const file = plugin.app.vault.getAbstractFileByPath(entry.path);
 	if (!(file instanceof TFile)) return;
 
-	// Mutates the entry; the caller persists the whole feed's worth in one write.
-	const changes = trackDescriptionDrift(entry, descriptionBody(item, isEpisode));
+	// First of the three body passes, because all three can append and appends land at the end of the
+	// file — so the order they run in is the order a note gaining several of them comes out in. Mutates
+	// the entry; the caller persists the whole feed's worth in one write.
+	//
+	// `wrote` is carried through the two below because an accepted update *replaces* a section, and
+	// replaceSection slices at offsets read from the metadata cache before this write — which Obsidian
+	// updates asynchronously. At most one note-body replace per note per refresh; the rest stay
+	// divergent and land on the next one.
+	const { changes, wrote } = await syncDescription(
+		plugin,
+		feed,
+		file,
+		entry,
+		descriptionBody(item, isEpisode),
+		entryHeading(isEpisode ? 'podcast-episode' : 'youtube-video'),
+	);
 
 	const channelLink = channelNoteLink(plugin, feed, file.path);
 	await plugin.app.fileManager.processFrontMatter(file, (fm: Record<string, unknown>) => {
@@ -838,13 +867,17 @@ async function updateItemNoteFrontmatter(
 	// Before the stamp below and after the frontmatter above, for the same reason the stamp is last:
 	// this can write to the body, and a modified time set before that write would be undone by it.
 	// Mutates the entry; the caller persists the whole feed's worth in one write.
-	if (isEpisode) await syncChapters(plugin, file, entry, item as PodcastEpisode);
+	const wroteChapters = isEpisode
+		? await syncChapters(plugin, feed, file, entry, item as PodcastEpisode, !wrote)
+		: false;
 
 	// After syncChapters, not before it: both can append a section to a note that predates them, and
 	// a note gaining both on one refresh has to end up with the XML underneath the chapters rather
 	// than the other way round. Appends land at the end of the file, so the order they run in is the
 	// order they come out in.
-	if (isEpisode) await syncXml(plugin, feed, file, entry, (item as PodcastEpisode).sourceXml);
+	if (isEpisode) {
+		await syncXml(plugin, feed, file, entry, (item as PodcastEpisode).sourceXml, !wrote && !wroteChapters);
+	}
 
 	// Re-stamped after the pass above, because a refresh that did rewrite this note's frontmatter
 	// just moved its modified time to now. A refresh that changed nothing wrote nothing, so the time

@@ -28,10 +28,11 @@ import {
 	hashChapters,
 } from './chapters';
 import { hasListEntry } from '../utils/frontmatter';
-import { readSection } from './note-sections';
+import { hasHeading, readSection, replaceSection } from './note-sections';
 import { fetchFeedXml } from './fetch-feed';
 import { finishCollection, noUpdates, updateTitle, type UpdateCollection } from './pending-updates';
 import { parsePodcastFeed } from './podcast-rss-parser';
+import { reviewsUpdates } from './update-mode';
 
 /**
  * One episode's chapters, re-checked against what its note holds. Called for every episode a refresh
@@ -44,42 +45,77 @@ import { parsePodcastFeed } from './podcast-rss-parser';
  * 2. **A note that has never had a chapters section gets one appended.** That covers an episode
  *    ingested before this existed and one whose chapters file was down at ingest, and it's safe for
  *    the reason replaceSection gives when it appends: nothing existing is touched.
- * 3. **A note that already has one is only measured**, never rewritten. Divergence between the two
- *    hashes is what the dashboard counts, and what its button acts on.
+ * 3. **A note that already has one is only measured**, never rewritten, while this feed reviews its
+ *    chapter updates. Divergence between the two hashes is what the dashboard counts, and what its
+ *    button acts on.
+ * 4. **Or rewritten in place, where the user has set this feed's chapter updates to Accept.** The file
+ *    was polled at step 1 either way, so that costs no extra request — it's the one write the review
+ *    path declines to make. See src/feeds/update-mode.ts for why it's a choice rather than a default.
  *
- * The entry is mutated in place and the caller persists — matching how every other drift write in a
- * refresh works.
+ * `canWriteBody` is the caller's answer to "has anything already written to this note in this pass?" —
+ * see the stale-cache note on the replace below.
+ *
+ * Returns whether it wrote to the body, so the caller can gate whatever it runs next. The entry is
+ * mutated in place and the caller persists — matching how every other drift write in a refresh works.
  */
 export async function syncChapters(
 	plugin: DownlinkPlugin,
+	feed: DownlinkFeed,
 	file: TFile,
 	entry: DownlinkManifestEntry,
 	episode: PodcastEpisode,
-): Promise<void> {
-	if (!episode.chapters) return;
+	canWriteBody = true,
+): Promise<boolean> {
+	if (!episode.chapters) return false;
 
 	const chapters = await currentChapters(entry, episode.chapters);
-	if (!chapters) return;
+	if (!chapters) return false;
 
 	const incoming = hashChapters(chapters);
-	// Always, and before the branch below: this is what the source published, whether or not anything
+	// Always, and before the branches below: this is what the source published, whether or not anything
 	// is done about it.
 	entry.sourceChaptersHash = incoming;
 
-	// Already tracked. From here the divergence *is* the record — see pendingChapterUpdates.
-	if (entry.chaptersHash !== undefined) return;
+	if (entry.chaptersHash === undefined) {
+		// Never tracked. Nothing to write, or a section the note already carries — the second case is the
+		// same judgement trackDescriptionDrift makes on first sighting: nothing can be inferred about
+		// edits that happened before now, so the note is assumed to match and only later changes are
+		// reported. Claiming the hash either way is what stops this being reconsidered forever.
+		if (chapters.length === 0 || hasHeading(plugin, file, CHAPTERS_HEADING)) {
+			entry.chaptersHash = incoming;
+			return false;
+		}
 
-	// Nothing to write, or a section the note already carries. The second case is the same judgement
-	// trackDescriptionDrift makes on first sighting: nothing can be inferred about edits that happened
-	// before now, so the note is assumed to match and only later changes are reported. Claiming the
-	// hash either way is what stops this being reconsidered on every refresh forever.
-	if (chapters.length === 0 || hasChaptersHeading(plugin, file)) {
+		await appendChapters(plugin, file, chapters);
 		entry.chaptersHash = incoming;
-		return;
+		return true;
 	}
 
-	await appendChapters(plugin, file, chapters);
-	entry.chaptersHash = incoming;
+	// Tracked, and the note's table already says what the file says.
+	if (entry.chaptersHash === incoming) return false;
+
+	// Tracked and drifted. Reviewing means stopping here: from now on the divergence *is* the record,
+	// and pendingChapterUpdates counts it.
+	if (reviewsUpdates(feed, 'chapters', plugin.settings)) return false;
+
+	const table = chaptersTable(chapters);
+	if (!table) {
+		// The publisher has removed their chapters. Settled, not applied, exactly as
+		// collectChapterUpdates settles it: replacing a chapter list with nothing destroys the only copy
+		// of it that still exists, and that's true whether a user is accepting or a refresh is.
+		claim(entry, chapters);
+		return false;
+	}
+
+	// Deferred rather than dropped when something has already written to this note in this pass:
+	// replaceSection slices at offsets read from the metadata cache before that write, and the cache
+	// updates asynchronously. Both hashes stay divergent, so the next refresh applies it.
+	if (!canWriteBody) return false;
+
+	await replaceSection(plugin, file, CHAPTERS_HEADING, table);
+	await claimChaptersCssClass(plugin, file);
+	claim(entry, chapters);
+	return true;
 }
 
 /**
@@ -115,9 +151,17 @@ export function seedChapterHashes(entry: DownlinkManifestEntry, chapters: Podcas
 	entry.sourceChaptersHash = entry.chaptersHash;
 }
 
-/** Entries whose chapters file has moved on from what their note's table holds. */
+/**
+ * Entries whose chapters file has moved on from what their note's table holds.
+ *
+ * Nothing at all when this feed accepts chapter updates rather than reviewing them: there is no
+ * question left to put to the user, because the refresh that found the drift has already applied it.
+ * Anything still divergent under Accept is something a refresh couldn't reach — an episode that has
+ * left the feed's window, or a file that didn't answer — and both are offered again by the refresh
+ * itself rather than by a button.
+ */
 export function pendingChapterUpdates(plugin: DownlinkPlugin, feed: DownlinkFeed): DownlinkManifestEntry[] {
-	if (feed.type !== 'podcast') return [];
+	if (feed.type !== 'podcast' || !reviewsUpdates(feed, 'chapters', plugin.settings)) return [];
 
 	return plugin.manifestStore
 		.getByFeedUrl(feed.feedUrl)
@@ -256,15 +300,6 @@ export async function claimChaptersCssClass(plugin: DownlinkPlugin, file: TFile)
 	if (hasListEntry(frontmatter, 'cssclasses', CHAPTERS_CSS_CLASS)) return;
 
 	await plugin.app.fileManager.processFrontMatter(file, ensureChaptersCssClass);
-}
-
-/** Whether a note already has a `# Chapters` H1. Read off the metadata cache rather than scanned for,
- *  because the cache's parse already knows a `#` inside frontmatter or a code block isn't a heading. */
-function hasChaptersHeading(plugin: DownlinkPlugin, file: TFile): boolean {
-	const headings = plugin.app.metadataCache.getFileCache(file)?.headings ?? [];
-	return headings.some(
-		(heading) => heading.level === 1 && heading.heading.trim().toLowerCase() === CHAPTERS_HEADING.toLowerCase(),
-	);
 }
 
 function validators(entry: DownlinkManifestEntry): { etag?: string; modifiedAt?: string } {

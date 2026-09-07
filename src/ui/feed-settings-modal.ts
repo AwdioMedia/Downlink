@@ -9,7 +9,8 @@ import {
 import { embedsSourceXml } from '../feeds/xml-section';
 import { storedSubfolderStructure, subfolderStructureChoices, subfolderStructureFor } from '../feeds/subfolders';
 import { reorganizeSubfolders } from '../feeds/reorganize-subfolders';
-import { DownlinkFeed, DownlinkSubfolderStructure } from '../types';
+import { UPDATE_KINDS, storedUpdateMode, updateModeChoices, updateModeFor } from '../feeds/update-mode';
+import { DownlinkFeed, DownlinkSubfolderStructure, DownlinkUpdateMode } from '../types';
 
 // Every override below is a dropdown of the real options, with the one matching the vault default
 // naming itself "(default)" — and picking that one stores *nothing* on the feed, which is what keeps
@@ -90,6 +91,44 @@ export class FeedSettingsModal extends Modal {
 		if (feed.type === 'podcast') {
 			this.addSubfolderStructureSetting(contentEl, feed);
 			this.addEmbedSourceXmlSetting(contentEl, feed);
+		}
+
+		this.addUpdateModeSettings(contentEl, feed);
+	}
+
+	/**
+	 * What a refresh does when this feed's source rewrites a section — per kind, overriding the vault
+	 * default. See src/feeds/update-mode.ts.
+	 *
+	 * Built from UPDATE_KINDS rather than written out three times, so this and the settings tab can't
+	 * offer different things. Two of the three are podcast-only for the reason the controls above are;
+	 * the description one isn't, because a YouTube video's description is body copy tracked the same way.
+	 *
+	 * The XML row is skipped for a feed that isn't embedding XML at all: there is no section for a mode
+	 * to be about, and a control that can't do anything is worse than an absent one. It reappears the
+	 * next time this modal is opened after switching embedding back on — the dropdown above it doesn't
+	 * redraw the modal, and a row that materialized under the pointer would be its own surprise.
+	 */
+	private addUpdateModeSettings(contentEl: HTMLElement, feed: DownlinkFeed): void {
+		const embedsXml = embedsSourceXml(feed, this.plugin.settings.embedSourceXml);
+
+		for (const { kind, key, name, desc, podcastOnly } of UPDATE_KINDS) {
+			if (podcastOnly && feed.type !== 'podcast') continue;
+			if (kind === 'xml' && !embedsXml) continue;
+
+			const vaultDefault = this.plugin.settings[key];
+			new Setting(contentEl)
+				.setName(name)
+				.setDesc(`${desc} Overrides the global default.`)
+				.addDropdown((dropdown) => {
+					for (const option of updateModeChoices(vaultDefault)) dropdown.addOption(option.value, option.label);
+					// The mode in force, whether it's this feed's own or the one it inherits — seeded through
+					// the helper every reader uses, so the control can't disagree with the behaviour.
+					dropdown.setValue(updateModeFor(feed, kind, this.plugin.settings)).onChange(async (value) => {
+						feed[key] = storedUpdateMode(value as DownlinkUpdateMode, vaultDefault);
+						await this.plugin.feedRegistry.update(feed);
+					});
+				});
 		}
 	}
 

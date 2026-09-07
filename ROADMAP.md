@@ -256,18 +256,31 @@ button that raised the question, which is the same argument the Reorganize butto
 vault-wide command: a combined review acts on feeds the user wasn't thinking about and can't be aimed
 at the one they were.
 
-### Whether channel-level XML churn needs suppressing
+### Whether volatile-value churn needs suppressing
 
-A channel-level `<lastBuildDate>` or `<pubDate>` that moves on every publish leaves a show with a
-standing `Update XML (1)` against its own `index.md` — a known and accepted behavior (see CLAUDE.md's
-Raw XML section, which names the fix: strip those two elements before hashing).
+Two feeds in the working vault drift permanently on values that carry no information:
 
-What is new is that the review modal makes it **visible** for the first time: opening that standing
-count now shows a two-line diff of a timestamp, rather than a number with no explanation. That is the
-evidence this decision was always waiting on. If it reads as noise across a few feeds, do the strip;
-if the diff makes it self-explanatory enough to ignore, leave it. Don't do it on spec — stripping
-elements before hashing means the note's archived block and the hash that tracks it stop being taken
-over the same text, which is a real cost.
+- **XML.** A channel-level `<lastBuildDate>` or `<pubDate>` that moves on every publish leaves a show
+  with a standing `Update XML (1)` against its own `index.md` — a known and accepted behavior (see
+  CLAUDE.md's Raw XML section, which names the fix: strip those two elements before hashing).
+- **Chapters.** Podcasting 2.0's chapter `image` URLs carry a cache-busting `?t=…` query parameter that
+  changes on every fetch, so ~9 of its episodes report an `Update chapters` whose entire diff is a
+  timestamp inside a URL. Same class of problem, one level down: the value that moves is inside a
+  field Downlink does ingest, so the fix is normalizing volatile query parameters before hashing rather
+  than dropping an element.
+
+Two things are new since this was written. The review modal makes the churn **visible** — opening that
+standing count shows a two-line diff of a timestamp rather than a number with no explanation, which is
+the evidence this decision was always waiting on. And the `accept` update mode (CLAUDE.md's "Review, or
+accept") gives a user a way out that doesn't need this fixed at all.
+
+But Accept changes the cost, and not in the direction it looks: under Review the churn is one standing
+button, where under Accept it is **a note rewrite per affected item on every single refresh** — real
+writes, real modified-time moves, and a sync upload each time for a change that alters nothing anyone
+reads. So Accept is a reason to weigh this sooner, not a reason to close it.
+
+Don't do the strip on spec, either way: hashing over normalized text means the note's archived block and
+the hash tracking it stop being taken over the same bytes, which is a real cost of its own.
 
 ---
 

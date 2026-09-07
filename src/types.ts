@@ -348,6 +348,23 @@ export type DownlinkFeedSort = 'name-asc' | 'name-desc' | 'added-desc' | 'added-
  */
 export type DownlinkSubfolderStructure = 'seasons' | 'years' | 'flat';
 
+/**
+ * What a refresh does when it finds a source has rewritten a section a note already holds.
+ *
+ * `review` is the default and the whole of what shipped first: the drift is recorded, the dashboard
+ * counts it, and a click opens the diff — nothing reaches the note until the user accepts a row.
+ *
+ * `accept` is opt-in, per kind and per feed, and it is the one thing in Downlink that rewrites body
+ * content without being asked each time. It exists because some publishers churn: a chapters file whose
+ * image URLs carry a cache-busting query parameter, a `<lastBuildDate>` that moves on every publish.
+ * Reviewing those forever is busywork, but Downlink can't decide *for* a user that a publisher's edits
+ * are safe to take unseen — so it's a choice they make, never one inferred from the churn.
+ *
+ * The labels these values carry live in UPDATE_MODE_OPTIONS (src/feeds/update-mode.ts), which is the
+ * one place they're spelled.
+ */
+export type DownlinkUpdateMode = 'review' | 'accept';
+
 export interface DownlinkFeed {
 	/** UUID, this feed's key in DownlinkFeedRegistryData. */
 	feedId: string;
@@ -403,6 +420,25 @@ export interface DownlinkFeed {
 	 * otherwise apply is the one that doesn't work for it. Podcasts only.
 	 */
 	subfolderStructure?: DownlinkSubfolderStructure;
+	/**
+	 * What a refresh does about a description this feed's source has rewritten — see DownlinkUpdateMode.
+	 *
+	 * Unset means inherit, exactly as the three above do, so a feed the user never chose for keeps
+	 * following DownlinkSettings.descriptionUpdateMode when they change it. Read through
+	 * `updateModeFor` in src/feeds/update-mode.ts, never directly.
+	 *
+	 * The one of the three that isn't podcast-only: a YouTube video's description is body copy tracked
+	 * the same way.
+	 */
+	descriptionUpdateMode?: DownlinkUpdateMode;
+	/** The same, for this show's chapters tables. Unset means inherit. Podcasts only. */
+	chapterUpdateMode?: DownlinkUpdateMode;
+	/**
+	 * The same, for the archived `# XML` section. Unset means inherit. Podcasts only, and moot for a
+	 * feed whose `embedSourceXml` is off — there's no section to update, which is why the feed settings
+	 * modal doesn't draw the control there.
+	 */
+	xmlUpdateMode?: DownlinkUpdateMode;
 }
 
 /** Keyed by feedId. */

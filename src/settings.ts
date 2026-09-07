@@ -8,7 +8,10 @@ import { NEEDS_MODIFIED_DATE_FALLBACK } from './utils/file-times';
 // The subfolders module owns the option list for the same reason refresh-scheduler owns the refresh
 // intervals: this dropdown, the add-feed picker and the feed settings modal all read it.
 import { SUBFOLDER_STRUCTURE_OPTIONS } from './feeds/subfolders';
-import { DownlinkFeedSort, DownlinkSubfolderStructure } from './types';
+// Same arrangement again: update-mode.ts owns the two modes and the descriptor list, so this tab and
+// the feed settings modal build their controls from one place and can't offer different things.
+import { UPDATE_KINDS, UPDATE_MODE_OPTIONS } from './feeds/update-mode';
+import { DownlinkFeedSort, DownlinkSubfolderStructure, DownlinkUpdateMode } from './types';
 
 export interface DownlinkSettings {
 	preferStandardVideoOverHls: boolean;
@@ -112,6 +115,21 @@ export interface DownlinkSettings {
 	 */
 	embedSourceXml: boolean;
 	/**
+	 * What a refresh does about a description a source has rewritten — review it, or apply it. The
+	 * vault-wide default; individual feeds override it. See DownlinkUpdateMode and
+	 * src/feeds/update-mode.ts.
+	 *
+	 * All three of these default to `review`, which is the behaviour that shipped first and the only one
+	 * consistent with Note Content Safety: a note's body is the user's, and Downlink asks before
+	 * replacing any of it. `accept` is theirs to choose, per kind, never inferred from how noisy a
+	 * publisher happens to be.
+	 */
+	descriptionUpdateMode: DownlinkUpdateMode;
+	/** The same, for chapters tables. See descriptionUpdateMode. */
+	chapterUpdateMode: DownlinkUpdateMode;
+	/** The same, for the archived `# XML` section. See descriptionUpdateMode. */
+	xmlUpdateMode: DownlinkUpdateMode;
+	/**
 	 * Whether the one-time pass that gives existing chaptered notes their `cssclasses` entry has run.
 	 *
 	 * Internal bookkeeping with no control in this tab, the way `feedSort` above is set from
@@ -135,6 +153,9 @@ export const DEFAULT_SETTINGS: DownlinkSettings = {
 	youtubeDailyQuota: 10000,
 	setModifiedDateFromPublished: false,
 	embedSourceXml: true,
+	descriptionUpdateMode: 'review',
+	chapterUpdateMode: 'review',
+	xmlUpdateMode: 'review',
 	chaptersCssClassClaimed: false,
 };
 
@@ -187,6 +208,8 @@ export class DownlinkSettingTab extends PluginSettingTab {
 					await this.plugin.saveSettings();
 				});
 			});
+
+		this.addUpdateModeSettings(containerEl);
 
 		new Setting(containerEl).setName('Playback').setHeading();
 
@@ -366,6 +389,45 @@ export class DownlinkSettingTab extends PluginSettingTab {
 		// TODO(download-to-disc): a future "Download content locally" toggle belongs here,
 		// under this same Advanced settings section, with a warning that it will consume
 		// disc space. Not implemented yet — see CLAUDE.md's Media Playback section.
+	}
+
+	/**
+	 * One dropdown per tracked section, deciding what a refresh does when a publisher rewrites it.
+	 *
+	 * A section of its own rather than a line in Advanced, where `embedSourceXml` sits: this isn't a
+	 * size or performance trade to be found by someone going looking, it's what a refresh does to notes
+	 * every day, and it's the setting behind the three update buttons on the dashboard.
+	 *
+	 * The heading carries the warning rather than each row repeating it. "Accept" is the one thing in
+	 * Downlink that replaces body text without asking, so it's said once, plainly, above all three.
+	 */
+	private addUpdateModeSettings(containerEl: HTMLElement): void {
+		new Setting(containerEl)
+			.setName('Updates')
+			.setDesc(
+				'Publishers edit what they’ve already published — a corrected chapter, a rewritten ' +
+					'description, a feed that changes on every build. Downlink notices, and these decide what ' +
+					'it does about it. “Review” shows you the change and writes nothing until you accept it, ' +
+					'feed by feed, from the dashboard. “Accept” lets the next refresh replace that section on ' +
+					'its own, without asking and with no way to undo it — including anything you had written ' +
+					'there yourself, and including anything currently waiting for review. Individual feeds can ' +
+					'override any of these from their own settings.',
+			)
+			.setHeading();
+
+		for (const { key, name, desc } of UPDATE_KINDS) {
+			new Setting(containerEl)
+				.setName(name)
+				.setDesc(desc)
+				.addDropdown((dropdown) => {
+					// Unmarked, unlike the feed modal's: this *is* the default, so there's nothing to point at.
+					for (const option of UPDATE_MODE_OPTIONS) dropdown.addOption(option.value, option.label);
+					dropdown.setValue(this.plugin.settings[key]).onChange(async (value) => {
+						this.plugin.settings[key] = value as DownlinkUpdateMode;
+						await this.plugin.saveSettings();
+					});
+				});
+		}
 	}
 
 	/**

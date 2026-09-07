@@ -24,9 +24,10 @@ import {
 } from '../types';
 import { hashText } from '../utils/hash';
 import { fetchFeedXml } from './fetch-feed';
-import { readSection } from './note-sections';
+import { hasHeading, readSection, replaceSection } from './note-sections';
 import { finishCollection, noUpdates, updateTitle, type UpdateCollection } from './pending-updates';
 import { parsePodcastFeed } from './podcast-rss-parser';
+import { reviewsUpdates } from './update-mode';
 import { parseYouTubeFeed } from './youtube-feed-parser';
 
 /** The H1 each medium's description lives under, in its own vocabulary. */
@@ -41,7 +42,7 @@ export const DESCRIPTION_HEADING = 'Description';
  * a playlist's do: "show notes" on the note that stands for the whole show would name the wrong
  * thing, and the panel reads the heading back by name.
  */
-function entryHeading(contentType: DownlinkContentType): string {
+export function entryHeading(contentType: DownlinkContentType): string {
 	return contentType === 'podcast-episode' ? SHOW_NOTES_HEADING : DESCRIPTION_HEADING;
 }
 
@@ -158,24 +159,114 @@ export async function seedEmptyBody(plugin: DownlinkPlugin, file: TFile, section
  * moved on from it. The entry is mutated in place and the caller persists, matching how every other
  * drift write in a refresh works.
  *
- * Returns the change dates, for the show note's own `description-changes` frontmatter.
+ * Returns the change dates, for the show note's own `description-changes` frontmatter, and whether it
+ * wrote to the body — which the caller carries into syncXml on the same note, for the reason
+ * syncDescription's own `canWriteBody` exists.
  */
 export async function syncShowDescription(
 	plugin: DownlinkPlugin,
+	feed: DownlinkFeed,
 	entry: DownlinkManifestEntry | undefined,
 	file: TFile,
 	podcast: PodcastFeedMetadata,
-): Promise<string[]> {
+): Promise<{ changes: string[]; wrote: boolean }> {
 	const body = showDescriptionBody(podcast);
-	const wrote = await seedEmptyBody(plugin, file, headedSection(DESCRIPTION_HEADING, body));
-	if (!entry) return [];
+	const seeded = await seedEmptyBody(plugin, file, headedSection(DESCRIPTION_HEADING, body));
+	if (!entry) return { changes: [], wrote: seeded };
 
 	// Only when the body was actually written: `descriptionHash` means "what this note's body holds",
 	// so claiming the source's text for a note the seed declined to touch would be a lie the pending
 	// count is computed from.
-	if (wrote && body) entry.descriptionHash = hashText(body);
+	if (seeded && body) entry.descriptionHash = hashText(body);
 
-	return trackDescriptionDrift(entry, body);
+	// `backfill: false`, because seedEmptyBody above *is* this note's version of that step and it is
+	// deliberately the narrower one: a show note the user has already written in never gets a
+	// Description appended underneath their prose by a refresh. An item note has no such history to
+	// respect — it was created by Downlink, body and all.
+	const { changes, wrote } = await syncDescription(plugin, feed, file, entry, body, DESCRIPTION_HEADING, {
+		backfill: false,
+		canWriteBody: !seeded,
+	});
+	return { changes, wrote: wrote || seeded };
+}
+
+/**
+ * One note's description, re-measured against what its body holds — trackDescriptionDrift below with
+ * the two writes the other two kinds already had, in the order syncXml and syncChapters run theirs:
+ *
+ * 1. **What the source published is recorded**, along with the change date, whether or not anything is
+ *    done about it. That's trackDescriptionDrift, unchanged, and still the whole of the bookkeeping.
+ * 2. **A note that has never had a description section gets one appended.** The reason this was
+ *    missing is historical rather than principled: an item note got its show notes at creation and
+ *    there was no second chance at it. This reaches a note ingested before description tracking
+ *    existed, and an episode that published no description then and has one now. Appending destroys
+ *    nothing, and claiming `descriptionHash` is what stops it recurring — so a section the user
+ *    *deleted* stays deleted, exactly as it does for chapters and XML.
+ * 3. **A note that already has one is only measured** while this feed reviews its description updates.
+ * 4. **Or rewritten in place, where the user has set this feed's description updates to Accept.** The
+ *    text came out of the item loop, so that costs no fetch — it's the one write the review path
+ *    declines to make. See src/feeds/update-mode.ts for why it's a choice rather than a default.
+ *
+ * A backfilled section lands at the *end* of the note rather than where a new note puts it, which is
+ * the trade a backfilled `# Chapters` already makes: by then the body may hold the user's own writing,
+ * and guessing where in it a heading belongs is a rewrite.
+ *
+ * Returns the change dates the caller writes to frontmatter, and whether it wrote to the body.
+ */
+export async function syncDescription(
+	plugin: DownlinkPlugin,
+	feed: DownlinkFeed,
+	file: TFile,
+	entry: DownlinkManifestEntry,
+	body: string | undefined,
+	heading: string,
+	options: { backfill?: boolean; canWriteBody?: boolean } = {},
+): Promise<{ changes: string[]; wrote: boolean }> {
+	const { backfill = true, canWriteBody = true } = options;
+
+	// Nothing published. trackDescriptionDrift leaves both hashes alone for this, which is what keeps a
+	// source that has dropped its description from blanking the note's copy of it — the same refusal
+	// collectDescriptionUpdates makes when it settles one instead of applying it.
+	if (body === undefined) return { changes: trackDescriptionDrift(entry, body), wrote: false };
+
+	const incoming = hashText(body);
+	let wrote = false;
+
+	// Before trackDescriptionDrift, not after: its first-sighting rule claims `descriptionHash` for the
+	// note as it stands, which is the right answer for a note that already carries the section and the
+	// wrong one for a note that never got it.
+	if (backfill && canWriteBody && entry.descriptionHash === undefined && !hasHeading(plugin, file, heading)) {
+		await appendDescription(plugin, file, heading, body);
+		entry.descriptionHash = incoming;
+		wrote = true;
+	}
+
+	const changes = trackDescriptionDrift(entry, body);
+
+	// Already what the note holds — either it always was, or the append above has just made it so.
+	if (entry.descriptionHash === incoming) return { changes, wrote };
+
+	// Drifted. Reviewing means stopping here: from now on the divergence *is* the record, and
+	// pendingDescriptionUpdates counts it.
+	if (reviewsUpdates(feed, 'description', plugin.settings)) return { changes, wrote };
+
+	// Deferred rather than dropped when something has already written to this note in this pass:
+	// replaceSection slices at offsets read from the metadata cache before that write, and the cache
+	// updates asynchronously. Both hashes stay divergent, so the next refresh applies it.
+	if (!canWriteBody || wrote) return { changes, wrote };
+
+	await replaceSection(plugin, file, heading, body);
+	entry.descriptionHash = incoming;
+	return { changes, wrote: true };
+}
+
+/** Appends a description section to a note that has none. Never used on a note that already carries
+ *  one — that's what the heading check above is for. */
+async function appendDescription(plugin: DownlinkPlugin, file: TFile, heading: string, body: string): Promise<void> {
+	await plugin.app.vault.process(file, (content) => {
+		const separator = content.length === 0 || content.endsWith('\n') ? '' : '\n';
+		return `${content}${separator}\n${headedSection(heading, body)}`;
+	});
 }
 
 /**
@@ -231,8 +322,17 @@ function trackedTypes(feed: DownlinkFeed): DownlinkContentType[] {
 	return feed.type === 'podcast' ? ['podcast-episode', 'podcast-show'] : ['youtube-video'];
 }
 
-/** Entries whose source description has moved on from what their note body holds. */
+/**
+ * Entries whose source description has moved on from what their note body holds.
+ *
+ * Nothing at all when this feed accepts description updates rather than reviewing them: there is no
+ * question left to put to the user, because the refresh that found the drift has already applied it.
+ * Anything still divergent under Accept is something a refresh couldn't reach — an item that has left
+ * the feed's window — and a button offering to go and fetch it would find exactly as little.
+ */
 export function pendingDescriptionUpdates(plugin: DownlinkPlugin, feed: DownlinkFeed): DownlinkManifestEntry[] {
+	if (!reviewsUpdates(feed, 'description', plugin.settings)) return [];
+
 	const types = trackedTypes(feed);
 	return plugin.manifestStore
 		.getByFeedUrl(feed.feedUrl)

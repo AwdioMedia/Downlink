@@ -70,6 +70,24 @@ export async function readSection(plugin: DownlinkPlugin, file: TFile, heading: 
 }
 
 /**
+ * Whether a note already carries this section's H1 — with or without a body under it.
+ *
+ * The question every backfill asks before appending: a section the user emptied or renamed away is
+ * still theirs, and a second copy of it underneath is worse than none. Distinct from `readSection`,
+ * which answers "is there text here" and returns undefined for an empty section.
+ *
+ * Read off the metadata cache rather than scanned for, because the cache's parse already knows what
+ * isn't a heading: a `#` inside frontmatter, inside a fenced code block (which the XML section *is*),
+ * or inside the raw HTML a podcast description arrives as.
+ */
+export function hasHeading(plugin: DownlinkPlugin, file: TFile, heading: string): boolean {
+	const headings = plugin.app.metadataCache.getFileCache(file)?.headings ?? [];
+	return headings.some(
+		(candidate) => candidate.level === 1 && candidate.heading.trim().toLowerCase() === heading.toLowerCase(),
+	);
+}
+
+/**
  * The `[start, end)` of a section's body: from the end of its own H1 to the start of the next H1, or
  * the end of the file. Undefined when the note carries no such heading.
  *
