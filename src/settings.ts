@@ -43,6 +43,21 @@ export interface DownlinkSettings {
 	 */
 	searchApplePodcasts: boolean;
 	/**
+	 * Whether adding a YouTube feed starts by searching YouTube for the channel by name.
+	 *
+	 * On by default, for the reason the Apple search above is: a channel ID is something a user would
+	 * have to go and find, where the channel's name is what they already have. Turning it off falls
+	 * back to the plain "Channel ID" field, which is also what anyone pasting an ID, a channel URL or
+	 * an @handle gets either way, since those skip the search.
+	 *
+	 * Refusable for one more reason than the Apple search, and it's the stronger one: `search.list`
+	 * costs 100 units of the user's own daily YouTube quota per search, where every other call
+	 * Downlink makes costs 1. That's why the field never searches on its own — see the `submit`
+	 * trigger in src/ui/feed-search.ts — and why someone rationing a quota gets a way to switch it
+	 * off outright. See src/feeds/youtube-api.ts.
+	 */
+	searchYouTube: boolean;
+	/**
 	 * How the dashboard's feeds list is sorted.
 	 *
 	 * Persisted, and deliberately not offered in this settings tab: it's set from the control on the
@@ -114,6 +129,7 @@ export const DEFAULT_SETTINGS: DownlinkSettings = {
 	refreshIntervalMinutes: 1440,
 	subfolderStructure: 'seasons',
 	searchApplePodcasts: true,
+	searchYouTube: true,
 	feedSort: 'name-asc',
 	youtubeApiKeySecretId: '',
 	youtubeDailyQuota: 10000,
@@ -294,6 +310,22 @@ export class DownlinkSettingTab extends PluginSettingTab {
 			.addToggle((toggle) =>
 				toggle.setValue(this.plugin.settings.searchApplePodcasts).onChange(async (value) => {
 					this.plugin.settings.searchApplePodcasts = value;
+					await this.plugin.saveSettings();
+				}),
+			);
+
+		new Setting(containerEl)
+			.setName('Search YouTube')
+			.setDesc(
+				'Find channels by name when adding a YouTube feed, using the API key linked above. ' +
+					'Searches never run as you type: each one spends 100 units of the day’s quota, where ' +
+					'every other call Downlink makes spends 1 — so a search happens when you press Enter ' +
+					'and not before. A channel ID, channel URL or @handle is added directly either way, ' +
+					'without searching.',
+			)
+			.addToggle((toggle) =>
+				toggle.setValue(this.plugin.settings.searchYouTube).onChange(async (value) => {
+					this.plugin.settings.searchYouTube = value;
 					await this.plugin.saveSettings();
 				}),
 			);

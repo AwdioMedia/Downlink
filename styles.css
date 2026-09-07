@@ -1781,9 +1781,25 @@ button.downlink-dashboard-tab {
 	flex: 1;
 }
 
-/* The Apple Podcasts search (see src/ui/podcast-search.ts). */
-.downlink-podcast-search-input {
+/* The feed search — Apple Podcasts and YouTube alike (see src/ui/feed-search.ts). */
+
+/* The field and, for a source that has to be asked, its search button. Takes the row it's in so the
+ * input still fills the dashboard's add-feed line the way it did before it gained a neighbour. */
+.downlink-feed-search-field {
+	display: flex;
+	flex: 1;
+	min-width: 0;
+	align-items: center;
+	gap: var(--size-4-1);
+}
+
+.downlink-feed-search-input {
 	width: 100%;
+}
+
+/* Flush against the field: a search button belongs to the box it searches, not to the row. */
+.downlink-feed-search-button {
+	flex: 0 0 auto;
 }
 
 /* The field is the dialog's subject, so it gets the dialog's width: stacked under its own label the
@@ -1802,20 +1818,20 @@ button.downlink-dashboard-tab {
 	flex: 1;
 }
 
-.downlink-podcast-search-status {
+.downlink-feed-search-status {
 	margin-top: var(--size-4-2);
 	color: var(--text-muted);
 	font-size: var(--font-ui-smaller);
 }
 
-.downlink-podcast-search-error {
+.downlink-feed-search-error {
 	color: var(--text-error);
 }
 
 /* Capped and scrolled rather than run down the page: the results are a step on the way to adding a
  * feed, and 25 rows of them would otherwise run the whole section off the screen. The network picker
  * sits above this list for the same reason — see renderAddFeedForm. */
-.downlink-podcast-results {
+.downlink-feed-results {
 	display: flex;
 	flex-direction: column;
 	gap: var(--size-2-1);
@@ -1824,7 +1840,7 @@ button.downlink-dashboard-tab {
 	margin-top: var(--size-2-2);
 }
 
-.downlink-podcast-result {
+.downlink-feed-result {
 	display: flex;
 	align-items: center;
 	gap: var(--size-4-2);
@@ -1841,23 +1857,23 @@ button.downlink-dashboard-tab {
 	height: auto;
 }
 
-.downlink-podcast-result:hover:not(:disabled) {
+.downlink-feed-result:hover:not(:disabled) {
 	background: var(--background-modifier-hover);
 }
 
-.downlink-podcast-result.is-selected {
+.downlink-feed-result.is-selected {
 	border-color: var(--interactive-accent);
 	background: var(--background-modifier-hover);
 }
 
 /* A show already in the vault is listed so the search can answer "you have this", but it isn't a
  * choice — muted rather than hidden, and the cursor says so before the click does. */
-.downlink-podcast-result.is-subscribed {
+.downlink-feed-result.is-subscribed {
 	opacity: 0.6;
 	cursor: default;
 }
 
-.downlink-podcast-result-art {
+.downlink-feed-result-art {
 	flex: 0 0 auto;
 	width: 48px;
 	height: 48px;
@@ -1866,7 +1882,13 @@ button.downlink-dashboard-tab {
 	background: var(--background-modifier-border);
 }
 
-.downlink-podcast-result-art img {
+/* A channel avatar is round everywhere YouTube draws it, and it's what says at a glance that this
+ * row is a channel rather than a show. */
+.downlink-feed-result-art.is-round {
+	border-radius: 50%;
+}
+
+.downlink-feed-result-art img {
 	width: 100%;
 	height: 100%;
 	object-fit: cover;
@@ -1875,30 +1897,30 @@ button.downlink-dashboard-tab {
 
 /* min-width: 0 is what lets the ellipsis below actually happen — a flex item's default min-width is
  * its content, so a long show title would widen the row instead of being truncated in it. */
-.downlink-podcast-result-info {
+.downlink-feed-result-info {
 	flex: 1;
 	min-width: 0;
 }
 
-.downlink-podcast-result-title,
-.downlink-podcast-result-author,
-.downlink-podcast-result-meta {
+.downlink-feed-result-title,
+.downlink-feed-result-subtitle,
+.downlink-feed-result-meta {
 	overflow: hidden;
 	text-overflow: ellipsis;
 	white-space: nowrap;
 }
 
-.downlink-podcast-result-title {
+.downlink-feed-result-title {
 	font-weight: var(--font-medium);
 	color: var(--text-normal);
 }
 
-.downlink-podcast-result-author {
+.downlink-feed-result-subtitle {
 	font-size: var(--font-ui-smaller);
 	color: var(--text-muted);
 }
 
-.downlink-podcast-result-meta {
+.downlink-feed-result-meta {
 	font-size: var(--font-ui-smaller);
 	color: var(--text-faint);
 }

@@ -1,0 +1,438 @@
+// The "which feed?" control, shared by both places a feed can be added (the dashboard's inline form
+// and the Add feed modal) so the two can't drift apart — the same arrangement, and for the same
+// reason, as the network picker beside it.
+//
+// Searching is the default way a feed is added: a feed URL is a thing a user has to go and find on a
+// website, and a YouTube channel ID is worse, while the show's or channel's name is what they
+// already know. The field still takes an identifier though — pasting a feed URL, a channel ID, a
+// channel URL or an @handle skips the search entirely and adds it directly, which is both the escape
+// hatch for a feed the directory doesn't list (private feeds, a client's unlisted show) and what
+// every existing habit expects to work. Users who'd rather not query an outside service at all turn
+// searching off in Settings → Downlink → Advanced, and the field goes back to being a URL box.
+//
+// It is shared across *sources* as well as surfaces: a FeedSearchSource says where results come from
+// and how the field behaves, and everything else here — the debounce, the stale-response guard, the
+// repaint indirection, the "already in your vault" row — is written once. Apple Podcasts and YouTube
+// are the two today; the Podcast Index on ROADMAP.md is a third descriptor and nothing else.
+//
+// State belongs to the caller, not to this module, exactly as the network picker's does: the
+// dashboard re-renders its whole view whenever plugin data changes — including from a background
+// refresh landing mid-search — so a term, its results and the row the user picked all have to be
+// able to come back as they were. One state per source, since results from one aren't results from
+// the other.
+
+import { setIcon } from 'obsidian';
+import DownlinkPlugin from '../main';
+import { addClearButton } from './clear-button';
+
+/**
+ * Idle time before a typed term is searched, for a `debounce` source.
+ *
+ * Long enough that an ordinary show name costs one request rather than one per keystroke — Apple
+ * rate-limits this endpoint per IP — and short enough that results feel like they answer the typing
+ * rather than a submit button. Enter searches immediately for anyone who'd rather not wait.
+ */
+const SEARCH_DEBOUNCE_MS = 500;
+
+/** Below this a term matches most of the directory, so it's not yet a search worth sending. */
+const MIN_TERM_LENGTH = 2;
+
+/** One row, flattened out of whatever the source's own result type is. Only `feedUrl` goes any
+ *  further than the picker; the rest is what the user reads to tell one row from another. */
+export interface FeedSearchResult {
+	/** Identity: stored on selection, tested against the feed registry, and handed to addFeed. */
+	feedUrl: string;
+	title: string;
+	/** The publisher, or the channel's @handle. Empty when the source has none. */
+	subtitle: string;
+	artworkUrl?: string;
+	/** The `·`-joined line under the title. "Already in your vault" is appended by the renderer. */
+	details: string[];
+	/** Channel avatars are round; podcast cover art is square. */
+	roundArtwork?: boolean;
+}
+
+/** Where results come from, and how the field asking for them behaves. */
+export interface FeedSearchSource {
+	/** Named in the status line: "Searching YouTube…". */
+	name: string;
+	/** What a row *is*, plural: "No channels found for …". */
+	itemPlural: string;
+	placeholder: string;
+	/**
+	 * When a search fires. `debounce` searches on its own an idle moment after typing; `submit` only
+	 * on Enter or the search button.
+	 *
+	 * `submit` exists for a source where a search is expensive enough that spending one has to be the
+	 * user's decision: YouTube's search.list costs 100 quota units against a daily grant of 10,000,
+	 * where Apple's costs nothing but politeness.
+	 */
+	trigger: 'debounce' | 'submit';
+	/** Shown by a `submit` source while a typed term sits unsearched — the affordance, and the price. */
+	submitPrompt?: string;
+	minTermLength?: number;
+	/**
+	 * A term that's already an answer — a pasted feed URL, a channel ID, an @handle. Returns what
+	 * addFeed should be given as its rawFeedUrl, so no search is run at all.
+	 */
+	direct(term: string): string | undefined;
+	/** What the field says when `direct` matched, so a paste that stopped showing results doesn't
+	 *  read as a search that broke. */
+	directNotice: string;
+	/** Why this can't be submitted yet: nothing typed, and something typed but nothing picked. */
+	emptyError: string;
+	unselectedError: string;
+	search(term: string): Promise<FeedSearchResult[]>;
+}
+
+export interface FeedSearchState {
+	/** Exactly what the user typed: a search term, or an identifier they pasted. */
+	term: string;
+	results: FeedSearchResult[];
+	/** The term `results` answers, so a re-render repaints them instead of re-running the search. */
+	resultsTerm: string;
+	status: 'idle' | 'searching' | 'done' | 'error';
+	error: string;
+	/** Feed URL of the picked row, or '' — the row itself is looked up in `results` when painting. */
+	selectedFeedUrl: string;
+	/**
+	 * Incremented per search so a slow response can be recognized as stale and dropped. Two searches
+	 * are in flight whenever a user keeps typing through the first one, and they can land in either
+	 * order.
+	 */
+	queryId: number;
+	/** Pending debounce timer, cleared whenever the term changes or the control is rebuilt. */
+	timer?: number;
+	/**
+	 * Repaints whatever is on screen *now*, set by the live render.
+	 *
+	 * A search started before a re-render finishes after it, holding element references that have
+	 * since been detached. Going through the state to find the current painter is what lets that
+	 * response still show up, instead of leaving the visible control stuck on "Searching…".
+	 */
+	paint?: () => void;
+}
+
+/** Where the two halves of the control are drawn. They're separate because the dashboard puts the
+ *  field in a row beside the feed-type dropdown and the Add button, and the results underneath at
+ *  full width; the modal passes one element for both and gets them stacked. */
+export interface FeedSearchHosts {
+	inputEl: HTMLElement;
+	resultsEl: HTMLElement;
+}
+
+export function createFeedSearchState(): FeedSearchState {
+	return { term: '', results: [], resultsTerm: '', status: 'idle', error: '', selectedFeedUrl: '', queryId: 0 };
+}
+
+/**
+ * Takes the control off screen without forgetting anything, for a caller switching to a field that
+ * isn't this one — the feed type flipping from podcast to YouTube, say.
+ *
+ * The pending debounce goes, so a term the user has already navigated away from doesn't cost a
+ * request, and the painter goes with it, since what it paints has just been detached. The term and
+ * its results stay, so flipping the feed type back brings that search back as it was.
+ */
+export function suspendFeedSearch(state: FeedSearchState): void {
+	window.clearTimeout(state.timer);
+	state.timer = undefined;
+	state.paint = undefined;
+}
+
+/**
+ * Empties the control back to where it started: for a caller whose form has just been submitted, and
+ * for the field's own clear button.
+ *
+ * Reset in place rather than replaced so the caller's field keeps pointing at the state its render
+ * is painting, and the pending debounce goes with it — a timer left running would search for a show
+ * that has already been added.
+ *
+ * It clears the *state*, not the DOM. The input's value is set from the term when the field is built,
+ * so a caller resetting after a submit has to re-render to see it — which is what the dashboard does
+ * rather than waiting for the re-render a data change happens to bring.
+ */
+export function resetFeedSearch(state: FeedSearchState): void {
+	window.clearTimeout(state.timer);
+	// Bumped rather than reset: a request already in flight has to still recognize itself as stale.
+	Object.assign(state, createFeedSearchState(), { queryId: state.queryId + 1, paint: state.paint });
+}
+
+/** What to hand addFeed: a pasted identifier wins, otherwise whichever result was picked. '' when
+ *  there's nothing to add yet — see feedSearchError for what to tell the user about that. */
+export function feedSearchValue(state: FeedSearchState, source: FeedSearchSource): string {
+	return source.direct(state.term) ?? state.selectedFeedUrl;
+}
+
+/** Why this can't be submitted yet, or undefined when it's fine. */
+export function feedSearchError(state: FeedSearchState, source: FeedSearchSource): string | undefined {
+	if (feedSearchValue(state, source)) return undefined;
+	if (!state.term.trim()) return source.emptyError;
+	return source.unselectedError;
+}
+
+export interface FeedSearchOptions {
+	/**
+	 * Called whenever what's addable may have changed: a term typed, a search landing, a row picked
+	 * or unpicked, the field cleared.
+	 *
+	 * All of those already go through the repaint, so this is the one place a caller can hang off
+	 * rather than re-deriving when a selection happens. It's what both add-feed surfaces gray their
+	 * Add button from — nothing is passed, because the state is the caller's to read back.
+	 */
+	onChange?: () => void;
+}
+
+/** Renders into `hosts`, which it takes over. Results and status repaint in place as searches land;
+ *  the field itself is built once per call, so a search finishing never interrupts typing. */
+export function renderFeedSearch(
+	plugin: DownlinkPlugin,
+	hosts: FeedSearchHosts,
+	state: FeedSearchState,
+	source: FeedSearchSource,
+	options: FeedSearchOptions = {},
+): void {
+	// A timer from a previous render would fire holding detached elements. The term it was going to
+	// search is still in state, so it gets rescheduled below if it's still unanswered.
+	window.clearTimeout(state.timer);
+	state.timer = undefined;
+
+	hosts.inputEl.empty();
+	hosts.resultsEl.empty();
+
+	// A row rather than the bare input, because a submit-trigger source puts its search button beside
+	// the field. Built either way so the two sources lay out identically.
+	const fieldEl = hosts.inputEl.createDiv({ cls: 'downlink-feed-search-field' });
+
+	const input = fieldEl.createEl('input', {
+		cls: 'downlink-feed-search-input',
+		attr: {
+			type: 'search',
+			placeholder: source.placeholder,
+			// The field is the whole search UI; a browser's own history dropdown over the results
+			// list is one suggestion popup too many.
+			autocomplete: 'off',
+			spellcheck: 'false',
+		},
+	});
+	input.value = state.term;
+
+	// Drawn only where a search has to be asked for. An affordance nobody can see is one nobody
+	// finds, and "press Enter" alone leaves a field that looks like it simply stopped searching.
+	let searchButton: HTMLButtonElement | undefined;
+	if (source.trigger === 'submit') {
+		searchButton = fieldEl.createEl('button', {
+			cls: 'clickable-icon downlink-feed-search-button',
+			attr: { type: 'button', 'aria-label': `Search ${source.name}` },
+		});
+		setIcon(searchButton, 'search');
+		searchButton.addEventListener('click', () => scheduleSearch(0));
+	}
+
+	const statusEl = hosts.resultsEl.createDiv({ cls: 'downlink-feed-search-status' });
+	const listEl = hosts.resultsEl.createDiv({ cls: 'downlink-feed-results' });
+
+	const paintResults = () => {
+		statusEl.empty();
+		statusEl.removeClass('downlink-feed-search-error');
+		listEl.empty();
+
+		if (searchButton) {
+			searchButton.disabled =
+				state.status === 'searching' || !searchable(state.term, source) || alreadyAnswered(state, source);
+		}
+
+		if (source.direct(state.term)) {
+			// Nothing to search: the user has already answered the question the search asks. Said out
+			// loud so a paste that stopped showing results doesn't read as a search that broke.
+			statusEl.setText(source.directNotice);
+			return;
+		}
+
+		if (state.status === 'searching') {
+			statusEl.setText(`Searching ${source.name}…`);
+			return;
+		}
+
+		if (state.status === 'error') {
+			statusEl.addClass('downlink-feed-search-error');
+			statusEl.setText(state.error);
+			return;
+		}
+
+		if (state.status === 'done' && state.results.length === 0) {
+			statusEl.setText(`No ${source.itemPlural} found for "${state.resultsTerm}".`);
+			return;
+		}
+
+		if (state.results.length === 0) {
+			// A submit source never searches on its own, so a typed term sits here until it's asked
+			// for. Saying so — and saying what it costs — is the whole of the affordance.
+			if (source.submitPrompt && searchable(state.term, source)) statusEl.setText(source.submitPrompt);
+			return;
+		}
+
+		const count = state.results.length;
+		statusEl.setText(`${count} result${count === 1 ? '' : 's'} — select one to add.`);
+		for (const result of state.results) renderResult(plugin, listEl, state, result, paint);
+	};
+
+	// Repainting and telling the caller are one step, so there's no way for what's on screen to change
+	// without the Add button above it hearing about it.
+	const paint = () => {
+		paintResults();
+		options.onChange?.();
+	};
+
+	state.paint = paint;
+
+	function scheduleSearch(delay: number): void {
+		window.clearTimeout(state.timer);
+		state.timer = window.setTimeout(() => void runSearch(state, source), delay);
+	}
+
+	input.addEventListener('input', () => {
+		state.term = input.value;
+		// The picked row answered a term that's no longer on screen; keeping it would let the Add
+		// button quietly add a feed the results no longer show.
+		state.selectedFeedUrl = '';
+		state.status = 'idle';
+		paint();
+		// A submit source waits to be asked. Typing is not asking, and at 100 units a keystroke it
+		// had better not be.
+		if (source.trigger === 'debounce') scheduleSearch(SEARCH_DEBOUNCE_MS);
+	});
+
+	// Emptying the field empties the search behind it, which is the same emptying the caller does once
+	// a feed has been added: the pending debounce dropped and the query id bumped, so a search already
+	// in flight recognizes itself as stale instead of landing in a field that was just cleared.
+	addClearButton(input, {
+		label: 'Clear search',
+		onClear: () => {
+			resetFeedSearch(state);
+			paint();
+		},
+	});
+
+	input.addEventListener('keydown', (event) => {
+		if (event.key !== 'Enter') return;
+		// Enter in a search box means "search now", not "submit the form" — the form's own action
+		// (adding the feed) needs a result picked first, and there may not be one yet.
+		event.preventDefault();
+		scheduleSearch(0);
+	});
+
+	paint();
+
+	// Catches up a control rebuilt mid-search, or one whose debounce was cleared above: state says
+	// the term hasn't been answered yet, so it still needs to be.
+	//
+	// Never for a submit source. The dashboard rebuilds this control on every plugin data change,
+	// including from a background refresh landing while the user is still typing — re-arming there
+	// would spend a search the user never asked for, once per re-render, for as long as an unanswered
+	// term sat in the field.
+	if (source.trigger === 'debounce' && searchable(state.term, source) && state.resultsTerm !== state.term.trim()) {
+		scheduleSearch(SEARCH_DEBOUNCE_MS);
+	}
+}
+
+function searchable(term: string, source: FeedSearchSource): boolean {
+	const trimmed = term.trim();
+	return trimmed.length >= (source.minTermLength ?? MIN_TERM_LENGTH) && source.direct(trimmed) === undefined;
+}
+
+/**
+ * Whether this term has already been answered, so asking again would buy nothing.
+ *
+ * Only a `submit` source cares: at 100 quota units a search, a double-tapped Enter must not cost
+ * 200, and a search button left live over results that already answer the term in the field is an
+ * invitation to spend that. A search that *failed* is always retryable — that's the one case where
+ * asking the same question again is the whole point — and typing anything resets the status to
+ * `idle`, which releases this on its own.
+ */
+function alreadyAnswered(state: FeedSearchState, source: FeedSearchSource): boolean {
+	return source.trigger === 'submit' && state.status === 'done' && state.resultsTerm === state.term.trim();
+}
+
+async function runSearch(state: FeedSearchState, source: FeedSearchSource): Promise<void> {
+	const term = state.term.trim();
+	if (!searchable(term, source)) {
+		state.status = 'idle';
+		state.results = [];
+		state.resultsTerm = '';
+		state.paint?.();
+		return;
+	}
+
+	// Enter reaches here past a disabled button, so the guard has to live on this side of it too.
+	if (alreadyAnswered(state, source)) return;
+
+	const queryId = ++state.queryId;
+	state.status = 'searching';
+	state.paint?.();
+
+	try {
+		const results = await source.search(term);
+		if (queryId !== state.queryId) return;
+		state.results = results;
+		state.resultsTerm = term;
+		state.status = 'done';
+		// A picked row survives a re-search only if it's still one of the answers.
+		if (!results.some((result) => result.feedUrl === state.selectedFeedUrl)) state.selectedFeedUrl = '';
+	} catch (error) {
+		if (queryId !== state.queryId) return;
+		state.results = [];
+		state.resultsTerm = term;
+		state.status = 'error';
+		state.error = error instanceof Error ? error.message : String(error);
+	}
+
+	state.paint?.();
+}
+
+/**
+ * One result row: artwork, title, publisher or handle, and a line of what the source knows about it.
+ *
+ * A feed already in the vault is shown but not selectable — addFeed would refuse it anyway, and a
+ * row that looks addable until it's clicked is worse than one that says why it isn't. It's still
+ * listed rather than filtered out, because "you already have this" is the actual answer to someone
+ * searching for a show they subscribed to months ago.
+ */
+function renderResult(
+	plugin: DownlinkPlugin,
+	listEl: HTMLElement,
+	state: FeedSearchState,
+	result: FeedSearchResult,
+	paint: () => void,
+): void {
+	const subscribed = plugin.feedRegistry.getByFeedUrl(result.feedUrl) !== undefined;
+	const selected = state.selectedFeedUrl === result.feedUrl;
+
+	// A button rather than a clickable div: it's a control, and this way the keyboard reaches it
+	// without a hand-rolled tabindex/Enter/Space of its own.
+	const row = listEl.createEl('button', {
+		cls: 'downlink-feed-result',
+		attr: { type: 'button', 'aria-pressed': String(selected) },
+	});
+	row.toggleClass('is-selected', selected);
+	row.toggleClass('is-subscribed', subscribed);
+	row.disabled = subscribed;
+
+	const artEl = row.createDiv({ cls: 'downlink-feed-result-art' });
+	artEl.toggleClass('is-round', result.roundArtwork === true);
+	if (result.artworkUrl) {
+		artEl.createEl('img', { attr: { src: result.artworkUrl, alt: '', loading: 'lazy' } });
+	}
+
+	const info = row.createDiv({ cls: 'downlink-feed-result-info' });
+	info.createDiv({ cls: 'downlink-feed-result-title', text: result.title });
+	if (result.subtitle) info.createDiv({ cls: 'downlink-feed-result-subtitle', text: result.subtitle });
+
+	const details = [...result.details];
+	if (subscribed) details.push('Already in your vault');
+	if (details.length > 0) info.createDiv({ cls: 'downlink-feed-result-meta', text: details.join(' · ') });
+
+	row.addEventListener('click', () => {
+		state.selectedFeedUrl = selected ? '' : result.feedUrl;
+		paint();
+	});
+}

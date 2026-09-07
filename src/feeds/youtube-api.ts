@@ -34,6 +34,22 @@ const VIDEO_BATCH_SIZE = 50;
 /** Runaway guard on paginated walks — see listAllPages. */
 const PAGE_LIMIT = 200;
 
+/**
+ * What one `search.list` call costs — the single endpoint here that isn't 1 unit, and 100× the
+ * price of every other call Downlink makes.
+ *
+ * It buys the one thing no other endpoint offers: finding a channel by its *name*, which is what a
+ * user has, rather than by an ID they'd have to go and look up. But against Google's default grant
+ * of 10,000 units a day that's a hundred searches, so it is never fired on a keystroke — see the
+ * `submit` trigger in src/ui/feed-search.ts, which is what keeps this deliberate.
+ */
+const SEARCH_UNITS = 100;
+
+/** Channels asked for per search. The cost is per call whatever this is, so a smaller page saves
+ *  nothing; 25 is what the picker shows before a name that isn't in the results was never going to
+ *  be, which is also why apple-podcasts.ts settled on the same number. */
+const SEARCH_RESULT_LIMIT = 25;
+
 export class YouTubeApiError extends Error {
 	constructor(message: string, readonly kind: YouTubeApiErrorKind = 'unknown') {
 		super(message);
@@ -84,6 +100,17 @@ interface ApiChannelItem {
 			/** Base URL with no size suffix — see BANNER_WIDTH. Absent for channels with no banner. */
 			bannerExternalUrl?: string;
 		};
+	};
+}
+
+/** Shape of the subset of search.list we read. Unlike every other endpoint here, the id is an
+ *  object rather than a string — a search can return videos and playlists too, so which kind of id
+ *  came back is part of the answer. */
+interface ApiSearchItem {
+	id?: { channelId?: string };
+	snippet?: {
+		title?: string;
+		thumbnails?: Record<string, { url?: string } | undefined>;
 	};
 }
 
@@ -402,6 +429,80 @@ export async function fetchPlaylistVideoIds(apiKey: string, playlistId: string):
 		.filter((videoId): videoId is string => typeof videoId === 'string');
 }
 
+/** What Downlink reads out of a channel search. Everything but `channelId` is for the user's eyes —
+ *  the ID is what becomes a feed URL, and nothing here is ever written into a note. */
+export interface YouTubeChannelResult {
+	channelId: string;
+	title: string;
+	/** "@handle", or '' when the enrichment call below didn't answer for this channel. */
+	handle: string;
+	avatarUrl?: string;
+	subscriberCount?: number;
+	videoCount?: number;
+}
+
+/**
+ * Searches YouTube for channels by name — how a user finds a channel to add, rather than by knowing
+ * its UC... ID or having its URL to hand.
+ *
+ * Two calls, 101 units. `search.list` is the expensive one (SEARCH_UNITS) and answers the actual
+ * question; `channels.list` then costs a single unit for the handle and the subscriber/video counts,
+ * which `search.list` doesn't return and which are the only things telling two channels with nearly
+ * the same name apart. That second call is allowed to fail without taking the search with it: the
+ * rows are still addable without it, and listPage has already reported the failure to the health
+ * tile either way.
+ *
+ * Nothing YouTube says here goes any further than the picker. Once a channel is chosen, addFeed
+ * fetches its Atom feed and its channel metadata exactly as it does for a pasted channel ID.
+ */
+export async function searchYouTubeChannels(apiKey: string, term: string): Promise<YouTubeChannelResult[]> {
+	const query = term.trim();
+	if (!query) return [];
+
+	const items = await listResource<ApiSearchItem>(
+		apiKey,
+		'search',
+		['snippet'],
+		{ type: 'channel', q: query, maxResults: String(SEARCH_RESULT_LIMIT) },
+		SEARCH_UNITS,
+	);
+
+	const results: YouTubeChannelResult[] = [];
+	const seen = new Set<string>();
+	for (const item of items) {
+		const channelId = item.id?.channelId;
+		const title = item.snippet?.title?.trim();
+		// A row exists to be addable, so one with no channel ID is a dead end the user can't see
+		// coming. Duplicates would read as two different channels with the same name.
+		if (!channelId || !title || seen.has(channelId)) continue;
+		seen.add(channelId);
+		results.push({ channelId, title, handle: '', avatarUrl: pickThumbnail(item.snippet?.thumbnails) });
+	}
+
+	if (results.length === 0) return results;
+
+	try {
+		const details = await listChannels(apiKey, ['snippet', 'statistics'], {
+			id: results.map((result) => result.channelId).join(','),
+		});
+		const byId = new Map(details.map((item) => [item.id, item] as const));
+		for (const result of results) {
+			const { snippet, statistics } = byId.get(result.channelId) ?? {};
+			result.handle = snippet?.customUrl ?? '';
+			// A channel hiding its count still reports "0", so the flag has to suppress the number
+			// rather than let a wrong zero onto the row — same rule as the channel note's.
+			result.subscriberCount =
+				statistics?.hiddenSubscriberCount === true ? undefined : parseCount(statistics?.subscriberCount);
+			result.videoCount = parseCount(statistics?.videoCount);
+		}
+	} catch {
+		// The search succeeded; a row without a handle and a count is worse than one with them and
+		// far better than no results at all.
+	}
+
+	return results;
+}
+
 /**
  * Resolves a channel handle ("@name") or a legacy username to its UC... channel ID. Returns
  * undefined when YouTube knows of no such channel, so callers can fall back to another strategy
@@ -456,15 +557,23 @@ async function listResource<T>(
 	resource: string,
 	parts: string[],
 	selector: Record<string, string>,
+	units?: number,
 ): Promise<T[]> {
-	return (await listPage<T>(apiKey, resource, parts, selector)).items;
+	return (await listPage<T>(apiKey, resource, parts, selector, units)).items;
 }
 
+/**
+ * `units` is what this call costs the daily quota, and it defaults to 1 because that's what every
+ * ingestion endpoint charges whatever parts are asked for. Only `search.list` differs, at 100 — see
+ * SEARCH_UNITS. Passing the cost in rather than deriving it from `resource` keeps this the one place
+ * that reports, and keeps a new endpoint's price something its caller has to state out loud.
+ */
 async function listPage<T>(
 	apiKey: string,
 	resource: string,
 	parts: string[],
 	selector: Record<string, string>,
+	units = 1,
 ): Promise<{ items: T[]; nextPageToken?: string }> {
 	const params = new URLSearchParams({ part: parts.join(','), ...selector, key: apiKey });
 
@@ -490,8 +599,7 @@ async function listPage<T>(
 		throw new YouTubeApiError(message, kind);
 	}
 
-	// Every endpoint this client uses costs one unit per call, whatever parts were requested.
-	reporter?.call(1);
+	reporter?.call(units);
 
 	const items = body?.items;
 	const nextPageToken = body?.nextPageToken;

@@ -180,10 +180,13 @@ Podcasting 2.0 tags Downlink already parses (funding, locked, GUID, alternate en
 could say what a show actually supports before it's added. Users supply their own API key, stored in
 Obsidian's keychain exactly as the YouTube key is (never in `data.json`).
 
-The picker is already shaped for it: `PodcastSearchState` holds results as a source-agnostic list of
-`{feedUrl, title, author, artwork…}`, so a second backend is a different `searchApplePodcasts` and a
-rule for which one to ask — not a second control. Whatever the source, only the feed URL survives the
-pick: notes are built from the publisher's own XML, never from what a directory says about a show.
+The picker is already shaped for it, and now proven across two sources: `src/ui/feed-search.ts` takes
+a `FeedSearchSource` describing where results come from, what the field says, and when it searches,
+and flattens whatever the backend returns into `{feedUrl, title, subtitle, artwork, details}`. Apple
+and YouTube are the two descriptors today (`src/ui/feed-search-sources.ts`); a third is a `search`
+function and a rule in `activeFeedSearchSource` for which one to ask — not a second control.
+Whatever the source, only the feed URL survives the pick: notes are built from the publisher's own
+XML, never from what a directory says about a show.
 
 ### Created dates on mobile
 

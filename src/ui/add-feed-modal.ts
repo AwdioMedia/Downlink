@@ -5,14 +5,19 @@ import { createNetworkPickerState, networkChoice, networkChoiceError, renderNetw
 import { createSubfolderPickerState, renderSubfolderPicker, subfolderChoice } from './subfolder-picker';
 import { promptSeasonlessStructure } from './seasonless-feed-modal';
 import {
-	createPodcastSearchState,
-	podcastSearchError,
-	podcastSearchFeedUrl,
-	renderPodcastSearch,
-	suspendPodcastSearch,
-} from './podcast-search';
+	FeedSearchSource,
+	FeedSearchState,
+	createFeedSearchState,
+	feedSearchError,
+	feedSearchValue,
+	renderFeedSearch,
+	suspendFeedSearch,
+} from './feed-search';
+import { activeFeedSearchSource } from './feed-search-sources';
 import { DownlinkFeedType } from '../types';
 
+/** The plain field, for a feed type whose search is off — or, for YouTube, has no key to search
+ *  with. "Channel ID" stays the truth there, since searching isn't on offer to explain. */
 const FEED_URL_PLACEHOLDERS: Record<DownlinkFeedType, string> = {
 	podcast: 'https://example.com/feed.xml',
 	youtube: 'Channel ID',
@@ -27,7 +32,12 @@ export class AddFeedModal extends Modal {
 	private subfolderSetting?: Setting;
 	private submitButton?: ButtonComponent;
 	private readonly networkState = createNetworkPickerState();
-	private readonly searchState = createPodcastSearchState();
+	/** One per feed type, not one shared: results from one source aren't results from the other, so
+	 *  flipping the type and back has to bring each field's own search back as it was left. */
+	private readonly searchStates: Record<DownlinkFeedType, FeedSearchState> = {
+		podcast: createFeedSearchState(),
+		youtube: createFeedSearchState(),
+	};
 	private readonly subfolderState = createSubfolderPickerState();
 
 	constructor(app: App, private readonly plugin: DownlinkPlugin) {
@@ -38,8 +48,8 @@ export class AddFeedModal extends Modal {
 		const { contentEl } = this;
 		contentEl.createEl('h2', { text: 'Add new feed' });
 
-		// Its own container, rebuilt when the feed type changes: a podcast is found by searching for
-		// it, while a YouTube channel is identified by an ID or URL the user already has in hand.
+		// Its own container, rebuilt when the feed type changes: each feed type is searched in a
+		// different place, and one of them may not be searchable at all.
 		this.sourceSetting = new Setting(contentEl).setClass('downlink-source-setting');
 		// Outside the Setting's control column so results get the dialog's full width — a row of
 		// cover art and two lines of text doesn't fit in the narrow right-hand column.
@@ -96,14 +106,16 @@ export class AddFeedModal extends Modal {
 
 	onClose(): void {
 		// A debounce still pending when the dialog goes would search on behalf of a form that no
-		// longer exists, and repaint elements that have just been emptied.
-		suspendPodcastSearch(this.searchState);
+		// longer exists, and repaint elements that have just been emptied. Both, since either could
+		// have been the field on screen.
+		for (const state of Object.values(this.searchStates)) suspendFeedSearch(state);
 		this.contentEl.empty();
 	}
 
 	/**
-	 * The "what am I adding?" row: an Apple Podcasts search for podcasts, a plain URL/ID field
-	 * otherwise — for YouTube, and for a user who has turned searching off.
+	 * The "what am I adding?" row: a search where this feed type has one, a plain URL/ID field
+	 * otherwise — for a user who has turned that search off, or a YouTube feed with no key to
+	 * search with.
 	 */
 	private renderSourceSetting(): void {
 		const setting = this.sourceSetting;
@@ -113,18 +125,24 @@ export class AddFeedModal extends Modal {
 		setting.controlEl.empty();
 		resultsEl.empty();
 
-		if (this.isSearching()) {
+		// Whichever field isn't on screen keeps its term and results, but must not keep a timer.
+		for (const state of Object.values(this.searchStates)) suspendFeedSearch(state);
+
+		const source = this.searchSource();
+		if (source) {
 			// No description: the field's own placeholder already says both of the things one would.
-			setting.setName('Podcast').setDesc('');
-			renderPodcastSearch(this.plugin, { inputEl: setting.controlEl, resultsEl }, this.searchState, {
-				onChange: () => this.syncSubmitState(),
-			});
+			setting.setName(this.type === 'podcast' ? 'Podcast' : 'YouTube channel').setDesc('');
+			renderFeedSearch(
+				this.plugin,
+				{ inputEl: setting.controlEl, resultsEl },
+				this.searchStates[this.type],
+				source,
+				{ onChange: () => this.syncSubmitState() },
+			);
 			this.syncSubmitState();
 			return;
 		}
 
-		// Anything the search had scheduled belongs to a field that's no longer on screen.
-		suspendPodcastSearch(this.searchState);
 		setting.setName('Feed URL').setDesc('');
 		// A raw input rather than Setting.addText: this row is rebuilt every time the feed type
 		// changes, and addText would stack a component per rebuild behind the emptied control.
@@ -134,19 +152,23 @@ export class AddFeedModal extends Modal {
 		input.value = this.feedUrl;
 		input.addEventListener('input', () => {
 			this.feedUrl = input.value;
+			this.syncSubmitState();
 		});
 		this.syncSubmitState();
 	}
 
 	/**
-	 * Grays the Add button, while searching, until a row has been picked (or a URL pasted) — the
-	 * dashboard's form does the same off the same hook, so the two surfaces can't drift.
+	 * Grays the Add button until there is actually something to add — the dashboard's form does the
+	 * same off the same hook, so the two surfaces can't drift.
 	 *
-	 * The URL field is deliberately left alone: an empty box is visibly empty, where "nothing
-	 * selected" among a list of covers is not.
+	 * The button is the only thing here that does anything, and one that looks live against a list
+	 * nobody has chosen from invites a click whose entire answer is a Notice saying to go back and
+	 * choose. An empty plain field is the same story with less to look at.
 	 */
 	private syncSubmitState(): void {
-		this.submitButton?.setDisabled(this.isSearching() && !podcastSearchFeedUrl(this.searchState));
+		const source = this.searchSource();
+		const addable = source ? feedSearchValue(this.searchStates[this.type], source) : this.feedUrl.trim();
+		this.submitButton?.setDisabled(!addable);
 	}
 
 	/** Shown for podcasts only, and rebuilt whenever the feed type changes. */
@@ -173,21 +195,21 @@ export class AddFeedModal extends Modal {
 		renderSubfolderPicker(this.plugin, setting.controlEl, this.subfolderState, { showLabel: false });
 	}
 
-	private isSearching(): boolean {
-		return this.type === 'podcast' && this.plugin.settings.searchApplePodcasts;
+	private searchSource(): FeedSearchSource | undefined {
+		return activeFeedSearchSource(this.plugin, this.type);
 	}
 
 	private async submit(): Promise<void> {
-		const searching = this.isSearching();
-		if (searching) {
-			const searchError = podcastSearchError(this.searchState);
+		const source = this.searchSource();
+		if (source) {
+			const searchError = feedSearchError(this.searchStates[this.type], source);
 			if (searchError) {
 				new Notice(`Downlink: ${searchError}`);
 				return;
 			}
 		}
 
-		const feedUrl = searching ? podcastSearchFeedUrl(this.searchState) : this.feedUrl.trim();
+		const feedUrl = source ? feedSearchValue(this.searchStates[this.type], source) : this.feedUrl.trim();
 		if (!feedUrl) {
 			new Notice('Downlink: enter a feed URL.');
 			return;

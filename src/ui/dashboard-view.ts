@@ -23,13 +23,16 @@ import {
 } from './subfolder-picker';
 import { promptSeasonlessStructure } from './seasonless-feed-modal';
 import {
-	createPodcastSearchState,
-	podcastSearchError,
-	podcastSearchFeedUrl,
-	renderPodcastSearch,
-	resetPodcastSearch,
-	suspendPodcastSearch,
-} from './podcast-search';
+	FeedSearchSource,
+	FeedSearchState,
+	createFeedSearchState,
+	feedSearchError,
+	feedSearchValue,
+	renderFeedSearch,
+	resetFeedSearch,
+	suspendFeedSearch,
+} from './feed-search';
+import { activeFeedSearchSource } from './feed-search-sources';
 import { FEED_ICONS } from './file-explorer';
 import { openPluginSettings } from './plugin-settings';
 import { DownlinkFeed, DownlinkFeedSort, DownlinkFeedType } from '../types';
@@ -52,6 +55,8 @@ const YOUTUBE_ERROR_STATUS: Record<YouTubeApiErrorKind, string> = {
 	unknown: 'Failing',
 };
 
+/** The plain field, for a feed type whose search is off — or, for YouTube, has no key to search
+ *  with. "Channel ID" stays the truth there, since searching isn't on offer to explain. */
 const FEED_URL_PLACEHOLDERS: Record<DownlinkFeedType, string> = {
 	podcast: 'https://example.com/feed.xml',
 	youtube: 'Channel ID',
@@ -91,8 +96,16 @@ export class DownlinkDashboardView extends ItemView {
 	private newFeedType: DownlinkFeedType = 'podcast';
 	/** Survives the re-render a background refresh causes, like newFeedUrl above. */
 	private readonly networkState = createNetworkPickerState();
-	/** Likewise: a term, its results and the picked show all come back as the user left them. */
-	private readonly searchState = createPodcastSearchState();
+	/**
+	 * Likewise: a term, its results and the picked row all come back as the user left them.
+	 *
+	 * One per feed type rather than one shared, since results from one source aren't results from the
+	 * other — flipping the type and back brings each field's own search back as it was.
+	 */
+	private readonly searchStates: Record<DownlinkFeedType, FeedSearchState> = {
+		podcast: createFeedSearchState(),
+		youtube: createFeedSearchState(),
+	};
 	/** Likewise again — a chosen subfolder structure survives a background refresh mid-add. */
 	private readonly subfolderState = createSubfolderPickerState();
 	/** Which feeds the list is showing. On the view rather than in settings — see the tab renderer. */
@@ -125,7 +138,7 @@ export class DownlinkDashboardView extends ItemView {
 
 	async onClose(): Promise<void> {
 		// Same reason as the Add feed modal's: a pending search belongs to a form that's now gone.
-		suspendPodcastSearch(this.searchState);
+		for (const state of Object.values(this.searchStates)) suspendFeedSearch(state);
 	}
 
 	private render(): void {
@@ -275,13 +288,15 @@ export class DownlinkDashboardView extends ItemView {
 		const submitButton = form.createEl('button', { text: 'Add feed', cls: 'mod-cta' });
 		submitButton.addEventListener('click', () => void this.submitAddFeed());
 
-		// Grayed while searching until a row has actually been picked (or a URL pasted). The button is
-		// the only thing in the row that does anything, and one that looks live against a list nobody
-		// has chosen from invites a click whose entire answer is a Notice saying to go back and
-		// choose. The URL box is deliberately left alone: an empty field is visibly empty, where "no
-		// selection" among 25 covers isn't.
+		// Grayed until there is actually something to add: a row picked, or an identifier typed. The
+		// button is the only thing in the row that does anything, and one that looks live against a
+		// list nobody has chosen from invites a click whose entire answer is a Notice saying to go
+		// back and choose. An empty plain field is the same story with less to look at.
 		const syncSubmitState = () => {
-			submitButton.disabled = this.isSearching() && !podcastSearchFeedUrl(this.searchState);
+			const source = this.searchSource();
+			submitButton.disabled = !(source
+				? feedSearchValue(this.searchStates[this.newFeedType], source)
+				: this.newFeedUrl.trim());
 		};
 
 		// Below the row rather than in it: the picker grows as it's used, and a control that changes
@@ -313,49 +328,59 @@ export class DownlinkDashboardView extends ItemView {
 			sourceEl.empty();
 			resultsRow.empty();
 
-			if (this.isSearching()) {
-				renderPodcastSearch(this.plugin, { inputEl: sourceEl, resultsEl: resultsRow }, this.searchState, {
-					onChange: syncSubmitState,
-				});
+			// Anything either search had scheduled belongs to a field that's no longer on screen. The
+			// one about to be rendered re-arms itself if it still needs to.
+			for (const state of Object.values(this.searchStates)) suspendFeedSearch(state);
+
+			const source = this.searchSource();
+			if (source) {
+				renderFeedSearch(
+					this.plugin,
+					{ inputEl: sourceEl, resultsEl: resultsRow },
+					this.searchStates[this.newFeedType],
+					source,
+					{ onChange: syncSubmitState },
+				);
 				syncSubmitState();
 				return;
 			}
 
-			// Anything the search had scheduled belongs to a field that's no longer on screen.
-			suspendPodcastSearch(this.searchState);
 			const urlInput = sourceEl.createEl('input', {
 				attr: { type: 'text', placeholder: FEED_URL_PLACEHOLDERS[this.newFeedType] },
 			});
 			urlInput.value = this.newFeedUrl;
 			urlInput.addEventListener('input', () => {
 				this.newFeedUrl = urlInput.value;
+				syncSubmitState();
 			});
 			syncSubmitState();
 		};
 		renderSource();
 	}
 
-	/** Whether the source field is the podcast search rather than a URL box — podcasts only, and
-	 *  only while the user hasn't turned searching off in Advanced settings. */
-	private isSearching(): boolean {
-		return this.newFeedType === 'podcast' && this.plugin.settings.searchApplePodcasts;
+	/** Which search the source field is, or undefined when it's the plain URL/ID box — the same
+	 *  answer the Add feed modal asks for, so the two can't offer different things. */
+	private searchSource(): FeedSearchSource | undefined {
+		return activeFeedSearchSource(this.plugin, this.newFeedType);
 	}
 
 	private resetSearchState(): void {
-		resetPodcastSearch(this.searchState);
+		for (const state of Object.values(this.searchStates)) resetFeedSearch(state);
 	}
 
 	private async submitAddFeed(): Promise<void> {
-		const searching = this.isSearching();
-		if (searching) {
-			const searchError = podcastSearchError(this.searchState);
+		const source = this.searchSource();
+		if (source) {
+			const searchError = feedSearchError(this.searchStates[this.newFeedType], source);
 			if (searchError) {
 				new Notice(`Downlink: ${searchError}`);
 				return;
 			}
 		}
 
-		const feedUrl = searching ? podcastSearchFeedUrl(this.searchState) : this.newFeedUrl.trim();
+		const feedUrl = source
+			? feedSearchValue(this.searchStates[this.newFeedType], source)
+			: this.newFeedUrl.trim();
 		if (!feedUrl) {
 			new Notice('Downlink: enter a feed URL.');
 			return;
