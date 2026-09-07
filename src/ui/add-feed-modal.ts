@@ -7,6 +7,7 @@ import { promptSeasonlessStructure } from './seasonless-feed-modal';
 import {
 	FeedSearchSource,
 	FeedSearchState,
+	clearFeedSearch,
 	createFeedSearchState,
 	feedSearchError,
 	feedSearchValue,
@@ -14,6 +15,7 @@ import {
 	suspendFeedSearch,
 } from './feed-search';
 import { activeFeedSearchSource } from './feed-search-sources';
+import { clearBeforeClose } from './clear-button';
 import { DownlinkFeedType } from '../types';
 
 /** The plain field, for a feed type whose search is off — or, for YouTube, has no key to search
@@ -42,6 +44,11 @@ export class AddFeedModal extends Modal {
 
 	constructor(app: App, private readonly plugin: DownlinkPlugin) {
 		super(app);
+		// A dialog whose first field is a search is one where Escape reads as "clear that", and
+		// closing on it throws away the network and subfolder choices sitting under it too. Whichever
+		// feed type's field is on screen, since that's the one the user is typing in; a plain URL box
+		// has no clear button to stand for, so there Escape closes as it always did.
+		clearBeforeClose(this, () => clearFeedSearch(this.searchStates[this.type]));
 	}
 
 	onOpen(): void {

@@ -7,14 +7,18 @@
 
 import { App, Modal, Notice, Setting } from 'obsidian';
 import DownlinkPlugin from '../main';
-import { addClearButton } from './clear-button';
+import { ClearButtonHandle, addClearButton, clearBeforeClose } from './clear-button';
 import { createPodcastNetwork } from '../feeds/podcast-network';
 
 export class AddNetworkModal extends Modal {
 	private name = '';
+	/** The name field's clear button, for the Escape key wired up in the constructor. */
+	private nameField?: ClearButtonHandle;
 
 	constructor(app: App, private readonly plugin: DownlinkPlugin) {
 		super(app);
+		// Escape empties the name before it closes the dialog, as it does in the Add feed one.
+		clearBeforeClose(this, () => this.nameField?.clear() ?? false);
 	}
 
 	onOpen(): void {
@@ -39,7 +43,7 @@ export class AddNetworkModal extends Modal {
 		// The same clear button the podcast search carries. TextComponent's onChange doesn't fire for
 		// a value set in code, so the name it's tracking has to be emptied here too.
 		if (input) {
-			addClearButton(input, {
+			this.nameField = addClearButton(input, {
 				label: 'Clear name',
 				onClear: () => {
 					this.name = '';
@@ -59,6 +63,8 @@ export class AddNetworkModal extends Modal {
 	}
 
 	onClose(): void {
+		// The handle points at a field that's about to be emptied out of the DOM.
+		this.nameField = undefined;
 		this.contentEl.empty();
 	}
 

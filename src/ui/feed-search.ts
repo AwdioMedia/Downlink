@@ -111,6 +111,12 @@ export interface FeedSearchState {
 	 * response still show up, instead of leaving the visible control stuck on "Searching…".
 	 */
 	paint?: () => void;
+	/**
+	 * Empties whatever field is on screen *now*, set by the live render beside `paint` and for the
+	 * same reason: it's this control's own clear button, reachable by a caller that has no handle on
+	 * a control it didn't build. Returns false when there was nothing to clear.
+	 */
+	clear?: () => boolean;
 }
 
 /** Where the two halves of the control are drawn. They're separate because the dashboard puts the
@@ -137,6 +143,7 @@ export function suspendFeedSearch(state: FeedSearchState): void {
 	window.clearTimeout(state.timer);
 	state.timer = undefined;
 	state.paint = undefined;
+	state.clear = undefined;
 }
 
 /**
@@ -154,7 +161,20 @@ export function suspendFeedSearch(state: FeedSearchState): void {
 export function resetFeedSearch(state: FeedSearchState): void {
 	window.clearTimeout(state.timer);
 	// Bumped rather than reset: a request already in flight has to still recognize itself as stale.
-	Object.assign(state, createFeedSearchState(), { queryId: state.queryId + 1, paint: state.paint });
+	Object.assign(state, createFeedSearchState(), {
+		queryId: state.queryId + 1,
+		paint: state.paint,
+		clear: state.clear,
+	});
+}
+
+/**
+ * Empties the field and the search behind it, exactly as its clear button does — for a caller that
+ * has a reason to reach the control without holding it, which today is a dialog deciding what its
+ * Escape key means. False when there was nothing to clear, or when no field is on screen.
+ */
+export function clearFeedSearch(state: FeedSearchState): boolean {
+	return state.clear?.() ?? false;
 }
 
 /** What to hand addFeed: a pasted identifier wins, otherwise whichever result was picked. '' when
@@ -305,13 +325,14 @@ export function renderFeedSearch(
 	// Emptying the field empties the search behind it, which is the same emptying the caller does once
 	// a feed has been added: the pending debounce dropped and the query id bumped, so a search already
 	// in flight recognizes itself as stale instead of landing in a field that was just cleared.
-	addClearButton(input, {
+	const clearButton = addClearButton(input, {
 		label: 'Clear search',
 		onClear: () => {
 			resetFeedSearch(state);
 			paint();
 		},
 	});
+	state.clear = clearButton.clear;
 
 	input.addEventListener('keydown', (event) => {
 		if (event.key !== 'Enter') return;
