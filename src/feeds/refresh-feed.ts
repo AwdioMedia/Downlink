@@ -187,7 +187,7 @@ async function updateChannelNote(
 	// The feed's own markup, with its <item> elements stripped — each episode's note carries its own.
 	// Deliberately not routed through seedEmptyBody the way the description above is: that only writes
 	// into a note with no body at all, and by now this one has a `# Description`. Appending when the
-	// heading is missing is the safe equivalent, and the same judgement applyDescriptionUpdates makes
+	// heading is missing is the safe equivalent, and the same judgement replaceSection makes
 	// when it appends a section the user renamed away — nothing already in the note is touched.
 	// Mutates the entry, which the refresh persists after the item loop.
 	if (channelEntry) await syncXml(plugin, feed, channelFile, channelEntry, podcast.sourceXml);

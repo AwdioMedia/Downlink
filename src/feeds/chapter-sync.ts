@@ -14,7 +14,7 @@
 // happens on that click, which is the user's consent. See description-sync.ts — the two hashes here
 // mean exactly what the two there do.
 
-import { Notice, TFile } from 'obsidian';
+import { TFile } from 'obsidian';
 import DownlinkPlugin from '../main';
 import { DownlinkFeed, DownlinkManifestEntry, PodcastChapter, PodcastChapterSource, PodcastEpisode } from '../types';
 import {
@@ -28,8 +28,9 @@ import {
 	hashChapters,
 } from './chapters';
 import { hasListEntry } from '../utils/frontmatter';
-import { replaceSection } from './description-sync';
+import { readSection } from './note-sections';
 import { fetchFeedXml } from './fetch-feed';
+import { finishCollection, noUpdates, updateTitle, type UpdateCollection } from './pending-updates';
 import { parsePodcastFeed } from './podcast-rss-parser';
 
 /**
@@ -42,7 +43,7 @@ import { parsePodcastFeed } from './podcast-rss-parser';
  *    all for Podlove's inline chapters, which arrived with the feed. See currentChapters.
  * 2. **A note that has never had a chapters section gets one appended.** That covers an episode
  *    ingested before this existed and one whose chapters file was down at ingest, and it's safe for
- *    the reason applyDescriptionUpdates gives when it appends: nothing existing is touched.
+ *    the reason replaceSection gives when it appends: nothing existing is touched.
  * 3. **A note that already has one is only measured**, never rewritten. Divergence between the two
  *    hashes is what the dashboard counts, and what its button acts on.
  *
@@ -129,10 +130,9 @@ export function pendingChapterUpdates(plugin: DownlinkPlugin, feed: DownlinkFeed
 }
 
 /**
- * Rewrites the `# Chapters` table of every drifted note in a feed, from an explicit user action.
- *
- * Only the section between its own H1 and the next H1 is replaced — show notes, transcripts and
- * anything the user wrote elsewhere are untouched.
+ * Works out what the `# Chapters` table of every drifted note in a feed *would* become, without
+ * writing any of it. The review modal turns this into a diff; applyUpdates writes whichever rows the
+ * user accepted.
  *
  * The files are re-fetched rather than cached in `data.json` for the reason descriptions are: that
  * file is read on every startup, and a table per episode across a whole vault has no business in it.
@@ -141,32 +141,39 @@ export function pendingChapterUpdates(plugin: DownlinkPlugin, feed: DownlinkFeed
  *
  * **A source that has removed its chapters doesn't get to blank the table.** The note is the record,
  * and replacing a chapter list with nothing destroys the only copy of it that still exists. Those
- * entries are marked settled instead, so they stop being counted without anything being lost.
+ * entries are marked settled instead, so they stop being counted without anything being lost — and
+ * that now covers an episode that has dropped out of the feed's window entirely, which previously
+ * stayed pending forever against an update nothing could ever deliver.
+ *
+ * A chapters file that simply didn't answer is the one case that is *not* settled: a server having a
+ * bad day says nothing about what it publishes, so those are counted as unavailable and offered again.
  */
-export async function applyChapterUpdates(plugin: DownlinkPlugin, feedId: string): Promise<number> {
-	const feed = plugin.feedRegistry.get(feedId);
-	if (!feed) return 0;
-
+export async function collectChapterUpdates(plugin: DownlinkPlugin, feed: DownlinkFeed): Promise<UpdateCollection> {
 	const pending = pendingChapterUpdates(plugin, feed);
-	if (pending.length === 0) return 0;
+	if (pending.length === 0) return noUpdates('chapters', feed);
 
 	let episodes: PodcastEpisode[];
 	try {
 		episodes = parsePodcastFeed(await fetchFeedXml(feed.feedUrl)).episodes;
 	} catch (error) {
-		new Notice(`Downlink: couldn't fetch "${feed.title}" — ${error instanceof Error ? error.message : String(error)}`);
-		return 0;
+		return noUpdates('chapters', feed, error instanceof Error ? error.message : String(error));
 	}
 
 	const episodeByGuid = new Map(episodes.map((episode) => [episode.guid, episode]));
+	const collection = noUpdates('chapters', feed);
 
-	let updated = 0;
 	for (const entry of pending) {
-		const source = episodeByGuid.get(entry.sourceId)?.chapters;
-		if (!source) continue;
-
 		const file = plugin.app.vault.getAbstractFileByPath(entry.path);
 		if (!(file instanceof TFile)) continue;
+
+		const source = episodeByGuid.get(entry.sourceId)?.chapters;
+		if (!source) {
+			// The episode has left the feed's window, or the publisher has stopped declaring chapters
+			// for it. Either way there is nothing left to offer. Settled, not applied.
+			entry.chaptersHash = entry.sourceChaptersHash;
+			collection.settled.gone++;
+			continue;
+		}
 
 		// Podlove's inline chapters came back with the feed re-parsed above, so the "re-fetch" for
 		// those has already happened — one request for the whole feed rather than one per episode.
@@ -175,7 +182,10 @@ export async function applyChapterUpdates(plugin: DownlinkPlugin, feedId: string
 			chapters = source.chapters;
 		} else {
 			const result = await fetchChapters(source.url);
-			if (result.status !== 'fetched') continue;
+			if (result.status !== 'fetched') {
+				collection.unavailable++;
+				continue;
+			}
 
 			rememberValidators(entry, result);
 			chapters = result.chapters;
@@ -185,18 +195,40 @@ export async function applyChapterUpdates(plugin: DownlinkPlugin, feedId: string
 		if (!table) {
 			// Nothing left at the source. Settled, not applied — see the note above.
 			entry.chaptersHash = entry.sourceChaptersHash;
+			collection.settled.gone++;
 			continue;
 		}
 
-		await replaceSection(plugin, file, CHAPTERS_HEADING, table);
-		await claimChaptersCssClass(plugin, file);
-		entry.chaptersHash = hashChapters(chapters);
-		entry.sourceChaptersHash = entry.chaptersHash;
-		updated++;
+		const current = await readSection(plugin, file, CHAPTERS_HEADING);
+		if (current?.trim() === table.trim()) {
+			// The table already says what the file says — a user who fixed it by hand, or a section
+			// appended since the hash was taken. No diff to show, so nothing to ask about.
+			claim(entry, chapters);
+			collection.settled.matched++;
+			continue;
+		}
+
+		collection.updates.push({
+			entry,
+			file,
+			title: updateTitle(plugin, file),
+			heading: CHAPTERS_HEADING,
+			current,
+			incoming: table,
+			commit: async () => {
+				await claimChaptersCssClass(plugin, file);
+				claim(entry, chapters);
+			},
+		});
 	}
 
-	if (updated > 0) await plugin.manifestStore.save();
-	return updated;
+	return finishCollection(plugin, collection);
+}
+
+/** Both hashes onto the chapters just fetched — what the note holds, and what the source published. */
+function claim(entry: DownlinkManifestEntry, chapters: PodcastChapter[]): void {
+	entry.chaptersHash = hashChapters(chapters);
+	entry.sourceChaptersHash = entry.chaptersHash;
 }
 
 /** Appends a chapters section to a note that has none. Never used on a note that already carries one

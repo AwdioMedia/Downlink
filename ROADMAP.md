@@ -145,7 +145,7 @@ no markup to render.
 Two things would be gained by moving it anyway, and neither is urgent: one arrangement instead of
 two across the channel-level notes, and links in a channel's description becoming clickable in
 Preview rather than sitting as bare URLs. What it costs is the reason to wait — a channel's
-description does not come from the feed `applyDescriptionUpdates` re-fetches, so extending drift
+description does not come from the feed `collectDescriptionUpdates` re-fetches, so extending drift
 tracking to it means an extra `channels.list` call on every apply, and `trackedTypes` in
 `description-sync.ts` would need the channel type only once that call exists. Revisit once the show
 note's arrangement has proven itself across a few feeds.
@@ -232,6 +232,42 @@ already carries the data it needs: a `playlists` list of wikilinks and a `playli
 ### Playlist view
 
 A view for a single playlist, showing its videos in playlist order.
+
+### Refinements to the update review
+
+The review modal (`src/ui/review-updates-modal.ts`) covers what it needs to; three things were
+considered during its design and deliberately left out.
+
+**No word-level diff inside a changed line.** The diff is line-level, which is right for what it
+compares — a `# XML` block is one element per line and a chapters table is one chapter per row, so
+the changed line *is* the changed thing. The case that would change this is a **minified feed**,
+which serializes to a single line and therefore diffs as one whole-line removal against one
+whole-line addition. That is technically correct and says nothing useful. If minified feeds turn out
+to be common enough to matter, the fix is a character-level diff *within* a pair of changed lines,
+not abandoning the line diff.
+
+**No rendered-markdown preview of a description beside its source.** A podcast description arrives as
+publisher HTML, so the diff shows tags rather than the prose a reader would see. Rendering both sides
+through `MarkdownRenderer` would read better and lose the ability to point at what changed, which is
+the modal's entire job. A third "rendered" tab per row is the shape this would take if asked for.
+
+**No cross-feed "review everything" surface.** The review is per feed and per kind, reached from the
+button that raised the question, which is the same argument the Reorganize button makes against a
+vault-wide command: a combined review acts on feeds the user wasn't thinking about and can't be aimed
+at the one they were.
+
+### Whether channel-level XML churn needs suppressing
+
+A channel-level `<lastBuildDate>` or `<pubDate>` that moves on every publish leaves a show with a
+standing `Update XML (1)` against its own `index.md` — a known and accepted behavior (see CLAUDE.md's
+Raw XML section, which names the fix: strip those two elements before hashing).
+
+What is new is that the review modal makes it **visible** for the first time: opening that standing
+count now shows a two-line diff of a timestamp, rather than a number with no explanation. That is the
+evidence this decision was always waiting on. If it reads as noise across a few feeds, do the strip;
+if the diff makes it self-explanatory enough to ignore, leave it. Don't do it on spec — stripping
+elements before hashing means the note's archived block and the hash that tracks it stop being taken
+over the same text, which is a real cost.
 
 ---
 

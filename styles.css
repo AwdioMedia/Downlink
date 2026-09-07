@@ -2065,6 +2065,208 @@ button.downlink-dashboard-tab {
 	margin-bottom: var(--size-4-3);
 }
 
+/* The review a drift button opens before it writes anything (src/ui/review-updates-modal.ts).
+ *
+ * Wider than Obsidian's default modal, because the content is a diff: lines that wrap are lines that
+ * stop reading as lines, and an XML element is longer than a sentence. Capped against the viewport so
+ * a narrow window or a popped-out one still gets a modal that fits in it. */
+.downlink-review {
+	width: min(760px, 90vw);
+}
+
+/* Each settled/unavailable note gets its own line rather than being run together: they're separate
+ * facts about separate items, and a reader is scanning for whether their count changed. */
+.downlink-review .downlink-modal-status > div + div {
+	margin-top: var(--size-2-2);
+}
+
+.downlink-review-toolbar {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--size-4-2);
+	margin-bottom: var(--size-2-3);
+}
+
+.downlink-review-accept-all {
+	display: inline-flex;
+	align-items: center;
+	gap: var(--size-2-2);
+	cursor: pointer;
+}
+
+.downlink-review-accept-all-icon {
+	display: inline-flex;
+	--icon-size: var(--icon-s);
+}
+
+.downlink-review-count {
+	font-size: var(--font-ui-small);
+	color: var(--text-muted);
+}
+
+/* Capped and scrolled rather than run down the page, the same judgement .downlink-feed-results makes:
+ * a feed can have hundreds of pending updates, and a modal that grows past the window puts its own
+ * Cancel and Apply buttons off the bottom of the screen. The height is a constant rather than
+ * something measured — a background layout comes back zero, which would collapse this to nothing. */
+.downlink-review-list {
+	display: flex;
+	flex-direction: column;
+	gap: var(--size-2-2);
+	max-height: min(420px, 45vh);
+	overflow-y: auto;
+}
+
+.downlink-review-item {
+	border: 1px solid var(--background-modifier-border);
+	border-radius: var(--radius-s);
+	overflow: hidden;
+}
+
+/* The two verdicts read as state, not as decoration: an accepted row is what the Apply button is
+ * about to act on, so it earns a visible edge. Inset box-shadow rather than a border, so the row
+ * doesn't shift by a pixel when its verdict changes. */
+.downlink-review-item.is-accepted {
+	box-shadow: inset 3px 0 0 var(--text-success);
+}
+
+.downlink-review-item.is-declined {
+	box-shadow: inset 3px 0 0 var(--text-error);
+	/* Dimmed the way an already-subscribed search result is: it's been dealt with, and the list is
+	 * also a record of what the reader has worked through. */
+	opacity: 0.6;
+}
+
+.downlink-review-item-head {
+	display: flex;
+	align-items: center;
+	gap: var(--size-2-2);
+	padding: var(--size-2-2) var(--size-4-2);
+}
+
+/* The disclosure is the whole left side of the row, so the click target for "show me the diff" is the
+ * title itself rather than a chevron a few pixels wide. */
+.downlink-review-item-disclosure {
+	display: flex;
+	align-items: center;
+	gap: var(--size-2-2);
+	flex: 1;
+	min-width: 0;
+	padding: 0;
+	background: transparent;
+	border: none;
+	box-shadow: none;
+	text-align: left;
+	cursor: pointer;
+	height: auto;
+}
+
+.downlink-review-item-chevron {
+	display: inline-flex;
+	flex: 0 0 auto;
+	color: var(--text-muted);
+	--icon-size: var(--icon-s);
+}
+
+/* min-width: 0 is what lets the ellipsis happen — a flex item's default min-width is its content, so
+ * a long episode title would widen the row rather than be truncated in it. */
+.downlink-review-item-title {
+	flex: 1;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	color: var(--text-normal);
+}
+
+.downlink-review-item-summary {
+	flex: 0 0 auto;
+	font-size: var(--font-ui-smaller);
+	color: var(--text-muted);
+	font-variant-numeric: tabular-nums;
+}
+
+.downlink-review-item-verdicts {
+	display: flex;
+	flex: 0 0 auto;
+	gap: var(--size-2-1);
+}
+
+/* Only the chosen verdict takes colour. Green and red rather than one accent for both: these are two
+ * opposite answers, and a single "this is the state you're in" colour would say which row had been
+ * decided without saying how. */
+.downlink-review-verdict.is-accept[aria-pressed='true'] {
+	color: var(--text-success);
+}
+
+.downlink-review-verdict.is-decline[aria-pressed='true'] {
+	color: var(--text-error);
+}
+
+.downlink-review-diff {
+	max-height: 320px;
+	overflow-y: auto;
+	padding: var(--size-2-2) 0;
+	border-top: 1px solid var(--background-modifier-border);
+	font-family: var(--font-monospace);
+	font-size: var(--font-ui-smaller);
+	line-height: var(--line-height-tight);
+}
+
+/* A minified feed serializes to one enormous line, and a URL or a base64 image inside a description
+ * has nothing to break at. Wrapping is what keeps that inside the modal instead of taking the whole
+ * dialog scrolling sideways — the diff is read for its shape, not measured to the column. */
+.downlink-review-diff-line {
+	display: flex;
+	gap: var(--size-2-2);
+	padding: 0 var(--size-4-2);
+	min-height: 1.4em;
+	overflow-wrap: anywhere;
+	white-space: pre-wrap;
+}
+
+/* Backgrounds rather than text colour: a diff has to stay readable, and tinting the text is what
+ * makes a red line harder to read than the black one above it. */
+.downlink-review-diff-line.is-added {
+	background: var(--background-modifier-success);
+}
+
+.downlink-review-diff-line.is-removed {
+	background: var(--background-modifier-error);
+}
+
+.downlink-review-diff-line.is-gap {
+	color: var(--text-faint);
+	font-style: italic;
+}
+
+/* Fixed width, so the +/- column lines up whatever the line beside it holds. It carries the meaning
+ * for anyone who can't tell the two backgrounds apart, so it is not decoration. */
+.downlink-review-diff-marker {
+	flex: 0 0 1ch;
+	color: var(--text-muted);
+	user-select: none;
+}
+
+.downlink-review-diff-text {
+	flex: 1;
+	min-width: 0;
+}
+
+.downlink-review-diff-more {
+	padding: var(--size-2-2) var(--size-4-2);
+	color: var(--text-faint);
+	font-style: italic;
+}
+
+/* Below this the verdict buttons and the title fight for the same row. The summary is the first thing
+ * to go: it's a convenience for scanning, where the title says which note is at stake. */
+@media (max-width: 400px) {
+	.downlink-review-item-summary {
+		display: none;
+	}
+}
+
 .downlink-feed-row-error {
 	color: var(--text-error);
 }

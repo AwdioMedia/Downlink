@@ -3,10 +3,12 @@
 // info card. Never forces the sidebar open — if it's closed, this no-ops, so browsing unrelated
 // notes never pops a panel open uninvited.
 
-import { CachedMetadata, TFile } from 'obsidian';
+import { TFile } from 'obsidian';
 import DownlinkPlugin from '../main';
 import { DownlinkFeed, PodcastChapter } from '../types';
-import { parseChaptersTable } from '../feeds/chapters';
+import { CHAPTERS_HEADING, parseChaptersTable } from '../feeds/chapters';
+import { DESCRIPTION_HEADING, SHOW_NOTES_HEADING } from '../feeds/description-sync';
+import { readSection } from '../feeds/note-sections';
 import { httpUrl } from '../utils/urls';
 import { CONTENT_KINDS } from './content-kind';
 import {
@@ -82,7 +84,7 @@ export function syncNoteToPreview(plugin: DownlinkPlugin, file: TFile): void {
 					// reached the show's card reached almost nobody.
 					actions: fundingActions(showFm),
 					notes: {
-						markdown: readBodySection(plugin, file, cache, SHOW_NOTES_HEADING),
+						markdown: readSection(plugin, file, SHOW_NOTES_HEADING),
 						sourcePath: file.path,
 						label: 'Show notes',
 					},
@@ -90,7 +92,7 @@ export function syncNoteToPreview(plugin: DownlinkPlugin, file: TFile): void {
 					// points at: the panel previews the note in front of the user, and a chapter title
 					// they corrected or a row they deleted should read as what the note actually says.
 					// It also means browsing between episodes costs no network at all.
-					chapters: readChapters(plugin, file, cache),
+					chapters: readChapters(plugin, file),
 				},
 			);
 			break;
@@ -111,7 +113,7 @@ export function syncNoteToPreview(plugin: DownlinkPlugin, file: TFile): void {
 					kind,
 					rows: youTubeVideoRows(fm, file.path),
 					notes: {
-						markdown: readBodySection(plugin, file, cache, DESCRIPTION_HEADING),
+						markdown: readSection(plugin, file, DESCRIPTION_HEADING),
 						sourcePath: file.path,
 						label: 'Description',
 					},
@@ -130,7 +132,7 @@ export function syncNoteToPreview(plugin: DownlinkPlugin, file: TFile): void {
 				// so the property holds a flattened blurb for Bases while the body holds the real thing —
 				// which means the links in it stay clickable here, the way an episode's show notes are.
 				notes: {
-					markdown: readBodySection(plugin, file, cache, DESCRIPTION_HEADING),
+					markdown: readSection(plugin, file, DESCRIPTION_HEADING),
 					sourcePath: file.path,
 					label: 'Description',
 				},
@@ -196,7 +198,7 @@ export function syncNoteToPreview(plugin: DownlinkPlugin, file: TFile): void {
 				rows: playlistRows(fm, file.path),
 				actions: playlistActions(fm),
 				notes: {
-					markdown: readBodySection(plugin, file, cache, DESCRIPTION_HEADING),
+					markdown: readSection(plugin, file, DESCRIPTION_HEADING),
 					sourcePath: file.path,
 					label: 'Description',
 				},
@@ -479,13 +481,6 @@ function durationText(fm: Record<string, unknown>): string | undefined {
 	return typeof seconds === 'number' ? formatDuration(seconds) : undefined;
 }
 
-/** The H1s whose sections hold the source description, written by refresh-feed.ts at note creation.
- *  Each medium names it in its own vocabulary, so the reader is told which one to look for. */
-const SHOW_NOTES_HEADING = 'show notes';
-const DESCRIPTION_HEADING = 'description';
-/** The H1 whose section holds an episode's chapters table — see src/feeds/chapters.ts. */
-const CHAPTERS_HEADING = 'chapters';
-
 /**
  * An episode's chapters, read back out of its note's `# Chapters` table.
  *
@@ -494,57 +489,9 @@ const CHAPTERS_HEADING = 'chapters';
  * one whose table the user removed. The panel draws no chapters tab in every one of those cases,
  * which is the same answer for all of them.
  */
-async function readChapters(
-	plugin: DownlinkPlugin,
-	file: TFile,
-	cache: CachedMetadata | null,
-): Promise<PodcastChapter[]> {
-	const markdown = await readBodySection(plugin, file, cache, CHAPTERS_HEADING);
+async function readChapters(plugin: DownlinkPlugin, file: TFile): Promise<PodcastChapter[]> {
+	const markdown = await readSection(plugin, file, CHAPTERS_HEADING);
 	return markdown ? parseChaptersTable(markdown) : [];
-}
-
-/**
- * Reads just the `# Show Notes` section out of an episode note's body.
- *
- * The body is not Downlink's to interpret wholesale: refresh-feed.ts gives chapters and transcripts
- * their own H1 sections, and anything else in there is the user's own writing. So the slice runs
- * from the end of the Show Notes heading to the start of the next H1 (or the end of the file),
- * leaving every other section — Downlink's and the user's alike — out of the panel.
- *
- * Heading offsets come from the metadata cache rather than a hand-rolled scan for lines starting
- * with `# `, because the cache's parse already knows what isn't a heading: a `#` inside frontmatter,
- * inside a fenced code block, or inside the raw HTML a description arrives as.
- *
- * Returns undefined when there's no such section: an episode whose feed carried no description never
- * got one, and a user is free to rename or delete the heading afterwards.
- */
-async function readBodySection(
-	plugin: DownlinkPlugin,
-	file: TFile,
-	cache: CachedMetadata | null,
-	headingName: string,
-): Promise<string | undefined> {
-	const headings = cache?.headings;
-	if (!headings) return undefined;
-
-	const section = headings.find(
-		(heading) => heading.level === 1 && heading.heading.trim().toLowerCase() === headingName,
-	);
-	if (!section) return undefined;
-
-	const start = section.position.end.offset;
-	// The first H1 after it closes the section — chapters and transcripts get their own, and a
-	// heading the user added is just as much a boundary.
-	const end = headings.find(
-		(heading) => heading.level <= 1 && heading.position.start.offset > start,
-	)?.position.start.offset;
-
-	const content = await plugin.app.vault.cachedRead(file);
-	// The offsets come from a cache that could in principle predate an edit to the file. slice()
-	// clamps out-of-range indices itself, and the trim turns a bad slice into an empty section —
-	// which reads as "no section" — rather than a mangled render.
-	const body = content.slice(start, end).trim();
-	return body.length > 0 ? body : undefined;
 }
 
 /**

@@ -12,7 +12,7 @@
 // reader — see showDescriptionBody below, and src/utils/html-text.ts for the flattened copy the
 // property keeps instead.
 
-import { Notice, TFile } from 'obsidian';
+import { TFile } from 'obsidian';
 import DownlinkPlugin from '../main';
 import {
 	DownlinkContentType,
@@ -24,6 +24,8 @@ import {
 } from '../types';
 import { hashText } from '../utils/hash';
 import { fetchFeedXml } from './fetch-feed';
+import { readSection } from './note-sections';
+import { finishCollection, noUpdates, updateTitle, type UpdateCollection } from './pending-updates';
 import { parsePodcastFeed } from './podcast-rss-parser';
 import { parseYouTubeFeed } from './youtube-feed-parser';
 
@@ -243,23 +245,26 @@ export function pendingDescriptionUpdates(plugin: DownlinkPlugin, feed: Downlink
 }
 
 /**
- * Rewrites the description section of every drifted note in a feed, from an explicit user action.
- *
- * Only the section between its own H1 and the next H1 is replaced — chapters, transcripts, and
- * anything the user wrote elsewhere in the note are untouched. A note whose section has been renamed
- * or deleted gets it appended rather than being left out, since the user asked for the update.
+ * Works out what the description section of every drifted note in a feed *would* become, without
+ * writing any of it. The review modal turns this into a diff; applyUpdates writes whichever rows the
+ * user accepted.
  *
  * The feed is re-fetched rather than the text being cached in data.json: descriptions run to
  * kilobytes, and data.json is read on every startup. The consequence is that only items still in the
  * feed's window can be updated — the same window drift is detected in, so nothing is lost. The
  * show's own description has no window to age out of; it's at the top of the feed every time.
+ *
+ * **An item the feed no longer carries is settled here**, the way XML and chapters settle theirs. It
+ * used to be skipped silently, which left the entry divergent forever: the dashboard kept counting an
+ * update, and every click spent a fetch to discover it still couldn't be delivered. The note keeps its
+ * text either way — all that goes is an offer nothing could honour.
  */
-export async function applyDescriptionUpdates(plugin: DownlinkPlugin, feedId: string): Promise<number> {
-	const feed = plugin.feedRegistry.get(feedId);
-	if (!feed) return 0;
-
+export async function collectDescriptionUpdates(
+	plugin: DownlinkPlugin,
+	feed: DownlinkFeed,
+): Promise<UpdateCollection> {
 	const pending = pendingDescriptionUpdates(plugin, feed);
-	if (pending.length === 0) return 0;
+	if (pending.length === 0) return noUpdates('description', feed);
 
 	const isEpisode = feed.type === 'podcast';
 
@@ -276,68 +281,52 @@ export async function applyDescriptionUpdates(plugin: DownlinkPlugin, feedId: st
 			items = parseYouTubeFeed(xml).videos;
 		}
 	} catch (error) {
-		new Notice(`Downlink: couldn't fetch "${feed.title}" — ${error instanceof Error ? error.message : String(error)}`);
-		return 0;
+		return noUpdates('description', feed, error instanceof Error ? error.message : String(error));
 	}
 
 	const itemBySourceId = new Map(
 		items.map((item) => [isEpisode ? (item as PodcastEpisode).guid : (item as YouTubeVideo).videoId, item]),
 	);
 
-	let updated = 0;
-	for (const entry of pending) {
-		const body =
-			entry.contentType === 'podcast-show' ? showBody : descriptionBody(itemBySourceId.get(entry.sourceId), isEpisode);
-		if (body === undefined) continue;
+	const collection = noUpdates('description', feed);
 
+	for (const entry of pending) {
 		const file = plugin.app.vault.getAbstractFileByPath(entry.path);
 		if (!(file instanceof TFile)) continue;
 
-		await replaceSection(plugin, file, entryHeading(entry.contentType), body);
-		entry.descriptionHash = hashText(body);
-		updated++;
-	}
-
-	if (updated > 0) await plugin.manifestStore.save();
-	return updated;
-}
-
-/**
- * Replaces the body of a note's `# Heading` section, leaving every other section intact.
- *
- * Heading offsets come from the metadata cache rather than a hand-rolled scan, because the cache's
- * parse already knows what isn't a heading: a `#` inside frontmatter, a fenced code block, or the
- * raw HTML a podcast description arrives as.
- *
- * Exported for chapter-sync.ts, which applies the same kind of update to a different section. The
- * append-when-missing behavior below is the part worth sharing: both callers are acting on a click
- * that asked for this content, so a heading the user renamed or removed has to end up with the
- * content anyway rather than silently dropping it.
- */
-export async function replaceSection(
-	plugin: DownlinkPlugin,
-	file: TFile,
-	heading: string,
-	body: string,
-): Promise<void> {
-	const headings = plugin.app.metadataCache.getFileCache(file)?.headings ?? [];
-	const section = headings.find(
-		(candidate) => candidate.level === 1 && candidate.heading.trim().toLowerCase() === heading.toLowerCase(),
-	);
-
-	await plugin.app.vault.process(file, (content) => {
-		if (!section) {
-			// No such section — the user renamed or removed it. Append rather than skip: they asked
-			// for this update, and appending can't destroy anything.
-			const separator = content.length === 0 || content.endsWith('\n') ? '' : '\n';
-			return `${content}${separator}\n# ${heading}\n\n${body}\n`;
+		const body =
+			entry.contentType === 'podcast-show' ? showBody : descriptionBody(itemBySourceId.get(entry.sourceId), isEpisode);
+		if (body === undefined) {
+			// Gone from the feed, or publishing no description any more. Settled rather than skipped —
+			// see the note above. `descriptionHash` is what the body holds and nothing has been written
+			// to it, so the source side is the one that moves back into agreement.
+			entry.descriptionHash = entry.sourceDescriptionHash;
+			collection.settled.gone++;
+			continue;
 		}
 
-		const start = section.position.end.offset;
-		const end =
-			headings.find((candidate) => candidate.level <= 1 && candidate.position.start.offset > start)?.position.start
-				.offset ?? content.length;
+		const heading = entryHeading(entry.contentType);
+		const current = await readSection(plugin, file, heading);
+		if (current?.trim() === body.trim()) {
+			// The note already says what the source says. No diff to show, so nothing to ask about, and
+			// claiming the hash is provably true: descriptionHash means "what this body holds".
+			entry.descriptionHash = hashText(body);
+			collection.settled.matched++;
+			continue;
+		}
 
-		return `${content.slice(0, start)}\n\n${body}\n\n${content.slice(end)}`;
-	});
+		collection.updates.push({
+			entry,
+			file,
+			title: updateTitle(plugin, file),
+			heading,
+			current,
+			incoming: body,
+			commit: () => {
+				entry.descriptionHash = hashText(body);
+			},
+		});
+	}
+
+	return finishCollection(plugin, collection);
 }

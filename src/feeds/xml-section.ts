@@ -13,12 +13,13 @@
 //
 // Unlike chapters there's no second file and no poll: the XML arrives with every refresh already.
 
-import { Notice, TFile } from 'obsidian';
+import { TFile } from 'obsidian';
 import DownlinkPlugin from '../main';
 import { DownlinkFeed, DownlinkManifestEntry } from '../types';
 import { hashText } from '../utils/hash';
-import { replaceSection } from './description-sync';
+import { readSection } from './note-sections';
 import { fetchFeedXml } from './fetch-feed';
+import { finishCollection, noUpdates, updateTitle, type UpdateCollection } from './pending-updates';
 import { parsePodcastFeed } from './podcast-rss-parser';
 
 /**
@@ -105,7 +106,7 @@ export function seedXmlHashes(entry: DownlinkManifestEntry, xml: string | undefi
  *
  * 1. **What the source published is recorded first**, whether or not anything is done about it.
  * 2. **A note that has never had an XML section gets one appended.** That covers everything ingested
- *    before this existed, and it's safe for the reason applyDescriptionUpdates gives when it appends:
+ *    before this existed, and it's safe for the reason replaceSection gives when it appends:
  *    nothing already in the note is touched. It lands at the end, which is where this section goes.
  * 3. **A note that already has one is only measured**, never rewritten. The divergence between the
  *    two hashes is what the dashboard counts, and what its button acts on.
@@ -167,10 +168,8 @@ export function pendingXmlUpdates(plugin: DownlinkPlugin, feed: DownlinkFeed): D
 }
 
 /**
- * Rewrites the `# XML` block of every drifted note in a feed, from an explicit user action.
- *
- * Only the section between its own H1 and the next H1 is replaced — show notes, chapters and anything
- * the user wrote elsewhere are untouched.
+ * Works out what the `# XML` block of every drifted note in a feed *would* become, without writing any
+ * of it. The review modal turns this into a diff; applyUpdates writes whichever rows the user accepted.
  *
  * The feed is re-fetched rather than the markup being cached in data.json, for the reason
  * descriptions and chapters are: that file is read on every startup, and a feed's worth of XML has no
@@ -180,13 +179,14 @@ export function pendingXmlUpdates(plugin: DownlinkPlugin, feed: DownlinkFeed): D
  * A source that no longer yields a block doesn't get to blank the section: the note is the only copy
  * of that markup still in existence. Those entries are marked settled instead, so they stop being
  * counted without anything being lost.
+ *
+ * This is the kind where the review matters most. Every other update replaces Downlink's reading of a
+ * feed; this one replaces the archived copy of the feed itself, so applying it is the only action that
+ * discards a record of what a publisher used to say. Nothing here writes — see pending-updates.ts.
  */
-export async function applyXmlUpdates(plugin: DownlinkPlugin, feedId: string): Promise<number> {
-	const feed = plugin.feedRegistry.get(feedId);
-	if (!feed) return 0;
-
+export async function collectXmlUpdates(plugin: DownlinkPlugin, feed: DownlinkFeed): Promise<UpdateCollection> {
 	const pending = pendingXmlUpdates(plugin, feed);
-	if (pending.length === 0) return 0;
+	if (pending.length === 0) return noUpdates('xml', feed);
 
 	let showXml: string | undefined;
 	let xmlByGuid: Map<string, string | undefined>;
@@ -195,33 +195,53 @@ export async function applyXmlUpdates(plugin: DownlinkPlugin, feedId: string): P
 		showXml = parsed.podcast.sourceXml;
 		xmlByGuid = new Map(parsed.episodes.map((episode) => [episode.guid, episode.sourceXml]));
 	} catch (error) {
-		new Notice(`Downlink: couldn't fetch "${feed.title}" — ${error instanceof Error ? error.message : String(error)}`);
-		return 0;
+		return noUpdates('xml', feed, error instanceof Error ? error.message : String(error));
 	}
 
-	let updated = 0;
-	for (const entry of pending) {
-		const xml = entry.contentType === 'podcast-show' ? showXml : xmlByGuid.get(entry.sourceId);
+	const collection = noUpdates('xml', feed);
 
+	for (const entry of pending) {
 		const file = plugin.app.vault.getAbstractFileByPath(entry.path);
 		if (!(file instanceof TFile)) continue;
 
+		const xml = entry.contentType === 'podcast-show' ? showXml : xmlByGuid.get(entry.sourceId);
 		const block = xmlBlock(xml);
 		if (!block) {
 			// Nothing left at the source — this item has aged out of the feed's window, or the feed
 			// stopped yielding it. Settled, not applied; see the note above.
 			entry.xmlHash = entry.sourceXmlHash;
+			collection.settled.gone++;
 			continue;
 		}
 
-		await replaceSection(plugin, file, XML_HEADING, block);
-		entry.xmlHash = hashXml(xml);
-		entry.sourceXmlHash = entry.xmlHash;
-		updated++;
+		const current = await readSection(plugin, file, XML_HEADING);
+		if (current?.trim() === block.trim()) {
+			// The note already holds what the source publishes, so there is no diff to show and nothing
+			// to ask about. Claiming the hash is provably true rather than a shortcut: xmlHash means
+			// "what this note's body holds", and the body demonstrably holds this.
+			claim(entry, xml);
+			collection.settled.matched++;
+			continue;
+		}
+
+		collection.updates.push({
+			entry,
+			file,
+			title: updateTitle(plugin, file),
+			heading: XML_HEADING,
+			current,
+			incoming: block,
+			commit: () => claim(entry, xml),
+		});
 	}
 
-	if (updated > 0) await plugin.manifestStore.save();
-	return updated;
+	return finishCollection(plugin, collection);
+}
+
+/** Both hashes onto the markup just fetched — what the note holds, and what the source published. */
+function claim(entry: DownlinkManifestEntry, xml: string | undefined): void {
+	entry.xmlHash = hashXml(xml);
+	entry.sourceXmlHash = entry.xmlHash;
 }
 
 /** Appends an XML section to a note that has none. Never used on a note that already carries one —

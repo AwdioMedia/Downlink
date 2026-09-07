@@ -77,7 +77,7 @@ export const CHAPTERS_CSS_CLASS = 'downlink-chapters';
  * Claims Downlink's entry in the `cssclasses` of a note that carries a chapters table.
  *
  * Add-only, like every other list this touches. A publisher who removes their chapters doesn't get
- * to blank the table (see applyChapterUpdates), so the note still holds one and still needs the
+ * to blank the table (see collectChapterUpdates), so the note still holds one and still needs the
  * class — and a class a user has since styled themselves isn't a refresh's to take away.
  */
 export function ensureChaptersCssClass(fm: Record<string, unknown>): void {
