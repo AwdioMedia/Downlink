@@ -1953,6 +1953,12 @@ button.downlink-dashboard-tab {
 	align-items: center;
 	flex-wrap: wrap;
 	margin-top: var(--size-4-2);
+	/* Checking the box reveals a dropdown, which is taller than the label standing alone — so the row
+	 * is held at the taller of its two states either way, rather than growing under the pointer and
+	 * nudging the subfolder row below it down as the box is toggled. Core sizes every select to
+	 * exactly this — `select, .dropdown { height: var(--input-height) }`, verified in obsidian.asar —
+	 * so it's the same number the revealed control will take. */
+	min-height: var(--input-height);
 }
 
 /* Whole label is the hit target, not just the box. */

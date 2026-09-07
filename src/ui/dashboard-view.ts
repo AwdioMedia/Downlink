@@ -289,12 +289,9 @@ export class DownlinkDashboardView extends ItemView {
 
 		const form = section.createDiv({ cls: 'downlink-add-feed-form' });
 
-		// The field's host, filled by renderSource below: either the Apple Podcasts search or a plain
-		// URL box. It's a wrapper rather than the input itself so the search control can replace what
-		// sits here without the row around it being rebuilt.
-		const sourceEl = form.createDiv({ cls: 'downlink-add-feed-source' });
-
-		const typeSelect = form.createEl('select');
+		// `dropdown` is Obsidian's own select styling — the chevrons the modal's feed type picker gets
+		// from DropdownComponent, and what the network and subfolder selects beside it already use.
+		const typeSelect = form.createEl('select', { cls: 'dropdown' });
 		typeSelect.createEl('option', { text: 'Podcast (RSS)', attr: { value: 'podcast' } });
 		typeSelect.createEl('option', { text: 'YouTube', attr: { value: 'youtube' } });
 		typeSelect.value = this.newFeedType;
@@ -303,6 +300,11 @@ export class DownlinkDashboardView extends ItemView {
 			renderSource();
 			renderPodcastRows();
 		});
+
+		// The field's host, filled by renderSource below: either the Apple Podcasts search or a plain
+		// URL box. It's a wrapper rather than the input itself so the search control can replace what
+		// sits here without the row around it being rebuilt.
+		const sourceEl = form.createDiv({ cls: 'downlink-add-feed-source' });
 
 		const submitButton = form.createEl('button', { text: 'Add feed', cls: 'mod-cta' });
 		submitButton.addEventListener('click', () => void this.submitAddFeed());

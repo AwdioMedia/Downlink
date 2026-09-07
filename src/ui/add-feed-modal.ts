@@ -55,18 +55,6 @@ export class AddFeedModal extends Modal {
 		const { contentEl } = this;
 		contentEl.createEl('h2', { text: 'Add new feed' });
 
-		// Its own container, rebuilt when the feed type changes: each feed type is searched in a
-		// different place, and one of them may not be searchable at all.
-		this.sourceSetting = new Setting(contentEl).setClass('downlink-source-setting');
-		// Outside the Setting's control column so results get the dialog's full width — a row of
-		// cover art and two lines of text doesn't fit in the narrow right-hand column.
-		this.sourceResultsEl = contentEl.createDiv();
-		this.renderSourceSetting();
-		// A dialog opens on the question it's asking. Only here, not in renderSourceSetting: that
-		// runs again on every feed-type change, where pulling focus off the dropdown the user just
-		// used would be taking the cursor somewhere they didn't put it.
-		this.sourceSetting.controlEl.querySelector('input')?.focus();
-
 		new Setting(contentEl)
 			.setName('Feed type')
 			.addDropdown((dropdown) =>
@@ -81,6 +69,18 @@ export class AddFeedModal extends Modal {
 						this.renderSubfolderSetting();
 					}),
 			);
+
+		// Its own container, rebuilt when the feed type changes: each feed type is searched in a
+		// different place, and one of them may not be searchable at all.
+		this.sourceSetting = new Setting(contentEl).setClass('downlink-source-setting');
+		// Outside the Setting's control column so results get the dialog's full width — a row of
+		// cover art and two lines of text doesn't fit in the narrow right-hand column.
+		this.sourceResultsEl = contentEl.createDiv();
+		this.renderSourceSetting();
+		// A dialog opens on the question it's asking. Only here, not in renderSourceSetting: that
+		// runs again on every feed-type change, where pulling focus off the dropdown the user just
+		// used would be taking the cursor somewhere they didn't put it.
+		this.sourceSetting.controlEl.querySelector('input')?.focus();
 
 		// Its own container so switching feed type can rebuild just this row. Networks are a podcast
 		// idea — a YouTube channel is already the top of its own tree.
