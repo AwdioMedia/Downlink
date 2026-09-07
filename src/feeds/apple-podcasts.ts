@@ -4,10 +4,11 @@
 // Why Apple, and why this endpoint: it needs no account, no API key and no registration — the one
 // discovery source Downlink can offer every user out of the box — and it indexes essentially every
 // podcast that exists, because a show has to be listed there to be in Apple Podcasts at all. What
-// it hands back is deliberately thin (title, author, cover art, genre, episode count, feed URL),
-// but the feed URL is the only field that has to be right: once a show is picked, addFeed fetches
-// the feed itself and every note is built from the publisher's own XML, exactly as it is for a URL
-// the user pasted. Nothing Apple says about a show is ever written into a note.
+// it hands back is thin — title, author, cover art, genres, episode count, latest-episode date,
+// content rating, its own page URL, feed URL — and only the last of those has to be right: once a
+// show is picked, addFeed fetches the feed itself and every note is built from the publisher's own
+// XML, exactly as it is for a URL the user pasted. Nothing Apple says about a show is ever written
+// into a note — not even the extra fields the artwork viewer's caption reads.
 //
 // The Podcast Index is the richer second source, and it's next — it needs a user-supplied API key,
 // so it can't be the default the way this is. See ROADMAP.md.
@@ -55,6 +56,23 @@ export interface ApplePodcastResult {
 	genre?: string;
 	/** Episodes Apple counts in the feed — a rough sense of how long the show has been running. */
 	episodeCount?: number;
+	/**
+	 * Every genre Apple files the show under, `genre` included — "Business", "News", "Business News".
+	 * The row shows the primary one alone; the artwork viewer has the room for the rest.
+	 */
+	genres?: string[];
+	/**
+	 * When the most recent episode published, as Apple's own ISO timestamp.
+	 *
+	 * The most useful thing in the payload that isn't already on the row: it's what separates a show
+	 * that's still running from one that stopped, and — more to the point — an original from a
+	 * re-upload, which Apple lists side by side with the same title and the same cover art.
+	 */
+	latestEpisodeAt?: string;
+	/** "Clean" or "Explicit", as Apple rates the show. */
+	contentRating?: string;
+	/** The show's page in Apple Podcasts, for a listener who wants to look at it there. */
+	applePageUrl?: string;
 }
 
 /** The subset of Apple's result shape Downlink reads. Every field is optional: the API omits keys
@@ -69,7 +87,25 @@ interface AppleSearchResult {
 	artworkUrl600?: string;
 	primaryGenreName?: string;
 	trackCount?: number;
+	genres?: string[];
+	releaseDate?: string;
+	contentAdvisoryRating?: string;
+	collectionViewUrl?: string;
 }
+
+/**
+ * Apple files every podcast under a literal "Podcasts" genre alongside its real ones, which says
+ * nothing in a list of podcasts. Dropped by value, so a show genuinely categorised under something
+ * else keeps everything it has.
+ */
+const FILLER_GENRE = 'Podcasts';
+
+/**
+ * `country` is deliberately not read. It reports the **storefront**, not the show: no `country`
+ * param is sent, so Apple answers from the US storefront and every result comes back "USA" — a
+ * search for the British "The Rest Is History" included. A field that's constant and also wrong is
+ * worse than an absent one.
+ */
 
 export class ApplePodcastsError extends Error {}
 
@@ -127,6 +163,10 @@ export async function searchApplePodcasts(term: string): Promise<ApplePodcastRes
 			largeArtworkUrl: httpUrl(entry?.artworkUrl600),
 			genre: text(entry?.primaryGenreName),
 			episodeCount: typeof entry?.trackCount === 'number' ? entry.trackCount : undefined,
+			genres: genreList(entry?.genres),
+			latestEpisodeAt: text(entry?.releaseDate),
+			contentRating: text(entry?.contentAdvisoryRating),
+			applePageUrl: httpUrl(entry?.collectionViewUrl),
 		});
 	}
 
@@ -153,6 +193,17 @@ function parseJson(body: string): Record<string, unknown> | undefined {
 	} catch {
 		return undefined;
 	}
+}
+
+/** The genres worth showing, or undefined when that leaves nothing. */
+function genreList(value: unknown): string[] | undefined {
+	if (!Array.isArray(value)) return undefined;
+	const genres: string[] = [];
+	for (const entry of value) {
+		const genre = text(entry);
+		if (genre && genre !== FILLER_GENRE && !genres.includes(genre)) genres.push(genre);
+	}
+	return genres.length > 0 ? genres : undefined;
 }
 
 function text(value: unknown): string | undefined {

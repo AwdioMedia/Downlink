@@ -30,6 +30,8 @@
 // CSS, so the sizing pass and its resize listener are gone.
 
 import { App, Scope, setIcon } from 'obsidian';
+import { onExternalLinkContextMenu, renderTextWithLinks } from './link-clicks';
+import { httpUrl } from '../utils/urls';
 
 /** One image in the viewer, in the order it reads on screen. */
 export interface LightboxImage {
@@ -38,6 +40,62 @@ export interface LightboxImage {
 	label: string;
 	/** Alt text. The label alone says which level this is, not what it depicts. */
 	alt: string;
+	/**
+	 * A wide image drawn across the top of the pane, above everything else in it — a YouTube channel
+	 * banner over its avatar, the way YouTube's own channel header arranges them.
+	 *
+	 * In the same pane rather than as a step of its own, which is what keeps an arrow key meaning one
+	 * step per thing: in the feed search they walk the results, and a channel that quietly cost two
+	 * presses where its neighbour cost one would break that. The avatar stays the subject — it's what
+	 * the enlarge gesture was reaching for — and the banner is the header above it.
+	 *
+	 * What arrives here is the **whole uncropped upload**, which YouTube requires at 16:9 (2560×1440)
+	 * because it also serves it to TVs; the strip everyone recognises as a banner is the centre band
+	 * YouTube itself crops to for desktop. The stylesheet does that crop, against the upload's own
+	 * documented safe area, so nothing the channel meant to be seen is lost.
+	 */
+	bannerUrl?: string;
+	/**
+	 * What this image is of, in words, under the image.
+	 *
+	 * Absent for the Preview panel's artwork levels: there the image is one thing at several scales
+	 * and the note itself is a keypress away, so there is nothing to say that the note doesn't
+	 * already say better. A feed search result is the opposite case — the whole reason to enlarge a
+	 * cover is to work out which of two identically-named shows you are looking at.
+	 */
+	caption?: LightboxCaption;
+}
+
+/** The block under a captioned image. Every field is something a source actually publishes, and none
+ *  of it is ever written to a note (see CLAUDE.md, "A feed is found by name, not by URL"). */
+export interface LightboxCaption {
+	title: string;
+	/** The publisher, or the channel's @handle. */
+	subtitle?: string;
+	/**
+	 * Lines of `·`-joined segments, rendered in order.
+	 *
+	 * Lines rather than one long run because these are groups that read together — genres beside a
+	 * count, a date beside a rating — and a single run of six segments leaves the reader to find the
+	 * boundaries for themselves.
+	 */
+	details: string[][];
+	/** Plain text. Rendered as text, never as markup — it's a string a stranger published. */
+	description?: string;
+	/** One link out: a show's Apple Podcasts page. A non-http(s) value is dropped. */
+	link?: { url: string; label: string };
+	/**
+	 * How the pane arranges its parts.
+	 *
+	 * `stacked` (the default) centres the image with the caption under it — how a podcast app
+	 * presents a show, and right for a big square cover with three short lines beneath.
+	 *
+	 * `beside` puts the image and the caption in a row under the banner — how youtube.com lays out a
+	 * channel, and what gives a description a column to live in. Stacked, it had the full width of the
+	 * pane and only whatever height the banner and avatar left it, which is the wrong way round for a
+	 * paragraph.
+	 */
+	layout?: 'stacked' | 'beside';
 }
 
 export class ImageLightbox {
@@ -98,9 +156,40 @@ export class ImageLightbox {
 		for (const image of images) {
 			const wrapperEl = this.doc.createElement('div');
 			wrapperEl.addClass('media-wrapper');
-			wrapperEl.createEl('img', {
+			// The banner and the caption are built into the wrapper rather than beside it, because the
+			// wrappers are already one per image and showActive() swaps one in whole — so a pane with
+			// three parts navigates exactly as a pane with one does, with no change to navigation at
+			// all. The class is what confines the column layout to the panes that have a caption.
+			wrapperEl.toggleClass('has-caption', image.caption !== undefined);
+
+			if (image.bannerUrl) {
+				wrapperEl.createEl('img', {
+					cls: 'downlink-lightbox-banner',
+					attr: {
+						src: image.bannerUrl,
+						alt: `Banner: ${image.caption?.title ?? image.label}`,
+						draggable: 'false',
+						decoding: 'async',
+					},
+				});
+			}
+
+			// A `beside` caption puts the image and the text in a row of their own, so the banner above
+			// still spans the whole pane rather than being squeezed into one column of it. The image
+			// then gets a column too, because its "view at source" button belongs under it — the button
+			// is about the channel, where trailing the description made it look like part of the prose.
+			const beside = image.caption?.layout === 'beside';
+			const figureEl = beside ? wrapperEl.createDiv('downlink-lightbox-figure') : wrapperEl;
+			const subjectEl = beside ? figureEl.createDiv('downlink-lightbox-figure-media') : figureEl;
+
+			subjectEl.createEl('img', {
 				attr: { src: image.url, alt: image.alt, draggable: 'false', decoding: 'async' },
 			});
+
+			// Under the avatar in a row, last in the caption when stacked — where the caption already
+			// sits under the cover, so it lands in the same place relative to the image either way.
+			if (beside && image.caption?.link) this.renderAction(subjectEl, image.caption.link);
+			if (image.caption) this.renderCaption(figureEl, image.caption);
 			this.wrapperEls.push(wrapperEl);
 		}
 
@@ -174,6 +263,65 @@ export class ImageLightbox {
 		this.close();
 	}
 
+	/**
+	 * The block under the image: what it is of, and what the source knows about it.
+	 *
+	 * Its clicks are stopped before they reach the media area, whose own listener closes the viewer on
+	 * anything that isn't the image — without this, reading the caption would dismiss it, and the link
+	 * inside it could never be clicked at all.
+	 */
+	private renderCaption(parentEl: HTMLElement, caption: LightboxCaption): void {
+		const captionEl = parentEl.createDiv('downlink-lightbox-caption');
+		captionEl.toggleClass('is-beside', caption.layout === 'beside');
+		captionEl.addEventListener('click', (evt) => evt.stopPropagation());
+
+		captionEl.createDiv({ cls: 'downlink-lightbox-caption-title', text: caption.title });
+		if (caption.subtitle) {
+			captionEl.createDiv({ cls: 'downlink-lightbox-caption-subtitle', text: caption.subtitle });
+		}
+
+		for (const line of caption.details) {
+			const segments = line.filter((segment) => segment !== '');
+			if (segments.length === 0) continue;
+			captionEl.createDiv({ cls: 'downlink-lightbox-caption-details', text: segments.join(' · ') });
+		}
+
+		// Text nodes and anchors, never markup: it's a description a stranger wrote on their own
+		// channel. A channel description is mostly links, and leaving them dead withheld the most
+		// useful thing in it.
+		if (caption.description) {
+			renderTextWithLinks(
+				captionEl.createDiv('downlink-lightbox-caption-description'),
+				caption.description,
+				this.app,
+			);
+		}
+
+		// Only when the image's own column hasn't already drawn it — see the constructor.
+		if (caption.link && caption.layout !== 'beside') this.renderAction(captionEl, caption.link);
+	}
+
+	/**
+	 * The "View on …" button: the way out to the page this pane is describing.
+	 *
+	 * A real anchor with an href, so the left and middle buttons work natively and are deliberately
+	 * left unwired; only the right button needs help, which is the rule every external link Downlink
+	 * draws follows. The title attribute carries the destination, because a button labelled "View on
+	 * YouTube" says nothing about where it lands.
+	 */
+	private renderAction(parentEl: HTMLElement, link: { url: string; label: string }): void {
+		const url = httpUrl(link.url);
+		if (!url) return;
+
+		const linkEl = parentEl.createEl('a', {
+			cls: 'downlink-lightbox-action',
+			text: link.label,
+			href: url,
+			attr: { target: '_blank', rel: 'noopener noreferrer', title: url },
+		});
+		onExternalLinkContextMenu(linkEl, this.app, url);
+	}
+
 	/** Wraps at both ends, as core's does. */
 	private navigate(delta: number): void {
 		const count = this.images.length;
@@ -191,10 +339,15 @@ export class ImageLightbox {
 		// CDN paths, so the artwork level's label is the readable equivalent. The counter is the one
 		// addition to core's titlebar: with no on-screen controls, it's what says the arrow keys go
 		// somewhere. A lone image has nowhere to go, so it shows the label alone.
+		//
+		// A captioned image drops the label and keeps the counter: the caption is already the heading
+		// of the block the image belongs to, and the same name printed twice on one screen reads as a
+		// mistake rather than as emphasis.
 		const image = this.images[this.index];
 		const count = this.images.length;
+		const label = image?.caption ? '' : (image?.label ?? '');
 		this.titleTextEl.setText(
-			count > 1 ? `${image?.label ?? ''} · ${this.index + 1}/${count}` : (image?.label ?? ''),
+			count > 1 ? [label, `${this.index + 1}/${count}`].filter(Boolean).join(' · ') : label,
 		);
 	}
 }

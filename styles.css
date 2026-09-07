@@ -192,6 +192,11 @@ img.downlink-preview-art-round {
  * a full-viewport backdrop, an image contained inside it, a legible title. Where the two overlap
  * they agree, so it doesn't matter which wins. */
 .downlink-lightbox {
+	/* A fixed blue rather than --interactive-accent, which is the one place Downlink's buttons don't
+	 * follow the vault's theme — see the .downlink-lightbox-action rule for why. Dark enough to carry
+	 * white text, and it lightens on hover rather than darkening, because the surround is black. */
+	--downlink-lightbox-action: #2563eb;
+	--downlink-lightbox-action-hover: #3b82f6;
 	position: fixed;
 	inset: 0;
 	z-index: var(--layer-modal);
@@ -244,6 +249,246 @@ img.downlink-preview-art-round {
 	pointer-events: none;
 	color: var(--lightbox-titlebar-color, white);
 	font-size: var(--font-ui-small);
+}
+
+/* A captioned pane — a feed search result, where the image is being enlarged to work out *which*
+ * show it is. Two arrangements, each mirroring how its own source presents the thing:
+ *
+ *   stacked  the image centred with the caption beneath it, which is how a podcast app shows a
+ *            show — a large square cover and a few short lines under it.
+ *   beside   a full-width banner across the top, then the avatar and the caption in a row, which is
+ *            how youtube.com's own channel header reads. It is also the only arrangement that gives
+ *            a channel description a column; stacked, a paragraph got the whole width of the pane
+ *            and whatever height the banner and the avatar had left it.
+ *
+ * The Preview panel's artwork levels carry no caption and never take this class, so they stay the
+ * single centred image they have always been. */
+.downlink-lightbox .media-wrapper.has-caption {
+	/* Shared by the banner and the row below it so their edges line up, and so neither runs the full
+	 * width of a 2560px display. */
+	--downlink-lightbox-pane: min(1100px, 92vw);
+	flex-direction: column;
+	/* Banner to row: enough that they read as a header over a body, not as one block. */
+	gap: var(--size-4-6);
+	padding: var(--size-4-4);
+	box-sizing: border-box;
+}
+
+/* The extra room at the top is not taste — it clears the titlebar. `.lightbox-titlebar` is a sibling
+ * of `.lightbox-content` pinned to `top: 0` across the whole viewer, so nothing in this pane's flow
+ * accounts for it, and at the uniform padding above the counter was drawn *on top of* the banner.
+ * Don't tidy this back to a single `padding`. */
+.downlink-lightbox .media-wrapper.has-caption {
+	padding-top: var(--size-4-10);
+}
+
+/* The image gives up height before anything else does. A flex item's default minimum is its content,
+ * so without min-height it refuses to shrink and pushes the caption off the bottom of the screen
+ * instead — the one failure mode that would make this worse than no caption at all. The padding
+ * moves to the wrapper, which now has a gap to keep the parts apart. */
+.downlink-lightbox .media-wrapper.has-caption img {
+	flex: 0 1 auto;
+	min-height: 0;
+	padding: 0;
+}
+
+/* **The class on the element selector is load-bearing.** The base rule above is
+ * `.downlink-lightbox .media-wrapper img` — specificity (0,2,1) — so a bare `.downlink-lightbox
+ * .downlink-lightbox-banner` at (0,2,0) loses every property they share, and this banner's height cap
+ * silently did nothing at all until the selector grew its `img`. Same trap as `input[type='range']`
+ * in the Preview transport; check the specificity before overriding anything in that base rule.
+ *
+ * What `bannerExternalUrl` returns is the whole uncropped upload, which YouTube requires at 16:9
+ * because it also serves it to TVs — not the strip anyone pictures when they hear "banner". That
+ * strip is the centre band YouTube crops to for a desktop channel page, which is what the ratio and
+ * `cover` reproduce here. It is the upload's own documented safe area, so the crop takes nothing the
+ * channel meant to be seen. */
+.downlink-lightbox .media-wrapper img.downlink-lightbox-banner {
+	flex: 0 0 auto;
+	width: var(--downlink-lightbox-pane);
+	max-width: 100%;
+	height: auto;
+	aspect-ratio: 2560 / 423;
+	max-height: 22vh;
+	object-fit: cover;
+	object-position: center;
+	border-radius: var(--radius-m);
+}
+
+/* The avatar-and-details row. It claims the height the banner doesn't, and min-height: 0 is what
+ * lets the description inside it scroll rather than the row growing to fit the text. */
+/* flex: 0 1 auto, never 1 1 auto. Growing to fill the pane is what put a screen-height gap between
+ * the banner and the avatar: the row took every spare pixel and then centred its own content in the
+ * middle of them. Content-height instead, so the banner and the row are one compact group that the
+ * pane centres together — which lands the banner around the top third of the screen and keeps the
+ * row directly beneath it, at any viewport height. It still shrinks (and the description still
+ * scrolls) when a long description makes the row taller than the pane. */
+.downlink-lightbox-figure {
+	flex: 0 1 auto;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	gap: var(--size-4-12);
+	width: var(--downlink-lightbox-pane);
+	max-width: 100%;
+	min-height: 0;
+}
+
+/* The avatar and its button, stacked. The row's width constraint lives here rather than on the image
+ * it used to sit on: a percentage max-width inside a shrink-to-fit column resolves against a box
+ * whose own width is that same image, which is circular. The column's containing block is the row,
+ * so the percentage means something again. */
+.downlink-lightbox-figure-media {
+	flex: 0 0 auto;
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	justify-content: center;
+	gap: var(--size-4-4);
+	max-width: min(320px, 35%);
+	/* The row is a flex item of a definite-height column, so its height is definite and this percentage
+	 * resolves — which is what lets the avatar inside actually shrink (flex: 0 1 auto, min-height: 0)
+	 * on a window too short for it, instead of the column overrunning the row. */
+	max-height: 100%;
+	min-height: 0;
+}
+
+/* Out-specifies the has-caption img rule above rather than relying on source order, for the reason
+ * the banner's comment gives. The avatar fills its column, which is what caps it — it identifies the
+ * channel, and past a point more pixels of it say nothing more. */
+.downlink-lightbox .media-wrapper.has-caption .downlink-lightbox-figure img {
+	flex: 0 1 auto;
+	max-width: 100%;
+	max-height: 100%;
+	min-height: 0;
+}
+
+.downlink-lightbox-caption {
+	flex: 0 0 auto;
+	display: flex;
+	flex-direction: column;
+	gap: var(--size-2-2);
+	max-width: min(72ch, 90vw);
+	text-align: center;
+	color: var(--lightbox-titlebar-color, white);
+}
+
+/* Beside the avatar the caption is a column of prose, so it takes the rest of the row and stops
+ * centring: a paragraph whose every line starts in a different place is the hard one to read. */
+.downlink-lightbox-caption.is-beside {
+	flex: 1 1 auto;
+	min-width: 0;
+	min-height: 0;
+	max-width: none;
+	overflow: hidden;
+	text-align: start;
+}
+
+.downlink-lightbox-caption-title {
+	font-size: var(--font-ui-large);
+	font-weight: var(--font-semibold);
+	line-height: var(--line-height-tight);
+}
+
+.downlink-lightbox-caption-subtitle {
+	font-size: var(--font-ui-medium);
+	opacity: 0.85;
+}
+
+.downlink-lightbox-caption-details {
+	font-size: var(--font-ui-small);
+	opacity: 0.7;
+}
+
+/* pre-wrap, matching .downlink-preview-meta-description, which already renders this exact string
+ * that way — without it a channel's separate lines run together into one sentence ("Listen to the
+ * podcast here: <url> Follow us on Twitter: <url>"), and the same text reads as two different things
+ * in two places. Scrolled rather than clamped, so a long description can actually be read to the
+ * end; the scrollbar is given a colour of its own because the backdrop here is black whatever the
+ * vault's theme is, and a scroll region with no affordance is one nobody finds. */
+.downlink-lightbox-caption-description {
+	/* On top of the column's own gap: the lines above are a run of short facts and this is a
+	 * paragraph, so they should read as two things rather than as one block. */
+	margin-top: var(--size-4-3);
+	flex: 0 1 auto;
+	min-height: 0;
+	overflow-y: auto;
+	scrollbar-width: thin;
+	scrollbar-color: rgba(255, 255, 255, 0.35) transparent;
+	padding-inline-end: var(--size-4-2);
+	white-space: pre-wrap;
+	text-align: start;
+	font-size: var(--font-ui-small);
+	line-height: var(--line-height-normal);
+	opacity: 0.8;
+}
+
+/* A link the channel wrote into its own description. Underlined rather than coloured, for the
+ * reason the caption's own link is: --text-accent is picked to read against a note, and this sits on
+ * black whatever the vault's theme is. Anywhere-breaking because a URL with a query string on it is
+ * one unbroken token, and a column that can't break it scrolls sideways instead. */
+.downlink-lightbox-caption-description a {
+	color: inherit;
+	text-decoration: underline;
+	overflow-wrap: anywhere;
+}
+
+.downlink-lightbox-caption-description a:hover {
+	opacity: 1;
+	text-decoration-thickness: 2px;
+}
+
+/* The way out to the page this pane describes — under the avatar in a row, last in the caption when
+ * stacked, which is the same place relative to the image either way.
+ *
+ * **The one Downlink button that doesn't take core's accent.** Everywhere else --interactive-accent
+ * is the rule, so the button follows the vault's theme; here the backdrop is black whatever that
+ * theme is, and an accent chosen to read against a note carries no guarantee against black. It's the
+ * same reasoning that keeps the caption's text off --text-accent. Don't "fix" this back to mod-cta. */
+.downlink-lightbox-action {
+	align-self: center;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	padding: var(--size-4-2) var(--size-4-4);
+	border-radius: var(--radius-s);
+	background-color: var(--downlink-lightbox-action);
+	color: #fff;
+	font-size: var(--font-ui-small);
+	font-weight: var(--font-medium);
+	text-decoration: none;
+	white-space: nowrap;
+}
+
+.downlink-lightbox-action:hover {
+	background-color: var(--downlink-lightbox-action-hover);
+	color: #fff;
+	text-decoration: none;
+}
+
+/* Too narrow for two columns: the row stacks back into one, and the text re-centres under the avatar
+ * the way the stacked panes read. */
+@media (max-width: 700px) {
+	.downlink-lightbox-figure {
+		flex-direction: column;
+	}
+
+	.downlink-lightbox-figure-media {
+		max-width: min(320px, 100%);
+	}
+
+	.downlink-lightbox-caption.is-beside {
+		text-align: center;
+	}
+}
+
+/* A short window keeps the image and gives up the prose, which is the priority the whole viewer is
+ * built on — the banner and the description are context, and the cover is the subject. */
+@media (max-height: 640px) {
+	.downlink-lightbox .media-wrapper img.downlink-lightbox-banner,
+	.downlink-lightbox-caption-description {
+		display: none;
+	}
 }
 
 /* The lock, the player and its controls. It stays on screen because it sits **outside** the panel's
@@ -1848,6 +2093,11 @@ button.downlink-dashboard-tab {
 	margin-top: var(--size-2-2);
 }
 
+/* Every row carries a resting background, not just the hovered or selected one: the list is a stack
+ * of choices, and a row is the thing being chosen. Without it the artwork and the text float on the
+ * dashboard's own ground with nothing saying where one row ends and the next begins — which is what
+ * these rows lost when they stopped being <button>s and gave up Obsidian's own button fill. Hence
+ * --interactive-normal and --interactive-hover: the two colours a button would have had. */
 .downlink-feed-result {
 	display: flex;
 	align-items: center;
@@ -1856,6 +2106,7 @@ button.downlink-dashboard-tab {
 	padding: var(--size-2-2);
 	border: 1px solid transparent;
 	border-radius: var(--radius-s);
+	background: var(--interactive-normal);
 	cursor: pointer;
 }
 
@@ -1867,12 +2118,12 @@ button.downlink-dashboard-tab {
 }
 
 .downlink-feed-result:hover:not(.is-subscribed) {
-	background: var(--background-modifier-hover);
+	background: var(--interactive-hover);
 }
 
 .downlink-feed-result.is-selected {
 	border-color: var(--interactive-accent);
-	background: var(--background-modifier-hover);
+	background: var(--interactive-hover);
 }
 
 /* A show already in the vault is listed so the search can answer "you have this", but it isn't a

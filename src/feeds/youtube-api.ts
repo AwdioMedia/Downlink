@@ -439,6 +439,16 @@ export interface YouTubeChannelResult {
 	avatarUrl?: string;
 	subscriberCount?: number;
 	videoCount?: number;
+	/** Plain text, as the Data API publishes it — there is no markup here to render or flatten. */
+	description?: string;
+	/** Views across the whole channel, not any one video. */
+	viewCount?: number;
+	/** When the channel was created, as the API's own ISO timestamp. */
+	createdAt?: string;
+	/** ISO 3166-1 alpha-2. The **channel's** own country, unlike Apple's storefront field. */
+	country?: string;
+	/** Fetchable banner URL — already sized, so it can go straight into an `<img src>`. */
+	bannerUrl?: string;
 }
 
 /**
@@ -446,9 +456,10 @@ export interface YouTubeChannelResult {
  * its UC... ID or having its URL to hand.
  *
  * Two calls, 101 units. `search.list` is the expensive one (SEARCH_UNITS) and answers the actual
- * question; `channels.list` then costs a single unit for the handle and the subscriber/video counts,
- * which `search.list` doesn't return and which are the only things telling two channels with nearly
- * the same name apart. That second call is allowed to fail without taking the search with it: the
+ * question; `channels.list` then costs a single unit for everything `search.list` doesn't return and
+ * which is what tells two channels with nearly the same name apart: the handle, the counts, the
+ * description, the banner. All of them are free on that one call, because quota is charged per call
+ * rather than per part — which is the only reason asking for all of them isn't a decision. That second call is allowed to fail without taking the search with it: the
  * rows are still addable without it, and listPage has already reported the failure to the health
  * tile either way.
  *
@@ -482,13 +493,22 @@ export async function searchYouTubeChannels(apiKey: string, term: string): Promi
 	if (results.length === 0) return results;
 
 	try {
-		const details = await listChannels(apiKey, ['snippet', 'statistics'], {
+		// brandingSettings rides along free: quota is charged per call, not per part, so this is the
+		// same single unit the handle and the counts already cost.
+		const details = await listChannels(apiKey, ['snippet', 'statistics', 'brandingSettings'], {
 			id: results.map((result) => result.channelId).join(','),
 		});
 		const byId = new Map(details.map((item) => [item.id, item] as const));
 		for (const result of results) {
-			const { snippet, statistics } = byId.get(result.channelId) ?? {};
+			const { snippet, statistics, brandingSettings } = byId.get(result.channelId) ?? {};
 			result.handle = snippet?.customUrl ?? '';
+			result.description = snippet?.description?.trim() || undefined;
+			result.createdAt = snippet?.publishedAt;
+			result.country = snippet?.country;
+			result.viewCount = parseCount(statistics?.viewCount);
+			// Never the raw brandingSettings value: it arrives with no size suffix and is not usable
+			// as an <img src> until one is appended.
+			result.bannerUrl = sizeBannerUrl(brandingSettings?.image?.bannerExternalUrl);
 			// A channel hiding its count still reports "0", so the flag has to suppress the number
 			// rather than let a wrong zero onto the row — same rule as the channel note's.
 			result.subscriberCount =

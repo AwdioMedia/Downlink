@@ -22,6 +22,7 @@
 // other plugins have added to them.
 
 import { App, Keymap, Menu, Notice, PaneType, Workspace } from 'obsidian';
+import { httpUrl } from '../utils/urls';
 
 /**
  * The two mouse buttons that mean "follow this": primary and middle. Anything else — right button,
@@ -171,4 +172,63 @@ export function onInternalLinkContextMenu(
 /** Wires an anchor Downlink drew to somewhere outside the vault so right-clicking it opens the URL menu. */
 export function onExternalLinkContextMenu(el: HTMLElement, app: App, url: string): void {
 	el.addEventListener('contextmenu', (evt) => showExternalLinkMenu(app, evt, url));
+}
+
+/**
+ * A run of `http(s)://` in plain text. Deliberately greedy to the next whitespace: a YouTube
+ * description's links carry query strings ("?utm_campaign=mbd_yt&utm_medium=multimedia"), and a
+ * pattern that stopped at the first `&` or `=` would hand back a link to the wrong page.
+ */
+const URL_PATTERN = /https?:\/\/\S+/g;
+
+/**
+ * Characters trimmed off the end of a match before it's treated as a URL. A link at the end of a
+ * sentence is followed by that sentence's punctuation, not by part of its path, and `\S+` has no way
+ * to tell them apart. Whatever comes off goes back as text, so the description reads as written.
+ */
+const TRAILING_PUNCTUATION = /[.,;:!?)\]}>"']+$/;
+
+/**
+ * Writes plain text into an element, turning the `http(s)` URLs in it into working links.
+ *
+ * This is the case where Downlink has to draw the anchor as well as wire it: the text is a channel
+ * description published as plain text, so there is no markup to render and no anchors to annotate —
+ * but it is mostly links, and they are exactly what someone reading it wants to follow.
+ *
+ * Appended as text nodes rather than as markup, and never through `innerHTML`: it's a string a
+ * stranger typed into their own channel. That also keeps `white-space: pre-wrap` working, so the
+ * author's own line breaks survive.
+ *
+ * Only URLs are linked — not `#hashtags`, not `@mentions`, not timestamps. There is no destination
+ * Downlink could point those at without inventing one.
+ */
+export function renderTextWithLinks(el: HTMLElement, text: string, app: App): void {
+	let cursor = 0;
+
+	// Module-level and global, so lastIndex has to be reset before each walk.
+	URL_PATTERN.lastIndex = 0;
+	for (let match = URL_PATTERN.exec(text); match !== null; match = URL_PATTERN.exec(text)) {
+		const trimmed = match[0].replace(TRAILING_PUNCTUATION, '');
+		// The same guard every publisher-supplied URL passes: a `javascript:` scheme in a renderer
+		// with Node integration is a real hazard. A match that fails it falls through to the text
+		// below rather than being dropped — the description has to still read as its author wrote it.
+		const url = httpUrl(trimmed);
+		if (!url) continue;
+
+		if (match.index > cursor) el.appendText(text.slice(cursor, match.index));
+
+		// A real href with target="_blank", so the left and middle buttons work natively and are
+		// deliberately left unwired; only the right button needs help. The title carries the
+		// destination like every other external link Downlink draws.
+		const linkEl = el.createEl('a', {
+			text: url,
+			href: url,
+			attr: { target: '_blank', rel: 'noopener noreferrer', title: url },
+		});
+		onExternalLinkContextMenu(linkEl, app, url);
+
+		cursor = match.index + trimmed.length;
+	}
+
+	if (cursor < text.length) el.appendText(text.slice(cursor));
 }

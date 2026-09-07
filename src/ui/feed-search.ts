@@ -24,7 +24,7 @@
 import { setIcon } from 'obsidian';
 import DownlinkPlugin from '../main';
 import { addClearButton } from './clear-button';
-import { ImageLightbox, LightboxImage } from './image-lightbox';
+import { ImageLightbox, LightboxCaption, LightboxImage } from './image-lightbox';
 
 /**
  * Idle time before a typed term is searched, for a `debounce` source.
@@ -54,6 +54,14 @@ export interface FeedSearchArtwork {
 	label: string;
 	/** Channel avatars are round; podcast cover art is square. */
 	round?: boolean;
+	/**
+	 * A wide image the viewer draws above this one in the same pane — a YouTube channel's banner.
+	 *
+	 * Not a second entry in the viewer, which would make one result cost two arrow presses where its
+	 * neighbour costs one. Absent for a source that publishes no such image, which is both of them
+	 * for a podcast.
+	 */
+	bannerUrl?: string;
 }
 
 /** One row, flattened out of whatever the source's own result type is. Only `feedUrl` goes any
@@ -67,6 +75,20 @@ export interface FeedSearchResult {
 	artwork?: FeedSearchArtwork;
 	/** The `·`-joined line under the title. "Already in your vault" is appended by the renderer. */
 	details: string[];
+	/**
+	 * What the fullscreen viewer says under this row's artwork — everything the source knows that a
+	 * 48px row has no room for.
+	 *
+	 * It exists because enlarging a cover was answering a question it didn't ask. A search for
+	 * "morning brew daily" returns the show's own feed and a re-upload of it back to back, with the
+	 * same title, the same publisher-ish name and the same artwork; at full size they are still
+	 * identical. The fields that separate them — when each last published, where the feed is hosted —
+	 * were already in the payload and shown nowhere.
+	 *
+	 * Built by the source, like every other field here, so each stays the one place that knows its own
+	 * vocabulary. None of it goes any further than the picker.
+	 */
+	caption?: LightboxCaption;
 }
 
 /** Where results come from, and how the field asking for them behaves. */
@@ -325,6 +347,8 @@ export function renderFeedSearch(
 				url: artwork.largeUrl ?? artwork.url,
 				label: result.title,
 				alt: `${artwork.label}: ${result.title}`,
+				bannerUrl: artwork.bannerUrl,
+				caption: result.caption,
 			});
 		}
 

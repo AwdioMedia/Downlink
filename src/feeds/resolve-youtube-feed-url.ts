@@ -62,6 +62,20 @@ export function namesYouTubeChannel(rawInput: string): boolean {
 
 /** The Atom feed for a channel ID. YouTube's feed endpoint takes an ID and nothing else, which is
  *  the whole reason the resolution above exists. */
+/**
+ * A channel's own page on youtube.com — what "View on YouTube" opens.
+ *
+ * The handle form is the one a reader recognizes, and `channels.list` publishes it as `customUrl`,
+ * which is `@name` for every current channel. Anything else falls back to the `/channel/UC…` form,
+ * which always resolves: a legacy vanity name would need `/c/` or `/user/` and nothing in the value
+ * itself says which, so guessing would produce a link to nowhere.
+ */
+export function youtubeChannelUrl(channelId: string, handle?: string): string {
+	const trimmed = handle?.trim() ?? '';
+	if (trimmed.startsWith('@')) return `https://www.youtube.com/${trimmed}`;
+	return `https://www.youtube.com/channel/${channelId}`;
+}
+
 export function youtubeFeedUrl(channelId: string): string {
 	return `https://www.youtube.com/feeds/videos.xml?channel_id=${channelId}`;
 }
