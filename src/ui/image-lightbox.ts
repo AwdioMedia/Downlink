@@ -90,10 +90,14 @@ export interface LightboxCaption {
 	 * `stacked` (the default) centres the image with the caption under it — how a podcast app
 	 * presents a show, and right for a big square cover with three short lines beneath.
 	 *
-	 * `beside` puts the image and the caption in a row under the banner — how youtube.com lays out a
-	 * channel, and what gives a description a column to live in. Stacked, it had the full width of the
-	 * pane and only whatever height the banner and avatar left it, which is the wrong way round for a
-	 * paragraph.
+	 * `beside` puts the image and the caption in a row, under the banner where there is one — how
+	 * youtube.com lays out a channel, and what gives a description a column to live in. It is also the
+	 * only arrangement whose description actually scrolls: stacked, the caption is content-height, so
+	 * the paragraph grows and the *image* is what gives way.
+	 *
+	 * Every captioned pane uses it. `stacked` is kept as the default for a caption that might one day
+	 * be added to a Preview artwork level — a single image at several scales, where a row would leave
+	 * an empty column — but nothing passes it today.
 	 */
 	layout?: 'stacked' | 'beside';
 }
@@ -180,6 +184,11 @@ export class ImageLightbox {
 			// is about the channel, where trailing the description made it look like part of the prose.
 			const beside = image.caption?.layout === 'beside';
 			const figureEl = beside ? wrapperEl.createDiv('downlink-lightbox-figure') : wrapperEl;
+			// What the image in this row is *for*, and the banner is the tell. A channel pane's avatar
+			// is a token under a header that already fills the pane, so its column is capped small; a
+			// podcast pane has no banner and nothing else in it, so the cover is the pane's whole
+			// visual identity and gets a wider one. Only the cap moves — the arrangement is the same.
+			if (beside) figureEl.toggleClass('has-banner', image.bannerUrl !== undefined);
 			const subjectEl = beside ? figureEl.createDiv('downlink-lightbox-figure-media') : figureEl;
 
 			subjectEl.createEl('img', {

@@ -211,11 +211,12 @@ function indexRow(result: PodcastIndexResult): FeedSearchResult {
 /**
  * A show's caption, as the Podcast Index has it — the row's fields plus the ones it had no room for.
  *
- * Stays `stacked` deliberately, even though the reason a podcast is stacked was that it had no
- * description to give a column to. Only half of that premise changed: `beside` is a banner above an
- * avatar-and-details row, mirroring how a channel page reads, and without a banner it degrades to a
- * square cover next to a paragraph — which is how no podcast app presents a show. It would also mean
- * the same kind of thing laid out two different ways depending on which search happened to be on.
+ * `beside`, like every other captioned pane. This one was stacked until the Podcast Index started
+ * answering with cover art several times the size Apple's does: stacked, the image takes every pixel
+ * the caption doesn't need, so a 3000px cover claimed the screen and squeezed the show's own facts
+ * into a strip along the bottom — including the description, which is the block that most needed the
+ * room. A row gives the two a column each, and it is what makes the description scrollable at all:
+ * only `is-beside` has the definite height its overflow resolves against.
  *
  * The episode count is worth knowing about: it's what the directory has seen across its whole crawl
  * history, so for a windowed feed it runs ahead of the `<item>` count and ahead of the show note's
@@ -225,6 +226,7 @@ function indexRow(result: PodcastIndexResult): FeedSearchResult {
 function indexCaption(result: PodcastIndexResult): LightboxCaption {
 	const latest = formatDate(result.newestItemAt);
 	return {
+		layout: 'beside',
 		title: result.title,
 		subtitle: result.author,
 		details: [
@@ -254,11 +256,15 @@ function indexCaption(result: PodcastIndexResult): LightboxCaption {
  *
  * There is no description, because Apple publishes none for a show: that field exists only on its
  * podcastEpisode entity, and the picker deliberately doesn't fetch a feed to go and find one.
-
+ *
+ * `beside` even so, and the emptier column it leaves is the price. Apple and the Podcast Index answer
+ * the same question about the same kind of thing, and a show that changed shape on screen depending
+ * on which search happened to be switched on would read as two different features.
  */
 function showCaption(result: ApplePodcastResult): LightboxCaption {
 	const latest = formatDate(result.latestEpisodeAt);
 	return {
+		layout: 'beside',
 		title: result.title,
 		subtitle: result.author,
 		details: [

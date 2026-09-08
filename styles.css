@@ -252,14 +252,17 @@ img.downlink-preview-art-round {
 }
 
 /* A captioned pane — a feed search result, where the image is being enlarged to work out *which*
- * show it is. Two arrangements, each mirroring how its own source presents the thing:
+ * show it is. Two arrangements:
  *
- *   stacked  the image centred with the caption beneath it, which is how a podcast app shows a
- *            show — a large square cover and a few short lines under it.
- *   beside   a full-width banner across the top, then the avatar and the caption in a row, which is
- *            how youtube.com's own channel header reads. It is also the only arrangement that gives
- *            a channel description a column; stacked, a paragraph got the whole width of the pane
- *            and whatever height the banner and the avatar had left it.
+ *   beside   the image and the caption in a row, under a banner where the source publishes one,
+ *            which is how youtube.com's own channel header reads. Every captioned pane uses it. It
+ *            is the only arrangement that gives the caption a column of its own, and therefore the
+ *            only one whose description scrolls rather than growing until it has squeezed the image
+ *            it belongs to — see .downlink-lightbox-caption.is-beside below.
+ *   stacked  the image centred with the caption beneath it. The default in the type, and what every
+ *            podcast pane used to be, until a directory that answers with 3000px cover art made the
+ *            trade plain: stacked, the image takes every pixel the caption doesn't ask for, so the
+ *            show's own facts ended up in a strip along the bottom of the screen.
  *
  * The Preview panel's artwork levels carry no caption and never take this class, so they stay the
  * single centred image they have always been. */
@@ -345,12 +348,24 @@ img.downlink-preview-art-round {
 	align-items: center;
 	justify-content: center;
 	gap: var(--size-4-4);
+	/* The channel case: a banner already fills the top of the pane and identifies the channel, so the
+	 * avatar below it is a token beside the details rather than the thing being looked at. See the
+	 * no-banner rule below for the other half. */
 	max-width: min(320px, 35%);
 	/* The row is a flex item of a definite-height column, so its height is definite and this percentage
 	 * resolves — which is what lets the avatar inside actually shrink (flex: 0 1 auto, min-height: 0)
 	 * on a window too short for it, instead of the column overrunning the row. */
 	max-height: 100%;
 	min-height: 0;
+}
+
+/* A pane with no banner — a podcast, where the cover art is the pane's whole visual identity rather
+ * than a token under a header. It gets the wider column: the reason to enlarge a cover at all is to
+ * work out which of two identically-named shows you are looking at, and a 320px square answers that
+ * less well than the caption beside it needs it to be small. Still a cap and not a free-for-all —
+ * past a point the caption is what has something left to say. */
+.downlink-lightbox-figure:not(.has-banner) .downlink-lightbox-figure-media {
+	max-width: min(440px, 45%);
 }
 
 /* Out-specifies the has-caption img rule above rather than relying on source order, for the reason
@@ -373,13 +388,27 @@ img.downlink-preview-art-round {
 	color: var(--lightbox-titlebar-color, white);
 }
 
-/* Beside the avatar the caption is a column of prose, so it takes the rest of the row and stops
- * centring: a paragraph whose every line starts in a different place is the hard one to read. */
+/* Beside the image the caption is a column of prose, so it takes the rest of the row and stops
+ * centring: a paragraph whose every line starts in a different place is the hard one to read.
+ *
+ * **This is also the arrangement that makes the description scroll, and stacked could not.** A flex
+ * item's main size is resolved before its cross size, so a stacked caption's height was computed
+ * against its *max-content* width — text unwrapped, which under `pre-wrap` is one line per hard
+ * break — and it kept that height once the real 72ch width wrapped the same text into three times as
+ * many lines. The description was left in a box sized for a paragraph it no longer held. In a row the
+ * caption's main size is its **width**, definite after flexing, so its height is measured against the
+ * width the text actually wraps at.
+ *
+ * `max-height: 100%` is the other half, and it resolves for the reason .downlink-lightbox-figure-media's
+ * does: the row is a flex item of a definite-height column, so its height is definite. Without it
+ * `align-items: center` leaves the caption at content height and a long description simply overflows
+ * the pane, top and bottom, rather than scrolling inside it. */
 .downlink-lightbox-caption.is-beside {
 	flex: 1 1 auto;
 	min-width: 0;
 	min-height: 0;
 	max-width: none;
+	max-height: 100%;
 	overflow: hidden;
 	text-align: start;
 }
@@ -490,7 +519,8 @@ img.downlink-preview-art-round {
 		flex-direction: column;
 	}
 
-	.downlink-lightbox-figure-media {
+	.downlink-lightbox-figure-media,
+	.downlink-lightbox-figure:not(.has-banner) .downlink-lightbox-figure-media {
 		max-width: min(320px, 100%);
 	}
 
@@ -498,6 +528,14 @@ img.downlink-preview-art-round {
 		text-align: center;
 	}
 
+	/* Stacked again, the caption's main size is its height once more — so it is measured against a
+	 * max-content width and the description is left in a box sized for text that hadn't wrapped yet
+	 * (see .downlink-lightbox-caption.is-beside). An explicit cap gives overflow-y something concrete
+	 * to act on however the flex chain resolves, which is the same fix, and the same reasoning, as the
+	 * stacked rule above. Specificity is (0,3,0), matching that rule and winning on source order. */
+	.downlink-lightbox-caption.is-beside .downlink-lightbox-caption-description {
+		max-height: 30vh;
+	}
 }
 
 /* A short window keeps the image and gives up the prose, which is the priority the whole viewer is
