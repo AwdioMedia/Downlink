@@ -65,7 +65,8 @@ interface Row {
 	title: string;
 	author: string;
 	artworkUrl?: string;
-	/** The publisher's own description, still as published. Flattened plugin-side by
+	/** The publisher's own description, still as published and in full — see searchUrl on `fulltext`,
+	 *  without which this arrives truncated to 100 words. Flattened plugin-side by
 	 *  flattenHtmlToText, which needs a DOMParser this runtime doesn't have. */
 	description?: string;
 	categories?: string[];
@@ -147,8 +148,17 @@ export default {
 	},
 };
 
+/**
+ * `fulltext` is not optional polish — without it the API truncates every text field to **100 words**
+ * and appends its own `...`, which is what reached the picker's caption as a show description cut off
+ * mid-sentence. It costs nothing: same endpoint, same one request, same quota.
+ *
+ * Sent with a value rather than bare, though the API documents it as usable either way — a bare key
+ * serializes as `fulltext=`, and a server that reads the value instead of testing for the key would
+ * see an empty string and truncate anyway.
+ */
 function searchUrl(term: string): string {
-	const params = new URLSearchParams({ q: term, max: String(RESULT_LIMIT) });
+	const params = new URLSearchParams({ q: term, max: String(RESULT_LIMIT), fulltext: '1' });
 	return `${PI_SEARCH}?${params.toString()}`;
 }
 
