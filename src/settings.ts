@@ -61,6 +61,22 @@ export interface DownlinkSettings {
 	 */
 	searchYouTube: boolean;
 	/**
+	 * Whether adding a podcast searches the Podcast Index instead of Apple's directory.
+	 *
+	 * **Off by default, and that is the one deliberate departure from the two searches above.**
+	 * Both of those send the term to a third party the user already deals with; this one sends it to
+	 * Downlink's own server — a Cloudflare Worker holding a single Podcast Index key, because that
+	 * API's terms forbid shipping credentials in an open-source project and asking every user to
+	 * register for their own is friction that stops a feature being used. The proxy retains nothing
+	 * and its source is published in worker/, but routing your typing through the developer's
+	 * infrastructure should be a thing you chose rather than a default you'd have to discover.
+	 *
+	 * What it buys: the Podcast Index carries the Podcasting 2.0 tags Downlink already parses, so a
+	 * row can say what a show supports before it's added, and it publishes a show description where
+	 * Apple publishes none. See src/feeds/podcast-index.ts.
+	 */
+	searchPodcastIndex: boolean;
+	/**
 	 * How the dashboard's feeds list is sorted.
 	 *
 	 * Persisted, and deliberately not offered in this settings tab: it's set from the control on the
@@ -148,6 +164,7 @@ export const DEFAULT_SETTINGS: DownlinkSettings = {
 	subfolderStructure: 'seasons',
 	searchApplePodcasts: true,
 	searchYouTube: true,
+	searchPodcastIndex: false,
 	feedSort: 'name-asc',
 	youtubeApiKeySecretId: '',
 	youtubeDailyQuota: 10000,
@@ -349,6 +366,33 @@ export class DownlinkSettingTab extends PluginSettingTab {
 			.addToggle((toggle) =>
 				toggle.setValue(this.plugin.settings.searchYouTube).onChange(async (value) => {
 					this.plugin.settings.searchYouTube = value;
+					await this.plugin.saveSettings();
+				}),
+			);
+
+		new Setting(containerEl)
+			.setName('Search the Podcast Index')
+			.setDesc(
+				createFragment((desc) => {
+					desc.appendText(
+						'Search the Podcast Index instead of Apple Podcasts when adding a podcast. It knows ' +
+							'which shows support Podcasting 2.0 features, and it publishes a show description ' +
+							'where Apple publishes none.',
+					);
+					desc.createEl('br');
+					desc.createSpan({
+						cls: 'downlink-setting-warning',
+						text:
+							'Unlike the two searches above, this one sends the term you type to Downlink’s own ' +
+							'server, which forwards it to the Podcast Index. Nothing is stored: no search terms, ' +
+							'no IP addresses, no record that you searched. The server’s source code is published ' +
+							'with Downlink so you can check that.',
+					});
+				}),
+			)
+			.addToggle((toggle) =>
+				toggle.setValue(this.plugin.settings.searchPodcastIndex).onChange(async (value) => {
+					this.plugin.settings.searchPodcastIndex = value;
 					await this.plugin.saveSettings();
 				}),
 			);

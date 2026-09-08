@@ -93,6 +93,13 @@ export interface FeedSearchResult {
 
 /** Where results come from, and how the field asking for them behaves. */
 export interface FeedSearchSource {
+	/**
+	 * Which source this is, for the state guard in renderFeedSearch.
+	 *
+	 * Deliberately not `name`: that's a display string, and rewording "Apple Podcasts" to "Apple"
+	 * would silently disarm the guard rather than fail loudly.
+	 */
+	id: string;
 	/** Named in the status line: "Searching YouTube…". */
 	name: string;
 	/** What a row *is*, plural: "No channels found for …". */
@@ -122,6 +129,14 @@ export interface FeedSearchSource {
 	emptyError: string;
 	unselectedError: string;
 	search(term: string): Promise<FeedSearchResult[]>;
+	/**
+	 * An extra line under the status, for a source that has something to say about results it just
+	 * returned — today, only that it answered from a fallback directory rather than itself.
+	 *
+	 * Consulted after each paint rather than returned from `search`, so a source can report it
+	 * without every other source's signature changing to carry a field it never sets.
+	 */
+	notice?(): string | undefined;
 }
 
 export interface FeedSearchState {
@@ -140,6 +155,14 @@ export interface FeedSearchState {
 	 * order.
 	 */
 	queryId: number;
+	/**
+	 * Which source the results above came from, or undefined before the first render.
+	 *
+	 * State is keyed by feed *type* rather than by source, so one podcast state is shared by Apple
+	 * and the Podcast Index. Without this, switching sources with the dashboard open would repaint
+	 * one directory's rows under the other's name — see the guard in renderFeedSearch.
+	 */
+	sourceId?: string;
 	/** Pending debounce timer, cleared whenever the term changes or the control is rebuilt. */
 	timer?: number;
 	/**
@@ -250,6 +273,14 @@ export function renderFeedSearch(
 	source: FeedSearchSource,
 	options: FeedSearchOptions = {},
 ): void {
+	// State is per feed type, not per source, so a podcast field that switched directories is still
+	// holding the previous one's rows. Nothing else catches this: the debounce catch-up at the end
+	// of this function is gated on the term being unanswered, and after a source switch it isn't —
+	// so the results would sit there under the new source's name until the user typed again. A live
+	// path, since toggling the setting triggers 'data-changed' and the dashboard re-renders itself.
+	if (state.sourceId !== undefined && state.sourceId !== source.id) resetFeedSearch(state);
+	state.sourceId = source.id;
+
 	// A timer from a previous render would fire holding detached elements. The term it was going to
 	// search is still in state, so it gets rescheduled below if it's still unanswered.
 	window.clearTimeout(state.timer);
@@ -290,6 +321,16 @@ export function renderFeedSearch(
 	const statusEl = hosts.resultsEl.createDiv({ cls: 'downlink-feed-search-status' });
 	const listEl = hosts.resultsEl.createDiv({ cls: 'downlink-feed-results' });
 
+	// A source that answered from somewhere other than itself says so here. Silence would be the
+	// real failure: a search that quietly returns another directory's rows under this one's name is
+	// worse than one that admits it couldn't answer.
+	const appendNotice = () => {
+		const notice = source.notice?.();
+		if (!notice) return;
+		statusEl.createEl('br');
+		statusEl.createSpan({ cls: 'downlink-feed-search-fallback', text: notice });
+	};
+
 	const paintResults = () => {
 		statusEl.empty();
 		statusEl.removeClass('downlink-feed-search-error');
@@ -320,6 +361,7 @@ export function renderFeedSearch(
 
 		if (state.status === 'done' && state.results.length === 0) {
 			statusEl.setText(`No ${source.itemPlural} found for "${state.resultsTerm}".`);
+			appendNotice();
 			return;
 		}
 
@@ -332,6 +374,7 @@ export function renderFeedSearch(
 
 		const count = state.results.length;
 		statusEl.setText(`${count} result${count === 1 ? '' : 's'} — select one to add.`);
+		appendNotice();
 
 		// Built once for the whole list rather than per row: clicking one row's artwork opens every
 		// result's, so the viewer's arrow keys walk the results the way the eye does. Each image is a

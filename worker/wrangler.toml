@@ -1,0 +1,38 @@
+name = "downlink-podcast-index"
+main = "src/index.ts"
+compatibility_date = "2026-09-07"
+
+# One address, on the product's own domain.
+#
+# `workers_dev = false` is not cosmetic. Left on, the *.workers.dev URL stays live as a second and
+# unadvertised way in — and that subdomain is heavily abused for phishing, to the point that security
+# vendors recommend blocking it at proxies and mail gateways. Users behind such a filter would fail
+# silently, since the plugin falls back to Apple Podcasts without an error; they would simply never
+# see a Podcast Index result. The custom domain is also what makes the endpoint self-evidently
+# Downlink's own to anyone reading the plugin source, which is the whole basis on which a user is
+# asked to route their typing through it.
+#
+# Wrangler creates the DNS record on first deploy. It cannot claim a hostname that already has a
+# CNAME, so check the downlink.io zone if the first deploy refuses.
+workers_dev = false
+
+[[routes]]
+pattern = "search.downlink.io"
+custom_domain = true
+
+# Deliberately no [observability] block and no Logpush. The search term is in the request body and
+# must not be written anywhere - see the privacy notes at the top of src/index.ts.
+
+# Secrets, set with wrangler rather than stored here:
+#   wrangler secret put PI_KEY
+#   wrangler secret put PI_SECRET
+
+# Optional per-term rate limiting. The Worker soft-checks for this binding, so it deploys fine
+# without it and the free plan's own 100k requests/day stays the backstop. Uncomment to enable, and
+# confirm the binding is available on your plan before relying on it.
+#
+# [[unsafe.bindings]]
+# name = "RATE_LIMITER"
+# type = "ratelimit"
+# namespace_id = "1001"
+# simple = { limit = 60, period = 60 }

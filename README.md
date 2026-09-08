@@ -141,7 +141,9 @@ Create databases
 > We default to streaming to save you disc space. You can choose to download media files by default in advanced settings.
 
 **Telemetry?**
-> No. None. No telemetry. No tracking. No reporting back to an outside server. Outbound traffic is the feeds you subscribe to, plus API calls to Apple Podcasts, the Podcast Index, YouTube, etc. Searching Apple Podcasts sends the term you type and nothing else — no vault contents, no note titles, no list of what you're subscribed to — and it can be turned off entirely in Advanced settings.
+> No. None. No telemetry. No tracking. Downlink never reports on you, and never phones home to say what you have in your vault or what you're doing with it. Outbound traffic is the feeds you subscribe to, plus API calls to Apple Podcasts, the Podcast Index, YouTube, etc.
+> Searching sends the term you type and nothing else — no vault contents, no note titles, no list of what you're subscribed to — and every search can be turned off in Advanced settings.
+> One search is worth spelling out. **Searching the Podcast Index** (off by default) sends your search term to a small server we run at Cloudflare, which forwards it to the Podcast Index and hands back the results. It exists because the Podcast Index requires an API key and its terms forbid shipping one inside an open-source project — so this is what saves you from having to register for a key of your own. **Nothing is stored there**: not the term, not your IP address, not the fact that you searched. Your term travels in the request body rather than the URL specifically so that it never lands in a server log. The whole thing is about eighty lines and its source is published with Downlink in `worker/`, so you can read exactly what it does rather than take our word for it. If you'd rather it didn't happen at all, leave the setting off and Downlink searches Apple Podcasts instead.
 
 **How does Downlink handle duplicate entries?**
 > We log podcast and episode GUIDs so as to avoid duplicate entries.
@@ -161,11 +163,11 @@ Create databases
 > Your key is stored in Obsidian's own encrypted keychain (**Settings → Keychain**), not by Downlink. Downlink's settings pane only links to it, so the key never lands in a plugin config file or syncs with your vault.
 > Refer to https://docs.downlink.io for setup help.
 
-**Why do I need to provide my own Podcast Index API key?**
-> We use Apple Podcasts to search for podcasts to add to your vault, but the data Apple provides is limited (basic metadata, cover art, RSS URL, etc.); no API key required.
-> You can supercharge your search using the Podcast Index, but you'll need to secure your own API key.
-> Refer to https://docs.downlink.io for setup help.
-> We also allow users to completely turn off Apple Search in Advanced Settings; Downlink will fall back to requiring manually pasting in RSS feed URLs.
+**Do I need a Podcast Index API key?**
+> No. You used to, and now you don't.
+> By default Downlink searches Apple Podcasts, which needs no account and no key, but the data Apple gives back is thin — a title, an author, cover art, a genre, an episode count. The Podcast Index knows more: whether a feed is still being crawled, whether its publisher has locked it against imports, how many episodes it has published across its whole history rather than just the ones currently in the feed, and a description of the show, which Apple doesn't publish at all.
+> The Podcast Index requires an API key, and its terms of service forbid embedding credentials in an open-source project. Rather than make every user register for one, we run a small proxy at Cloudflare that holds a single key. Turn on **Search the Podcast Index** in Advanced settings to use it. See the Telemetry answer above for exactly what that sends and what is kept (nothing), or read `worker/` for the source.
+> Both searches are optional. With both off, you add podcasts by pasting an RSS feed URL, which the field accepts either way.
 
 **Mobile support?**
 > We are desktop only for now.
@@ -209,7 +211,7 @@ toggle behaves. It's tested against the Podcast Standards Project's
 See [ROADMAP.md](./ROADMAP.md) for what's planned and what each item is waiting on.
 
 Highlights:
-- **Podcasting** — `<podcast:podping>` live notifications, `<podcast:publisher>` networks (including subscribing to a whole network from one publisher feed), transcripts, Podcast Index search
+- **Podcasting** — `<podcast:podping>` live notifications, `<podcast:publisher>` networks (including subscribing to a whole network from one publisher feed), transcripts
 - **YouTube** — series with seasons and episodes, once the Data API exposes them
 - **Views** — per-channel dashboards, a playlists view
 - **Playback** — optional local downloads

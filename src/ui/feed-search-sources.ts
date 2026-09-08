@@ -8,9 +8,10 @@
 
 import DownlinkPlugin from '../main';
 import { ApplePodcastResult, searchApplePodcasts } from '../feeds/apple-podcasts';
+import { PodcastIndexResult, podcastIndexPageUrl, searchPodcastIndex } from '../feeds/podcast-index';
 import { YouTubeChannelResult, requireYouTubeApiKey, searchYouTubeChannels } from '../feeds/youtube-api';
 import { namesYouTubeChannel, youtubeChannelUrl, youtubeFeedUrl } from '../feeds/resolve-youtube-feed-url';
-import { FeedSearchSource } from './feed-search';
+import { FeedSearchResult, FeedSearchSource } from './feed-search';
 import { LightboxCaption } from './image-lightbox';
 import { formatCountry, formatDate } from './format';
 import { DownlinkFeedType } from '../types';
@@ -25,7 +26,14 @@ import { httpUrl } from '../utils/urls';
  * against the same Data API key ingestion does.
  */
 export function activeFeedSearchSource(plugin: DownlinkPlugin, type: DownlinkFeedType): FeedSearchSource | undefined {
-	if (type === 'podcast') return plugin.settings.searchApplePodcasts ? applePodcastsSource() : undefined;
+	if (type === 'podcast') {
+		// The Podcast Index wins wherever it's switched on, and Apple is what's left. Off by default,
+		// which is the one place these two differ from the YouTube gate below: this is the only search
+		// that sends the term to Downlink's own server rather than to a directory the user already
+		// deals with, and that should be a thing they chose. See searchPodcastIndex in settings.ts.
+		if (plugin.settings.searchPodcastIndex) return podcastIndexSource();
+		return plugin.settings.searchApplePodcasts ? applePodcastsSource() : undefined;
+	}
 	if (type !== 'youtube' || !plugin.settings.searchYouTube) return undefined;
 
 	// Linked, and to a secret the keychain still holds — checked through listSecrets rather than
@@ -44,6 +52,7 @@ export function activeFeedSearchSource(plugin: DownlinkPlugin, type: DownlinkFee
  */
 export function applePodcastsSource(): FeedSearchSource {
 	return {
+		id: 'apple',
 		name: 'Apple Podcasts',
 		itemPlural: 'podcasts',
 		placeholder: 'Search Apple Podcasts or paste feed URL',
@@ -82,6 +91,7 @@ export function applePodcastsSource(): FeedSearchSource {
  */
 export function youtubeChannelsSource(plugin: DownlinkPlugin): FeedSearchSource {
 	return {
+		id: 'youtube',
 		name: 'YouTube',
 		itemPlural: 'channels',
 		placeholder: 'Search YouTube or paste Channel ID',
@@ -112,6 +122,129 @@ export function youtubeChannelsSource(plugin: DownlinkPlugin): FeedSearchSource 
 }
 
 /**
+ * The Podcast Index, reached through the proxy in worker/ rather than through a key of the user's own.
+ *
+ * The richer of the two podcast directories: a row can say whether a show is still being crawled and
+ * whether its publisher has locked the feed against imports, neither of which Apple reports, and it
+ * publishes a show description, which Apple doesn't have for a show at all. Its episode count is over
+ * the directory's whole crawl history rather than the feed's current window, so it's the better
+ * number for judging how long a show has been running.
+ *
+ * **A singleton, unlike the two above, and for one specific reason:** whether the last search fell
+ * back to Apple has to survive from the search finishing to the results being painted, and a
+ * re-render — which a background refresh causes — would otherwise hand the painter a descriptor that
+ * had forgotten. It needs no plugin, so there's nothing per-vault to keep out of it.
+ */
+let podcastIndexDescriptor: FeedSearchSource | undefined;
+
+export function podcastIndexSource(): FeedSearchSource {
+	if (podcastIndexDescriptor) return podcastIndexDescriptor;
+
+	/** Whether the rows now on screen came from Apple because the proxy couldn't be reached. */
+	let fellBack = false;
+
+	podcastIndexDescriptor = {
+		id: 'podcast-index',
+		// Lowercased article and all: this reads into "Searching the Podcast Index…" rather than
+		// sitting in that sentence as a bare proper noun.
+		name: 'the Podcast Index',
+		itemPlural: 'podcasts',
+		placeholder: 'Search the Podcast Index or paste feed URL',
+		// Costs the user nothing per search, so Apple's debounce applies unchanged. The proxy carries
+		// its own rate limit, which is a ceiling on abuse rather than on how fast someone types.
+		trigger: 'debounce',
+		// The next four are verbatim from the Apple source. A pasted feed URL has to behave
+		// identically whichever directory the field happens to be searching, and the two errors are
+		// about podcasts rather than about where they were looked up.
+		direct: (term) => httpUrl(term),
+		directNotice: 'Feed URL — Downlink will add this feed directly.',
+		emptyError: 'search for a podcast, or paste its feed URL.',
+		unselectedError: 'select a podcast from the search results.',
+		notice: () =>
+			fellBack
+				? 'The Podcast Index search service was unavailable, so these are Apple Podcasts results.'
+				: undefined,
+		search: async (term) => {
+			try {
+				const rows = (await searchPodcastIndex(term)).map(indexRow);
+				fellBack = false;
+				return rows;
+			} catch (error) {
+				// The realistic failure here isn't a rare outage. The proxy runs on a free plan with a
+				// daily request cap, so it goes dark at a predictable cliff and comes back at midnight
+				// UTC — and adding a podcast shouldn't stop working for the rest of the day over it.
+				// The notice above is what keeps this from being a silent swap of one directory's
+				// answers for another's, which would be worse than a search that admitted it failed.
+				try {
+					const rows = await applePodcastsSource().search(term);
+					fellBack = true;
+					return rows;
+				} catch {
+					// Apple is unreachable too, so the failure worth reporting is the one the user
+					// actually asked for.
+					throw error;
+				}
+			}
+		},
+	};
+
+	return podcastIndexDescriptor;
+}
+
+function indexRow(result: PodcastIndexResult): FeedSearchResult {
+	return {
+		feedUrl: result.feedUrl,
+		title: result.title,
+		subtitle: result.author,
+		// No largeUrl: the directory publishes one size, so the row's own image is what the viewer
+		// opens — the same case a YouTube avatar is.
+		artwork: result.artworkUrl ? { url: result.artworkUrl, label: 'Cover' } : undefined,
+		details: [
+			...(result.categories?.[0] ? [result.categories[0]] : []),
+			...episodes(result.episodeCount),
+			...(result.dead ? ['No longer updated'] : []),
+		],
+		caption: indexCaption(result),
+	};
+}
+
+/**
+ * A show's caption, as the Podcast Index has it — the row's fields plus the ones it had no room for.
+ *
+ * Stays `stacked` deliberately, even though the reason a podcast is stacked was that it had no
+ * description to give a column to. Only half of that premise changed: `beside` is a banner above an
+ * avatar-and-details row, mirroring how a channel page reads, and without a banner it degrades to a
+ * square cover next to a paragraph — which is how no podcast app presents a show. It would also mean
+ * the same kind of thing laid out two different ways depending on which search happened to be on.
+ *
+ * The episode count is worth knowing about: it's what the directory has seen across its whole crawl
+ * history, so for a windowed feed it runs ahead of the `<item>` count and ahead of the show note's
+ * own `episode-count`. That's the honest number for judging how long a show has been running, and
+ * the disagreement with the note is correct rather than a bug.
+ */
+function indexCaption(result: PodcastIndexResult): LightboxCaption {
+	const latest = formatDate(result.newestItemAt);
+	return {
+		title: result.title,
+		subtitle: result.author,
+		details: [
+			result.categories ?? [],
+			[...episodes(result.episodeCount), ...(result.explicit ? ['Explicit'] : [])],
+			[...(latest ? [`Latest episode ${latest}`] : []), ...(result.dead ? ['No longer updated'] : [])],
+			// What this directory knows and Apple's doesn't. Thinner than it was meant to be: the
+			// value-for-value flag was designed in and then removed, because search/byterm answers with
+			// the directory's `feed_search` object and that carries no `value` field — reaching it
+			// would cost a second lookup per row. See the note in worker/src/index.ts.
+			[...(result.locked ? ['Import locked'] : [])],
+		],
+		description: result.description,
+		...(result.podcastIndexId === undefined
+			? {}
+			: { link: { url: podcastIndexPageUrl(result.podcastIndexId), label: 'View on Podcast Index' } }),
+	};
+}
+
+/**
  * A show's caption: what the row shows, plus the fields it had no room for.
  *
  * The latest-episode date is the one that earns its place twice over. It says whether a show is
@@ -121,6 +254,7 @@ export function youtubeChannelsSource(plugin: DownlinkPlugin): FeedSearchSource 
  *
  * There is no description, because Apple publishes none for a show: that field exists only on its
  * podcastEpisode entity, and the picker deliberately doesn't fetch a feed to go and find one.
+
  */
 function showCaption(result: ApplePodcastResult): LightboxCaption {
 	const latest = formatDate(result.latestEpisodeAt);

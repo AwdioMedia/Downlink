@@ -168,25 +168,62 @@ JSON response**, not the Atom entry — that does hold fields the note drops. It
 heading (`# JSON`, not `# XML`), and it would need a decision about the API key: a response can echo
 request parameters, and the key must never reach a note. Not planned.
 
-### Podcast Index API
+### Item-level `<podcast:person>`
 
-The second search source. Finding a show by name rather than by its feed URL is built and shipped —
-against Apple's public directory, which needs no key and is therefore the one every user gets by
-default (`src/feeds/apple-podcasts.ts`). What Apple hands back is thin: a title, an author, cover
-art, a genre, an episode count.
+The channel-level tag is ingested — a show's `person-name` / `person-role` pair says who hosts it.
+The item-level form answers a different and better question ("who was on episode 412"), and it's
+deferred for one reason: it's thousands of notes rather than one. Channel credits are written once
+per show per refresh; per-episode credits are two more index-aligned lists on every episode note in
+the vault, which is the kind of thing that earns its own decision rather than riding along.
 
-The Podcast Index is what makes that search better rather than what makes it exist — it carries the
-Podcasting 2.0 tags Downlink already parses (funding, locked, GUID, alternate enclosures), so results
-could say what a show actually supports before it's added. Users supply their own API key, stored in
-Obsidian's keychain exactly as the YouTube key is (never in `data.json`).
+`parsePersons` already takes a context node, so the parsing is free — this is entirely a question of
+whether the notes should carry it.
 
-The picker is already shaped for it, and now proven across two sources: `src/ui/feed-search.ts` takes
-a `FeedSearchSource` describing where results come from, what the field says, and when it searches,
-and flattens whatever the backend returns into `{feedUrl, title, subtitle, artwork, details}`. Apple
-and YouTube are the two descriptors today (`src/ui/feed-search-sources.ts`); a third is a `search`
-function and a rule in `activeFeedSearchSource` for which one to ask — not a second control.
-Whatever the source, only the feed URL survives the pick: notes are built from the publisher's own
-XML, never from what a directory says about a show.
+### `<podcast:location>` coordinates
+
+The tag's text is ingested as `location`. Its `@geo` (an RFC 5870 geo URI) and `@osm` (an
+OpenStreetMap identifier) are not: nothing in Downlink draws a map, so they'd be two properties with
+no reader, and both are sitting in the note's `# XML` block already. Revisit if a geo view is ever
+built — of the tags refused during that pass, this is the cheapest to change its mind about.
+
+### `<podcast:updateFrequency>` as a refresh-interval suggestion
+
+The tag's prose is marketing copy ("Every other Tuesday-ish") and its `@complete` attribute
+duplicates `itunes:complete`, which already owns the `complete` key — so it isn't worth a property.
+Its `@rrule` is a different matter: it's the only honest source for *suggesting* a per-feed refresh
+interval, rather than making every user pick one blind. Shaped exactly like `<podcast:publisher>`
+below: it should suggest, never overrule what the user chose.
+
+### Podcast Index `/podcasts/byfeedurl`
+
+Search is built (`src/feeds/podcast-index.ts`, proxied through `worker/`). The lookup-by-feed-URL
+endpoint is the other half of that API and is deliberately unused: a pasted feed URL already skips
+the search entirely via the source's `direct()`, and enriching it would produce data with nowhere to
+go, since only `feedUrl` survives a pick. It becomes interesting only if something is ever built that
+wants a directory's opinion about a feed the user already has — a "this show has moved" check, say.
+
+### Identify Downlink in podcast analytics
+
+Podcast analytics (OP3, Podtrac) count requests for the media file, and Downlink's already arrive
+identifiable as Obsidian — Electron puts the app name in the User-Agent by default, so a play shows
+up as `... obsidian/1.8.9 Chrome/132.0.6834.210 Electron/34.3.0 ...`. This traffic is not anonymous
+and never was.
+
+So the work is **asking OP3 to map the `obsidian/` token** in their app identification, which is a
+conversation with an open-source project rather than a code change, and close to accurate for as
+long as Downlink is the main thing streaming podcasts inside Obsidian.
+
+Setting a *custom* User-Agent is separately blocked, recorded here so it isn't attempted: the
+requests that get counted are made by Chromium's media loader for the `<audio>`/`<video>` element,
+which exposes no JS header hook, and on the paths that do have one (hls.js's `xhrSetup`) Chromium
+silently drops a `User-Agent` set from renderer JS. The only remaining lever is Electron's
+`session.webRequest.onBeforeSendHeaders` — which is *Obsidian's* app-wide session, undocumented, and
+would rewrite the UA for everything the app does. A UA is settable on `requestUrl` calls (feed
+fetches, chapter files), but those aren't what analytics count.
+
+If listenership attribution ever becomes a feature rather than a mapping request, note that it needs
+the explicit opt-in Obsidian requires for analytics: retaining who played what is a different thing
+from a proxy that forgets.
 
 ### Created dates on mobile
 

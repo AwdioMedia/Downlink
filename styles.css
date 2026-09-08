@@ -423,6 +423,23 @@ img.downlink-preview-art-round {
 	opacity: 0.8;
 }
 
+/* The stacked layout's own version of that scroll region, which the rule above cannot give it.
+ *
+ * `flex: 0 1 auto` plus `min-height: 0` only resolves into a scrollable box when the parent has a
+ * definite height to shrink against — which .downlink-lightbox-caption.is-beside has (`flex: 1 1
+ * auto; min-height: 0`) and the bare .downlink-lightbox-caption does not, being `flex: 0 0 auto`.
+ * Stacked, the caption therefore grows to its content and the *image* gives up height instead,
+ * because it's the `0 1 auto` item in that column. A long description shrinks the cover it belongs
+ * to, which is exactly backwards — the cover is the subject the enlarge gesture was reaching for.
+ *
+ * A max-height gives the box the constraint the flex chain doesn't, so overflow-y has something to
+ * act on regardless of how the column resolves. Specificity is (0,3,0) against the base rule's
+ * (0,1,0) — worth stating, because overriding a rule in this file has silently failed twice before
+ * (`input[type='range']` in the transport, and the banner's own height cap). */
+.downlink-lightbox-caption:not(.is-beside) .downlink-lightbox-caption-description {
+	max-height: 30vh;
+}
+
 /* A link the channel wrote into its own description. Underlined rather than coloured, for the
  * reason the caption's own link is: --text-accent is picked to read against a note, and this sits on
  * black whatever the vault's theme is. Anywhere-breaking because a URL with a query string on it is
@@ -480,6 +497,7 @@ img.downlink-preview-art-round {
 	.downlink-lightbox-caption.is-beside {
 		text-align: center;
 	}
+
 }
 
 /* A short window keeps the image and gives up the prose, which is the priority the whole viewer is
@@ -2079,6 +2097,14 @@ button.downlink-dashboard-tab {
 
 .downlink-feed-search-error {
 	color: var(--text-error);
+}
+
+/* A source saying it answered from somewhere other than itself — the Podcast Index falling back to
+ * Apple, today. Warning-coloured rather than error-coloured: the search worked and the rows below
+ * are real, they just came from the other directory, so this is a qualification of a result rather
+ * than a failure to report. */
+.downlink-feed-search-fallback {
+	color: var(--text-warning);
 }
 
 /* Capped and scrolled rather than run down the page: the results are a step on the way to adding a

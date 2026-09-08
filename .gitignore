@@ -20,3 +20,12 @@ data.json
 
 # Exclude macOS Finder (System Explorer) View States
 .DS_Store
+
+# wrangler local state (build cache, dev server data)
+.wrangler
+
+# Cloudflare local-dev secrets. `wrangler dev` reads the Podcast Index key and secret from here in
+# PLAINTEXT. It must never be committed — the deployed Worker gets them from `wrangler secret put`,
+# which stores them encrypted at Cloudflare and never writes them to disk.
+.dev.vars
+.dev.vars.*
