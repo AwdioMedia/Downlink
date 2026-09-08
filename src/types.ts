@@ -5,6 +5,24 @@ export interface PodcastFunding {
 	text?: string;
 }
 
+/**
+ * One person credited on a show or an episode — podcast:person.
+ *
+ * `role` is kept because it's what separates a host from a guest from an editor, which is the whole
+ * reason this tag says more than itunes:author does. `img`, `href` and `group` are deliberately not
+ * read: the first two are URLs nothing in Downlink draws (funding URLs earn theirs only because
+ * Preview renders them as buttons and the Podcast Standards Project requires it), and `group` is a
+ * taxonomy grouping that means nothing without the role already beside it.
+ *
+ * The spec's default role of "host" is **not** filled in for a person who declares none, the call
+ * parseShowType already makes for itunes:type's own spec default: the parser records what the feed
+ * said and invents nothing.
+ */
+export interface PodcastPerson {
+	name: string;
+	role?: string;
+}
+
 export interface PodcastRemoteItem {
 	feedGuid?: string;
 	feedUrl?: string;
@@ -90,10 +108,25 @@ export interface PodcastFeedMetadata {
 	description?: string;
 	language?: string;
 	copyright?: string;
+	/**
+	 * podcast:location — the place this show is associated with, as the publisher wrote it.
+	 *
+	 * Ambiguous by spec, and the property says only what the feed said: the tag names the place the
+	 * content is *about*, not where it's produced, so a show recorded in London about Rome may
+	 * legitimately carry either. Don't read it as a production location.
+	 *
+	 * The text only. @geo and @osm are read nowhere and written nowhere — nothing here draws a map,
+	 * the human-readable name is the half that's worth filtering on, and both attributes are sitting
+	 * in the note's `# XML` block for anyone who wants them.
+	 */
+	location?: string;
 	imageUrl?: string;
 	author?: string;
 	ownerName?: string;
 	ownerEmail?: string;
+	/** podcast:person — who is credited on the show. A required array, like every other repeatable
+	 *  tag here, so `.length > 0` is the single test at the write site. */
+	persons: PodcastPerson[];
 	categories: PodcastCategory[];
 	explicit?: boolean;
 	/** itunes:type — defaults to episodic per spec if absent. */

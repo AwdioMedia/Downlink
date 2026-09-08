@@ -154,7 +154,7 @@ Create databases
 > Purchase of a Commercial License include a $100 credit toward the cost of a one hour strategy call with the developer.
 
 **Do you support Podcasting 2.0?**
-> Yes. We parse: Alternate Enclosure, Chapters, Transcript, Funding, GUID, Podping, Podroll, and Remote Item.
+> Yes. We parse: Alternate Enclosure, Chapters, Transcript, Funding, GUID, Podping, Podroll, Remote Item, Season, Person, and Location.
 
 **Why do I need to provide my own YouTube API key?**
 > A YouTube Data API v3 key is required to add or refresh any YouTube channel. YouTube's public RSS feed carries almost nothing — a title, a channel URL, and the 15 most recent videos — with no avatar, handle, description, country, or subscriber/video/view counts. Downlink reads all of that from the Data API, and keeps using the RSS feed as the cheap signal for when new videos appear.

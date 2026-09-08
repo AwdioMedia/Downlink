@@ -243,10 +243,18 @@ async function updateChannelNote(
 		}
 		if (podcast.language) fm.language = podcast.language;
 		if (podcast.copyright) fm.copyright = podcast.copyright;
+		if (podcast.location) fm.location = podcast.location;
 		if (podcast.imageUrl) fm['image-url'] = podcast.imageUrl;
 		if (podcast.author) fm.author = podcast.author;
 		if (podcast.ownerName) fm['owner-name'] = podcast.ownerName;
 		if (podcast.ownerEmail) fm['owner-email'] = podcast.ownerEmail;
+		if (podcast.persons.length > 0) {
+			// Index-aligned flat Lists — same reasoning as categories and funding above. The '' filler
+			// is what keeps the two the same length, so a credit that names no role can't shift every
+			// role after it onto the wrong person.
+			fm['person-name'] = podcast.persons.map((p) => p.name);
+			fm['person-role'] = podcast.persons.map((p) => p.role ?? '');
+		}
 		if (podcast.categories.length > 0) {
 			// Flattened to "Category > Subcategory" strings: Obsidian's property type inference
 			// only understands flat Lists (strings), not arrays of objects. First entry is the

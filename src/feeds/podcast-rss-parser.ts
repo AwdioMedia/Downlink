@@ -9,6 +9,7 @@ import {
 	PodcastEpisode,
 	PodcastFeedMetadata,
 	PodcastFunding,
+	PodcastPerson,
 	PodcastRemoteItem,
 	PodcastTranscript,
 } from '../types';
@@ -169,10 +170,12 @@ function parseChannel(doc: XMLDocument, channel: Node): PodcastFeedMetadata {
 		description: queryText(doc, channel, 'description'),
 		language: queryText(doc, channel, 'language'),
 		copyright: queryText(doc, channel, 'copyright'),
+		location: queryText(doc, channel, 'podcast:location'),
 		imageUrl: parseChannelImage(doc, channel),
 		author: queryText(doc, channel, 'itunes:author'),
 		ownerName: queryText(doc, channel, 'itunes:owner/itunes:name'),
 		ownerEmail: queryText(doc, channel, 'itunes:owner/itunes:email'),
+		persons: parsePersons(doc, channel),
 		categories: parseCategories(doc, channel),
 		explicit: parseExplicit(queryText(doc, channel, 'itunes:explicit')),
 		type: parseShowType(queryText(doc, channel, 'itunes:type')),
@@ -351,6 +354,25 @@ function parseSeason(doc: XMLDocument, item: Node): { seasonNumber?: number; sea
 function parseEpisodeType(value: string | undefined): PodcastEpisode['episodeType'] {
 	if (value === 'trailer' || value === 'bonus' || value === 'full') return value;
 	return undefined;
+}
+
+/**
+ * The people credited on a show or an episode — podcast:person.
+ *
+ * A person with no name is dropped, because the element's text is the credit and there is nothing
+ * left to record without it. A missing @role is kept as-is: that's a credit the publisher simply
+ * didn't qualify, and the spec's "host" default is deliberately not filled in here — the same call
+ * parseShowType makes for itunes:type, where the parser records what the feed said and invents
+ * nothing.
+ */
+function parsePersons(doc: XMLDocument, context: Node): PodcastPerson[] {
+	return queryNodes(doc, context, 'podcast:person')
+		.map((node): PodcastPerson | undefined => {
+			const name = queryText(doc, node, '.');
+			if (!name) return undefined;
+			return { name, role: queryText(doc, node, '@role') };
+		})
+		.filter((value): value is PodcastPerson => value !== undefined);
 }
 
 function parseFunding(doc: XMLDocument, context: Node): PodcastFunding[] {
