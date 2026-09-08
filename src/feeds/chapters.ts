@@ -29,6 +29,7 @@
 // audio file itself, and they can't be corrected after publication anyway.
 
 import { requestUrl } from 'obsidian';
+import { downlinkUserAgent } from './user-agent';
 import { PodcastChapter } from '../types';
 import { formatTimecode, parseTimecode } from '../utils/duration';
 import { ensureListEntry } from '../utils/frontmatter';
@@ -142,7 +143,11 @@ export interface ChaptersValidators {
 export async function fetchChapters(url: string, validators?: ChaptersValidators): Promise<ChaptersFetch> {
 	let response;
 	try {
-		response = await requestUrl({ url, throw: false, headers: conditionalHeaders(validators) });
+		response = await requestUrl({
+			url,
+			throw: false,
+			headers: { 'User-Agent': downlinkUserAgent(), ...conditionalHeaders(validators) },
+		});
 	} catch (error) {
 		console.warn('[Downlink] Could not reach the chapters file at', url, error);
 		return { status: 'unavailable' };

@@ -1866,6 +1866,16 @@ button.downlink-preview-section-tab {
 	overflow-wrap: anywhere;
 }
 
+/* The breakdown under a tile's label — what the value above is made of, where that is worth a line.
+ * A step fainter and smaller than the label, so the tile reads down: the number, what it is, what it
+ * is made of. Wraps for the same reason the label does — the dashboard has no max-width. */
+.downlink-stat-detail {
+	margin-top: var(--size-4-1);
+	font-size: var(--font-ui-smaller);
+	color: var(--text-faint);
+	overflow-wrap: anywhere;
+}
+
 /* The half of a stat tile's label that says how something is going, rather than what it is. Muted
  * like the rest of the label while everything is fine — a green "Healthy" would draw the eye to the
  * one tile with nothing to report. */
@@ -1972,6 +1982,13 @@ button.downlink-dashboard-tab {
 	font-size: var(--font-ui-smaller);
 	text-transform: uppercase;
 	letter-spacing: 0.05em;
+}
+
+/* The feed count on a tab. Held back with opacity rather than a colour of its own, so it stays
+ * subordinate in all three states the tab has — faint, hovered and accented — without a rule per
+ * state, and without competing with the label it belongs to. */
+.downlink-dashboard-tab-count {
+	opacity: 0.65;
 }
 
 .downlink-dashboard-tab:hover {

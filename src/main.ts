@@ -18,6 +18,9 @@ import { DownlinkFeedRegistry } from './feeds/feed-registry';
 import { DownlinkActivityLog } from './feeds/activity-log';
 import { DownlinkYouTubeApiHealth, YouTubeApiHealthData } from './feeds/youtube-api-health';
 import { setYouTubeApiReporter } from './feeds/youtube-api';
+import { DownlinkPodcastIndexHealth } from './feeds/podcast-index-health';
+import { setPodcastIndexReporter } from './feeds/podcast-index';
+import { setDownlinkVersion } from './feeds/user-agent';
 import { refreshAllFeeds, refreshDueFeeds, SCHEDULER_TICK_MINUTES } from './feeds/refresh-scheduler';
 import { migrateChannelNotesIntoFeedFolders } from './feeds/migrate-folder-notes';
 import { backfillFeedAddedDates } from './feeds/backfill-added-dates';
@@ -92,8 +95,18 @@ export default class DownlinkPlugin extends Plugin {
 	feedRegistry!: DownlinkFeedRegistry;
 	activityLog!: DownlinkActivityLog;
 	youtubeApiHealth!: DownlinkYouTubeApiHealth;
-	/** Fires 'data-changed' after any manifest/feed/activity mutation is persisted; the dashboard view listens for this. */
+	/**
+	 * Fires 'data-changed' after any manifest/feed/activity mutation is persisted; the dashboard view
+	 * listens for this. The one thing that triggers it without a save is the Podcast Index health
+	 * record below, which has nothing to persist.
+	 */
 	events = new Events();
+	/**
+	 * Whether the Podcast Index search service is answering. Constructed here rather than in onload
+	 * because it loads nothing: the record is in memory and never reaches data.json — see
+	 * podcast-index-health.ts.
+	 */
+	podcastIndexHealth = new DownlinkPodcastIndexHealth(() => this.events.trigger('data-changed'));
 
 	async onload() {
 		const data = await this.loadPluginData();
@@ -105,10 +118,17 @@ export default class DownlinkPlugin extends Plugin {
 		this.activityLog = new DownlinkActivityLog(data.activity, () => this.savePluginData());
 		this.youtubeApiHealth = new DownlinkYouTubeApiHealth(data.youtubeApi, () => this.savePluginData());
 
+		// Outbound requests identify themselves as Downlink; the version is only knowable from here.
+		setDownlinkVersion(this.manifest.version);
+
 		// The API client is stateless and reports here rather than accumulating anything of its own.
 		setYouTubeApiReporter({
 			call: (units) => this.youtubeApiHealth.recordCall(units),
 			error: (kind, message) => this.youtubeApiHealth.recordError(kind, message),
+		});
+		setPodcastIndexReporter({
+			success: () => this.podcastIndexHealth.recordSearch(),
+			error: (kind, message) => this.podcastIndexHealth.recordError(kind, message),
 		});
 
 		this.registerEvent(
@@ -283,6 +303,8 @@ export default class DownlinkPlugin extends Plugin {
 		// debounce, and there's no later write left to carry a pending one.
 		this.youtubeApiHealth.flush();
 		setYouTubeApiReporter(undefined);
+		// Nothing to flush for this one: the record is in memory and goes with the plugin.
+		setPodcastIndexReporter(undefined);
 	}
 
 	async loadPluginData(): Promise<DownlinkData> {

@@ -22,6 +22,7 @@
 // exactly as it is for a URL the user pasted.
 
 import { requestUrl } from 'obsidian';
+import { downlinkUserAgent } from './user-agent';
 import { flattenHtmlToText } from '../utils/html-text';
 import { httpUrl } from '../utils/urls';
 
@@ -94,7 +95,49 @@ interface ProxyRow {
 	podcastIndexId?: number;
 }
 
-export class PodcastIndexError extends Error {}
+/**
+ * How a search failed, in terms of what it means for the user — never inferred from the prose.
+ *
+ * The proxy's own failures have to read differently from the directory's, and the dashboard's tile
+ * has to say which without matching on a sentence that could be reworded. So the classification is
+ * made once, here, and both the thrown error and the health record carry it. The same arrangement
+ * describeApiError has in youtube-api.ts.
+ */
+export type PodcastIndexErrorKind = 'rate-limit' | 'service' | 'network' | 'unreadable';
+
+export class PodcastIndexError extends Error {
+	constructor(readonly kind: PodcastIndexErrorKind, message: string) {
+		super(message);
+	}
+}
+
+/**
+ * Where a search reports how it went, so the dashboard can say whether the service is up.
+ *
+ * A module-level hook rather than a plugin threaded through this function, which is the arrangement
+ * setYouTubeApiReporter already uses and for the same reason: this client is stateless, has no other
+ * need of a plugin, and accumulates nothing of its own.
+ *
+ * It has to be called from **inside** this module. podcastIndexSource swallows the error whenever the
+ * Apple fallback answers, which is exactly the case the tile exists to report — a failure recorded
+ * any further out would be invisible in it.
+ */
+export interface PodcastIndexReporter {
+	success: () => void;
+	error: (kind: PodcastIndexErrorKind, message: string) => void;
+}
+
+let reporter: PodcastIndexReporter | undefined;
+
+export function setPodcastIndexReporter(next: PodcastIndexReporter | undefined): void {
+	reporter = next;
+}
+
+/** Reports the failure, then throws it — the one exit every failed search takes. */
+function fail(kind: PodcastIndexErrorKind, message: string): never {
+	reporter?.error(kind, message);
+	throw new PodcastIndexError(kind, message);
+}
 
 /**
  * Searches the Podcast Index by show name.
@@ -116,24 +159,28 @@ export async function searchPodcastIndex(term: string): Promise<PodcastIndexResu
 			// A POST body rather than a query string, and that is not a style choice: Cloudflare's own
 			// request logs record URLs and not bodies, so a GET would write every term a user types
 			// into the proxy operator's platform logs without anyone having written a line of logging.
-			headers: { 'Content-Type': 'application/json' },
+			headers: { 'Content-Type': 'application/json', 'User-Agent': downlinkUserAgent() },
 			body: JSON.stringify({ term: query }),
 			throw: false,
 		});
 	} catch (error) {
-		throw new PodcastIndexError(
+		// No response at all — DNS, TLS, a timeout, no network. The clearest retry there is, and the
+		// one failure that says nothing about whether the service itself is up.
+		fail(
+			'network',
 			`Couldn't reach the Podcast Index search service: ${error instanceof Error ? error.message : String(error)}`,
 		);
 	}
 
 	if (response.status < 200 || response.status >= 300) {
-		throw new PodcastIndexError(describeSearchError(response.status, response.text));
+		const { kind, message } = describeSearchError(response.status, response.text);
+		fail(kind, message);
 	}
 
 	const body = parseJson(response.text);
 	const rows = body?.rows;
 	if (!Array.isArray(rows)) {
-		throw new PodcastIndexError("The Podcast Index returned a response Downlink couldn't read.");
+		fail('unreadable', "The Podcast Index returned a response Downlink couldn't read.");
 	}
 
 	const shows: PodcastIndexResult[] = [];
@@ -162,6 +209,7 @@ export async function searchPodcastIndex(term: string): Promise<PodcastIndexResu
 		});
 	}
 
+	reporter?.success();
 	return shows;
 }
 
@@ -178,17 +226,23 @@ export function podcastIndexPageUrl(id: number): string {
  * that is working fine. The proxy sends its own sentence for anything it can explain, so that is
  * preferred over anything invented here.
  */
-function describeSearchError(status: number, body: string): string {
+function describeSearchError(status: number, body: string): { kind: PodcastIndexErrorKind; message: string } {
+	// The status is what classifies it, never the sentence: the proxy's own message is preferred for
+	// reading, and rewording it must not change what the dashboard says about the service.
+	const kind: PodcastIndexErrorKind = status === 429 ? 'rate-limit' : 'service';
 	const reported = text(parseJson(body)?.error);
-	if (reported) return reported;
+	if (reported) return { kind, message: reported };
 
 	if (status === 429) {
-		return 'Podcast Index searches are rate-limited right now. Wait a moment, then search again.';
+		return {
+			kind,
+			message: 'Podcast Index searches are rate-limited right now. Wait a moment, then search again.',
+		};
 	}
 	if (status >= 500) {
-		return `Downlink's Podcast Index search service is unavailable (HTTP ${status}).`;
+		return { kind, message: `Downlink's Podcast Index search service is unavailable (HTTP ${status}).` };
 	}
-	return `Podcast Index search failed (HTTP ${status}).`;
+	return { kind, message: `Podcast Index search failed (HTTP ${status}).` };
 }
 
 function parseJson(body: string): Record<string, unknown> | undefined {

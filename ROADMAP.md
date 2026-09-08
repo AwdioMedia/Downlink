@@ -218,8 +218,9 @@ requests that get counted are made by Chromium's media loader for the `<audio>`/
 which exposes no JS header hook, and on the paths that do have one (hls.js's `xhrSetup`) Chromium
 silently drops a `User-Agent` set from renderer JS. The only remaining lever is Electron's
 `session.webRequest.onBeforeSendHeaders` — which is *Obsidian's* app-wide session, undocumented, and
-would rewrite the UA for everything the app does. A UA is settable on `requestUrl` calls (feed
-fetches, chapter files), but those aren't what analytics count.
+would rewrite the UA for everything the app does. A UA *is* settable on `requestUrl`, and one is set
+there now — see CLAUDE.md → "Identifying Downlink to the servers it polls" — but those are feed and
+chapter fetches, which is not what analytics count. That work does nothing for this item.
 
 If listenership attribution ever becomes a feature rather than a mapping request, note that it needs
 the explicit opt-in Obsidian requires for analytics: retaining who played what is a different thing
@@ -356,6 +357,11 @@ alternate enclosures, which is the shape the toggle already handles.
 An opt-in "Download content locally" toggle under Settings → Advanced, for users who want episodes
 on disc rather than streamed. Streaming stays the default. Enabling it must warn plainly that it
 will consume disc space.
+
+The dashboard's "On disk" tile is the surface that reports what it costs, and it is already measured
+the way this needs — over each feed's own folder and each network folder rather than by summing the
+notes in the manifest, so a downloaded episode counts the moment it lands beside its note, with no
+change to the tile at all.
 
 ---
 

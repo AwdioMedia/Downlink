@@ -10,6 +10,7 @@ import { refreshFeed } from '../feeds/refresh-feed';
 import { PendingUpdateGroup, pendingUpdateGroups, updateActionLabel } from './update-actions';
 import { getNextRefreshDueAt, refreshAllFeeds } from '../feeds/refresh-scheduler';
 import { YouTubeApiErrorKind } from '../feeds/youtube-api-health';
+import { PodcastIndexErrorKind } from '../feeds/podcast-index';
 import { FeedSettingsModal } from './feed-settings-modal';
 import { onInternalLinkContextMenu, onLinkClick } from './link-clicks';
 import { createNetworkPickerState, networkChoice, networkChoiceError, renderNetworkPicker } from './network-picker';
@@ -33,6 +34,8 @@ import {
 import { activeFeedSearchSource } from './feed-search-sources';
 import { FEED_ICONS } from './file-explorer';
 import { openPluginSettings } from './plugin-settings';
+import { downlinkDiskUsage } from './downlink-disk-usage';
+import { formatBytes } from './format';
 import { DownlinkFeed, DownlinkFeedSort, DownlinkFeedType } from '../types';
 import logoDataUrl from '../../media/logo.png';
 
@@ -53,12 +56,47 @@ const YOUTUBE_ERROR_STATUS: Record<YouTubeApiErrorKind, string> = {
 	unknown: 'Failing',
 };
 
+/**
+ * What the Podcast Index tile says for each way a search can fail.
+ *
+ * Keyed by the kind podcast-index.ts assigns, never matched off the message: the sentence is the
+ * tooltip, and rewording it must not change what the tile says about the service. Both "unavailable"
+ * kinds read alike on purpose — a proxy that answered with a 500 and one that answered with something
+ * unparseable are the same fact to a user who wanted to search.
+ */
+const PODCAST_INDEX_FAILURES: Record<
+	PodcastIndexErrorKind,
+	{ value: string; status: string; tone: 'warning' | 'error' }
+> = {
+	'rate-limit': { value: 'Rate limited', status: 'try again shortly', tone: 'warning' },
+	service: { value: 'Unavailable', status: 'Apple used instead', tone: 'error' },
+	unreadable: { value: 'Unavailable', status: 'Apple used instead', tone: 'error' },
+	network: { value: 'Unreachable', status: 'check your connection', tone: 'error' },
+};
+
+/** Every tracked item counted once: the tile's totals and the feed rows' own, out of one pass. */
+interface TrackedItemCounts {
+	total: number;
+	podcastEpisodes: number;
+	youtubeVideos: number;
+	/** Keyed by feed URL, which is what the rows and the "Items ingested" sorts read. */
+	byFeedUrl: Map<string, number>;
+}
+
+function emptyTrackedItemCounts(): TrackedItemCounts {
+	return { total: 0, podcastEpisodes: 0, youtubeVideos: 0, byFeedUrl: new Map() };
+}
+
 /** The plain field, for a feed type whose search is off — or, for YouTube, has no key to search
  *  with. "Channel ID" stays the truth there, since searching isn't on offer to explain. */
 const FEED_URL_PLACEHOLDERS: Record<DownlinkFeedType, string> = {
 	podcast: 'https://example.com/feed.xml',
 	youtube: 'Channel ID',
 };
+
+/** The input types that hold a caret, and so can't have the view rebuilt under them. `type` reads
+ *  back lowercased, and as 'text' for an input that declares none. */
+const TEXT_ENTRY_TYPES = new Set(['text', 'search', 'url', 'email', 'tel', 'number', 'password']);
 
 /** What the feeds list is showing. 'all' plus one entry per feed type, so a third type would add a
  *  tab here and nothing else. */
@@ -117,6 +155,11 @@ export class DownlinkDashboardView extends ItemView {
 	 * feed per re-render. It's also what stops the tile's total and the buttons below it disagreeing.
 	 */
 	private pendingUpdates = new Map<string, PendingUpdateGroup>();
+	/**
+	 * Likewise one pass, and for the same reason: the metrics tile wants the totals and every feed row
+	 * wants its own share of them, and the manifest was being walked once for each.
+	 */
+	private trackedItems: TrackedItemCounts = emptyTrackedItemCounts();
 	private isSyncingAll = false;
 
 	constructor(leaf: WorkspaceLeaf, private readonly plugin: DownlinkPlugin) {
@@ -158,7 +201,16 @@ export class DownlinkDashboardView extends ItemView {
 		this.contentEl.addClass('downlink-dashboard-view');
 		this.render();
 
-		const scheduleRender = debounce(() => this.render(), 150, true);
+		// A re-render empties the whole view and builds it again, and nothing restores focus or a caret
+		// when it does. The search term, its results and the picked row all survive that by design —
+		// their state is owned here rather than by the elements — but the *focus* in a field can't, so a
+		// render landing mid-typing takes the user out of the box they're typing in. It waits instead,
+		// re-arming until the field is done with. Cheap: one contains() check every 150ms, and only
+		// while something in the view is actually focused.
+		const scheduleRender: () => void = debounce(() => {
+			if (this.isTyping()) scheduleRender();
+			else this.render();
+		}, 150, true);
 		this.registerEvent(this.plugin.events.on('data-changed', scheduleRender));
 	}
 
@@ -167,11 +219,29 @@ export class DownlinkDashboardView extends ItemView {
 		for (const state of Object.values(this.searchStates)) suspendFeedSearch(state);
 	}
 
+	/**
+	 * Whether the user is in a field of this view that holds text.
+	 *
+	 * Text entry only — never a checkbox, a dropdown or a button. Those hold no caret and lose nothing
+	 * to a rebuild, and treating them as typing would stall the view for as long as one kept focus.
+	 * Read off `contentEl.doc` rather than the global document, so a popped-out window is asked about
+	 * itself.
+	 */
+	private isTyping(): boolean {
+		const active = this.contentEl.doc.activeElement;
+		if (!active || !this.contentEl.contains(active)) return false;
+		// Obsidian's own instanceOf, not the operator: a popped-out leaf lives in a second window with
+		// its own copies of these constructors, and a bare instanceof is false against those.
+		if (active.instanceOf(HTMLTextAreaElement)) return true;
+		return active.instanceOf(HTMLInputElement) && TEXT_ENTRY_TYPES.has(active.type);
+	}
+
 	private render(): void {
 		const container = this.contentEl;
 		container.empty();
 
 		this.pendingUpdates = new Map(pendingUpdateGroups(this.plugin).map((group) => [group.feed.feedId, group]));
+		this.trackedItems = this.countTrackedItems();
 
 		const header = container.createDiv({ cls: 'downlink-dashboard-header' });
 		header.createEl('img', { cls: 'downlink-dashboard-logo', attr: { src: logoDataUrl, alt: 'Downlink dashboard' } });
@@ -182,17 +252,71 @@ export class DownlinkDashboardView extends ItemView {
 		this.renderActivityStream(container);
 	}
 
+	/**
+	 * The tile row. Two are always drawn and three are conditional — a YouTube service in use, the
+	 * Podcast Index search switched on, something outstanding to review — so a typical vault sees three
+	 * or four of the five. The rule every one of them is held to is unchanged: a tile has to be a fact
+	 * the rest of the dashboard doesn't already give you.
+	 */
 	private renderMetrics(container: HTMLElement): void {
 		const feeds = this.plugin.feedRegistry.unique();
-		const trackedItemCount = Object.values(this.plugin.manifestStore.toJSON()).filter((entry) =>
-			TRACKED_ITEM_TYPES.has(entry.contentType),
-		).length;
 
 		const row = container.createDiv({ cls: 'downlink-dashboard-metrics' });
-		this.renderStatTile(row, 'Feeds', String(feeds.length));
-		this.renderStatTile(row, 'Tracked items', String(trackedItemCount));
+		this.renderTrackedItemsTile(row);
+		this.renderDiskUsageTile(row);
 		this.renderYouTubeHealthTile(row, feeds);
+		this.renderPodcastIndexTile(row);
 		this.renderPendingUpdatesTile(row);
+	}
+
+	/** Every tracked item, by contentType — one walk of the manifest per render, shared with the rows. */
+	private countTrackedItems(): TrackedItemCounts {
+		const counts = emptyTrackedItemCounts();
+
+		for (const entry of Object.values(this.plugin.manifestStore.toJSON())) {
+			if (!TRACKED_ITEM_TYPES.has(entry.contentType)) continue;
+			counts.total += 1;
+			if (entry.contentType === 'podcast-episode') counts.podcastEpisodes += 1;
+			else counts.youtubeVideos += 1;
+			counts.byFeedUrl.set(entry.feedUrl, (counts.byFeedUrl.get(entry.feedUrl) ?? 0) + 1);
+		}
+
+		return counts;
+	}
+
+	/**
+	 * How much Downlink has ingested, and what of.
+	 *
+	 * This tile absorbed the feed count that used to sit beside it: two single numbers in two wide
+	 * boxes, where the feed total belongs on the filter tabs that already segment the list by type —
+	 * next to the list it describes rather than in a box of its own.
+	 *
+	 * The breakdown is drawn **only where both kinds are present**. In a podcast-only vault it would
+	 * repeat the value verbatim, which is the same argument that zero-hides the three tiles after it.
+	 */
+	private renderTrackedItemsTile(container: HTMLElement): void {
+		const { total, podcastEpisodes, youtubeVideos } = this.trackedItems;
+		const { tile } = this.renderStatTile(container, 'Tracked items', total.toLocaleString());
+
+		if (podcastEpisodes === 0 || youtubeVideos === 0) return;
+		const episodes = `${podcastEpisodes.toLocaleString()} podcast episode${podcastEpisodes === 1 ? '' : 's'}`;
+		const videos = `${youtubeVideos.toLocaleString()} YouTube video${youtubeVideos === 1 ? '' : 's'}`;
+		tile.createDiv({ cls: 'downlink-stat-detail', text: `${episodes} · ${videos}` });
+	}
+
+	/**
+	 * What Downlink's folders take up.
+	 *
+	 * Measured over the folders rather than by summing tracked notes — see downlink-disk-usage.ts.
+	 * Today that is markdown and nothing else, and it stays the right measure when a downloaded episode
+	 * or an ingested PDF lands beside a note. It is also the number the Embed source XML setting has
+	 * been asking users to weigh without ever showing them one, that section roughly doubling an
+	 * episode note.
+	 */
+	private renderDiskUsageTile(container: HTMLElement): void {
+		const { bytes, files } = downlinkDiskUsage(this.plugin);
+		const { labelEl } = this.renderStatTile(container, 'On disk', formatBytes(bytes));
+		labelEl.appendText(` · ${files.toLocaleString()} file${files === 1 ? '' : 's'}`);
 	}
 
 	private renderStatTile(
@@ -284,6 +408,46 @@ export class DownlinkDashboardView extends ItemView {
 					open();
 				}
 			});
+		}
+	}
+
+	/**
+	 * Whether the Podcast Index search service is answering.
+	 *
+	 * Drawn only where that search is switched on — the same gate activeFeedSearchSource uses to decide
+	 * the field is a Podcast Index search at all. A user who never turned it on has no reason to be told
+	 * about a server they don't call.
+	 *
+	 * **No quota figure, deliberately**, where the YouTube tile leads with one: the key behind the proxy
+	 * is shared by every Downlink user, so what is left of today's allowance is not a fact about this
+	 * vault, and nothing reports it back in any case. What this tile is for is the failure the search
+	 * itself only mentions in passing — podcastIndexSource falls back to Apple and says so under the
+	 * results, which is gone the moment the field is. This is the standing version of that line.
+	 *
+	 * Never clickable: an outage is not fixed in settings, and the YouTube tile's rule is that only the
+	 * states settings can fix are click targets.
+	 */
+	private renderPodcastIndexTile(container: HTMLElement): void {
+		if (!this.plugin.settings.searchPodcastIndex) return;
+
+		const { searched, lastError } = this.plugin.podcastIndexHealth.snapshot();
+		const failure = lastError ? PODCAST_INDEX_FAILURES[lastError.kind] : undefined;
+
+		const { tile, labelEl } = this.renderStatTile(
+			container,
+			'Podcast Index search',
+			failure?.value ?? (searched ? 'Available' : 'Ready'),
+		);
+
+		if (failure && lastError) {
+			labelEl.appendText(' · ');
+			const statusEl = labelEl.createSpan({ cls: 'downlink-stat-status', text: failure.status });
+			statusEl.addClass(`downlink-stat-status-${failure.tone}`);
+			// The sentence the search itself would have shown, which is where the detail a one-word
+			// value can't carry lives — the proxy's own message wherever it sent one.
+			tile.setAttr('title', lastError.message);
+		} else if (!searched) {
+			labelEl.appendText(' · not searched yet');
 		}
 	}
 
@@ -488,14 +652,14 @@ export class DownlinkDashboardView extends ItemView {
 		header.createEl('h3', { text: 'Feeds' });
 
 		const feeds = this.plugin.feedRegistry.unique();
-		// One pass over the manifest for every feed's total, rather than a scan of it per row: the
-		// sort needs all of them up front anyway, and a vault of a few thousand items would otherwise
-		// be walked once per feed on every re-render.
-		const itemCounts = this.itemCountsByFeedUrl();
+		// Counted once at the top of the render, alongside the tile's own totals: the sort needs all of
+		// them up front anyway, and a vault of a few thousand items would otherwise be walked once per
+		// feed on every re-render.
+		const itemCounts = this.trackedItems.byFeedUrl;
 
 		// A tab bar over an empty list is three ways to see nothing, and the same goes for a sort
 		// control with nothing to order. Both appear with the first feed.
-		if (feeds.length > 0) this.renderFeedFilterTabs(header);
+		if (feeds.length > 0) this.renderFeedFilterTabs(header, feeds);
 
 		// Sort leads, which looks like the odd order until you follow the column down: refresh and
 		// settings are the two buttons every feed row below repeats, and putting the odd one out on
@@ -540,17 +704,6 @@ export class DownlinkDashboardView extends ItemView {
 		}
 	}
 
-	/** Tracked items per feed, keyed by feed URL — the same count the rows show, and what the
-	 *  "Items ingested" sorts order on. */
-	private itemCountsByFeedUrl(): Map<string, number> {
-		const counts = new Map<string, number>();
-		for (const entry of Object.values(this.plugin.manifestStore.toJSON())) {
-			if (!TRACKED_ITEM_TYPES.has(entry.contentType)) continue;
-			counts.set(entry.feedUrl, (counts.get(entry.feedUrl) ?? 0) + 1);
-		}
-		return counts;
-	}
-
 	/**
 	 * All / Podcasts / YouTube, shaped after the Preview panel's section tabs — same type, same case,
 	 * same accent underline on the one you're in, because they're the same gesture in two places.
@@ -560,16 +713,29 @@ export class DownlinkDashboardView extends ItemView {
 	 * The choice lives on the view, so it's forgotten when the dashboard closes — see
 	 * DownlinkSettings.feedSort for why the sort beside it is the opposite.
 	 */
-	private renderFeedFilterTabs(header: HTMLElement): void {
+	private renderFeedFilterTabs(header: HTMLElement, feeds: DownlinkFeed[]): void {
 		const tabsEl = header.createDiv({ cls: 'downlink-dashboard-tabs', attr: { role: 'tablist' } });
 
 		for (const tab of FEED_FILTER_TABS) {
+			// Off the registry rather than the manifest: this is how many feeds there are, which is the
+			// number the tile that used to hold it was reporting. A zero is shown rather than hidden —
+			// the tab is drawn either way, and the count is what explains an empty list before it is
+			// clicked.
+			const count = tab.value === 'all' ? feeds.length : feeds.filter((feed) => feed.type === tab.value).length;
 			const active = this.feedFilter === tab.value;
 			const tabEl = tabsEl.createEl('button', {
 				cls: 'downlink-dashboard-tab',
 				text: tab.label,
-				attr: { type: 'button', role: 'tab', 'aria-selected': String(active) },
+				attr: {
+					type: 'button',
+					role: 'tab',
+					'aria-selected': String(active),
+					// The count is a span of its own, so without this a screen reader announces a bare
+					// "PODCASTS" and drops the number.
+					'aria-label': `${tab.label} (${count})`,
+				},
 			});
+			tabEl.createSpan({ cls: 'downlink-dashboard-tab-count', text: ` (${count})` });
 			tabEl.toggleClass('is-active', active);
 			tabEl.addEventListener('click', () => {
 				if (this.feedFilter === tab.value) return;

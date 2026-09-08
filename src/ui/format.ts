@@ -59,3 +59,32 @@ export function formatDate(value: unknown): string | undefined {
 
 	return date.toLocaleDateString(undefined, { dateStyle: 'medium' });
 }
+
+/** The units a file size is read in, smallest first. TB is there so the loop can't run off the end. */
+const BYTE_UNITS = ['B', 'KB', 'MB', 'GB', 'TB'];
+
+/**
+ * Renders a byte count the way a file manager does ("48.2 MB").
+ *
+ * 1024-based, which is what every OS file browser a vault is looked at through reports — a figure
+ * that disagreed with the one in Explorer or Finder would read as Downlink measuring something else.
+ * One decimal from MB up and none below it: a tenth of a megabyte is a difference worth seeing, and a
+ * tenth of a kilobyte is noise.
+ */
+export function formatBytes(bytes: number): string {
+	if (!Number.isFinite(bytes) || bytes <= 0) return '0 B';
+
+	let value = bytes;
+	let unit = 0;
+	while (value >= 1024 && unit < BYTE_UNITS.length - 1) {
+		value /= 1024;
+		unit += 1;
+	}
+
+	const decimals = unit >= 2 ? 1 : 0;
+	const rendered = value.toLocaleString(undefined, {
+		minimumFractionDigits: decimals,
+		maximumFractionDigits: decimals,
+	});
+	return `${rendered} ${BYTE_UNITS[unit]}`;
+}

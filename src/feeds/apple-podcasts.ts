@@ -17,6 +17,7 @@
 // thing that ever leaves the vault is the search term the user typed.
 
 import { requestUrl } from 'obsidian';
+import { downlinkUserAgent } from './user-agent';
 import { httpUrl } from '../utils/urls';
 
 const SEARCH_ENDPOINT = 'https://itunes.apple.com/search';
@@ -130,7 +131,11 @@ export async function searchApplePodcasts(term: string): Promise<ApplePodcastRes
 
 	let response;
 	try {
-		response = await requestUrl({ url: `${SEARCH_ENDPOINT}?${params.toString()}`, throw: false });
+		response = await requestUrl({
+			url: `${SEARCH_ENDPOINT}?${params.toString()}`,
+			throw: false,
+			headers: { 'User-Agent': downlinkUserAgent() },
+		});
 	} catch (error) {
 		throw new ApplePodcastsError(
 			`Couldn't reach Apple Podcasts: ${error instanceof Error ? error.message : String(error)}`,

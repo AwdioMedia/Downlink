@@ -11,6 +11,7 @@
 // that produced it.
 
 import { App, requestUrl } from 'obsidian';
+import { downlinkUserAgent } from './user-agent';
 import { YouTubeChannelMetadata } from '../types';
 import { YouTubeApiErrorKind } from './youtube-api-health';
 import { parsePubDate } from './xpath-utils';
@@ -602,7 +603,11 @@ async function listPage<T>(
 		// throw: false so a 4xx comes back as a response to inspect — Google puts the actionable
 		// reason (bad key, quota exhausted, API not enabled) in the error body, which requestUrl's
 		// default throwing behavior discards.
-		response = await requestUrl({ url: `${API_BASE}/${resource}?${params.toString()}`, throw: false });
+		response = await requestUrl({
+			url: `${API_BASE}/${resource}?${params.toString()}`,
+			throw: false,
+			headers: { 'User-Agent': downlinkUserAgent() },
+		});
 	} catch (error) {
 		const message = `Couldn't reach the YouTube Data API: ${
 			error instanceof Error ? error.message : String(error)
