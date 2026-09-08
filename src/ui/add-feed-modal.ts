@@ -5,37 +5,33 @@ import { createNetworkPickerState, networkChoice, networkChoiceError, renderNetw
 import { createSubfolderPickerState, renderSubfolderPicker, subfolderChoice } from './subfolder-picker';
 import { promptSeasonlessStructure } from './seasonless-feed-modal';
 import {
-	FeedSearchSource,
 	FeedSearchState,
 	clearFeedSearch,
+	clearFeedSearchResults,
 	createFeedSearchState,
 	feedSearchError,
 	feedSearchValue,
 	renderFeedSearch,
 	suspendFeedSearch,
 } from './feed-search';
-import { activeFeedSearchSource } from './feed-search-sources';
+import { FeedSearchTab, activeFeedSearchTab, feedSearchTabs } from './feed-search-sources';
+import { renderTabs } from './tabs';
 import { clearBeforeClose } from './clear-button';
 import { DownlinkFeedType } from '../types';
 
-/** The plain field, for a feed type whose search is off — or, for YouTube, has no key to search
- *  with. "Channel ID" stays the truth there, since searching isn't on offer to explain. */
-const FEED_URL_PLACEHOLDERS: Record<DownlinkFeedType, string> = {
-	podcast: 'https://example.com/feed.xml',
-	youtube: 'Channel ID',
-};
-
 export class AddFeedModal extends Modal {
-	private feedUrl = '';
 	private type: DownlinkFeedType = 'podcast';
+	/** Which way in the source field is. Per dialog, as the dashboard's is per view — see there. */
+	private searchTabId?: string;
 	private sourceSetting?: Setting;
 	private sourceResultsEl?: HTMLElement;
 	private networkSetting?: Setting;
 	private subfolderSetting?: Setting;
 	private submitButton?: ButtonComponent;
 	private readonly networkState = createNetworkPickerState();
-	/** One per feed type, not one shared: results from one source aren't results from the other, so
-	 *  flipping the type and back has to bring each field's own search back as it was left. */
+	/** One per feed type, not one per source: the tabs over the field are one question asked of two
+	 *  directories, so the term carries across them and only the answers are dropped. Flipping the
+	 *  type is the real change of subject, and brings that field's own search back as it was left. */
 	private readonly searchStates: Record<DownlinkFeedType, FeedSearchState> = {
 		podcast: createFeedSearchState(),
 		youtube: createFeedSearchState(),
@@ -121,8 +117,13 @@ export class AddFeedModal extends Modal {
 
 	/**
 	 * The "what am I adding?" row: a search where this feed type has one, a plain URL/ID field
-	 * otherwise — for a user who has turned that search off, or a YouTube feed with no key to
-	 * search with.
+	 * otherwise — for a user who has turned that search off, picked the RSS tab, or has a YouTube
+	 * feed with no key to search with.
+	 *
+	 * The tabs go in the row's own name line, to the right of the label, which is the dashboard's
+	 * arrangement exactly: heading, then which directory it's asking, then the field. There's room
+	 * for it because .downlink-source-setting is display:block, so the name sits on a line of its own
+	 * above a full-width control.
 	 */
 	private renderSourceSetting(): void {
 		const setting = this.sourceSetting;
@@ -135,33 +136,62 @@ export class AddFeedModal extends Modal {
 		// Whichever field isn't on screen keeps its term and results, but must not keep a timer.
 		for (const state of Object.values(this.searchStates)) suspendFeedSearch(state);
 
-		const source = this.searchSource();
-		if (source) {
-			// No description: the field's own placeholder already says both of the things one would.
-			setting.setName(this.type === 'podcast' ? 'Podcast' : 'YouTube channel').setDesc('');
-			renderFeedSearch(
-				this.plugin,
-				{ inputEl: setting.controlEl, resultsEl },
-				this.searchStates[this.type],
-				source,
-				{ onChange: () => this.syncSubmitState() },
-			);
+		const tab = this.searchTab();
+		const state = this.searchStates[this.type];
+
+		// No description on any of these: the field's own placeholder already says both of the things
+		// one would.
+		setting.setName(tab.source ? (this.type === 'podcast' ? 'Podcast' : 'YouTube channel') : 'Feed URL').setDesc('');
+		this.renderSourceTabs(setting);
+
+		if (tab.source) {
+			renderFeedSearch(this.plugin, { inputEl: setting.controlEl, resultsEl }, state, tab.source, {
+				onChange: () => this.syncSubmitState(),
+			});
 			this.syncSubmitState();
 			return;
 		}
 
-		setting.setName('Feed URL').setDesc('');
-		// A raw input rather than Setting.addText: this row is rebuilt every time the feed type
-		// changes, and addText would stack a component per rebuild behind the emptied control.
+		// A raw input rather than Setting.addText: this row is rebuilt every time the feed type or the
+		// tab changes, and addText would stack a component per rebuild behind the emptied control.
+		//
+		// It writes the same `term` the search field does, which is what carries a pasted URL onto a
+		// directory tab and a typed name back off one.
 		const input = setting.controlEl.createEl('input', {
-			attr: { type: 'text', placeholder: FEED_URL_PLACEHOLDERS[this.type] },
+			attr: { type: 'text', placeholder: tab.placeholder },
 		});
-		input.value = this.feedUrl;
+		input.value = state.term;
 		input.addEventListener('input', () => {
-			this.feedUrl = input.value;
+			state.term = input.value;
 			this.syncSubmitState();
 		});
 		this.syncSubmitState();
+	}
+
+	/**
+	 * The bar over the field, drawn into the row's name line — nothing at all for a feed type with one
+	 * way in, which is what keeps it off a YouTube row without this having to know about feed types.
+	 *
+	 * `setName` rebuilds nameEl's contents, so this runs after it, and it clears its own host first:
+	 * the row is rebuilt on every tab click and the infoEl underneath it is not.
+	 */
+	private renderSourceTabs(setting: Setting): void {
+		const host =
+			setting.infoEl.querySelector<HTMLElement>('.downlink-section-header-tabs') ??
+			setting.infoEl.createDiv({ cls: 'downlink-section-header-tabs' });
+		host.empty();
+
+		renderTabs(
+			host,
+			feedSearchTabs(this.plugin, this.type).map((tab) => ({ value: tab.id, label: tab.label })),
+			this.searchTab().id,
+			(id) => {
+				this.searchTabId = id;
+				// The term survives, the answers don't: they belong to the directory that gave them.
+				clearFeedSearchResults(this.searchStates[this.type]);
+				this.renderSourceSetting();
+			},
+		);
 	}
 
 	/**
@@ -173,9 +203,7 @@ export class AddFeedModal extends Modal {
 	 * choose. An empty plain field is the same story with less to look at.
 	 */
 	private syncSubmitState(): void {
-		const source = this.searchSource();
-		const addable = source ? feedSearchValue(this.searchStates[this.type], source) : this.feedUrl.trim();
-		this.submitButton?.setDisabled(!addable);
+		this.submitButton?.setDisabled(!this.addableFeedUrl());
 	}
 
 	/** Shown for podcasts only, and rebuilt whenever the feed type changes. */
@@ -202,12 +230,22 @@ export class AddFeedModal extends Modal {
 		renderSubfolderPicker(this.plugin, setting.controlEl, this.subfolderState, { showLabel: false });
 	}
 
-	private searchSource(): FeedSearchSource | undefined {
-		return activeFeedSearchSource(this.plugin, this.type);
+	/** Which way in the source field is showing — the same answer the dashboard's form asks for, so
+	 *  the two can't offer different things. */
+	private searchTab(): FeedSearchTab {
+		return activeFeedSearchTab(this.plugin, this.type, this.searchTabId);
+	}
+
+	/** What the dialog would add: the picked row or a pasted identifier on a search tab, whatever is
+	 *  typed on the plain one. '' when there's nothing to add yet. */
+	private addableFeedUrl(): string {
+		const state = this.searchStates[this.type];
+		const source = this.searchTab().source;
+		return source ? feedSearchValue(state, source) : state.term.trim();
 	}
 
 	private async submit(): Promise<void> {
-		const source = this.searchSource();
+		const source = this.searchTab().source;
 		if (source) {
 			const searchError = feedSearchError(this.searchStates[this.type], source);
 			if (searchError) {
@@ -216,7 +254,7 @@ export class AddFeedModal extends Modal {
 			}
 		}
 
-		const feedUrl = source ? feedSearchValue(this.searchStates[this.type], source) : this.feedUrl.trim();
+		const feedUrl = this.addableFeedUrl();
 		if (!feedUrl) {
 			new Notice('Downlink: enter a feed URL.');
 			return;

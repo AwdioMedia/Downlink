@@ -1924,6 +1924,31 @@ button.downlink-preview-section-tab {
 	line-height: 1;
 }
 
+/* A section's icon and its name on one line: list-plus over the add-feed form, list over the feeds,
+ * activity over the stream. The glyph sits *inside* the h3, which is what levels it with the heading
+ * text for nothing — .downlink-section-header centers its children on a box that includes the h3's
+ * bottom margin, so an icon placed beside the h3 would need the same -5px lift the buttons pay above.
+ *
+ * setIcon sizes its svg from --icon-size rather than from font-size, so matching a heading means
+ * setting it here — the same treatment the Preview panel's kind line gets. --icon-m is 18px against a
+ * bare h3's browser-default 1.17em (~18.7px at this base), which is the closest the app's own tokens
+ * get; there is no h3 rule in Obsidian's CSS reaching plugin view DOM, so --h3-size is not what this
+ * is matching. Muted rather than --text-normal so the word still leads and the glyph supports it,
+ * which is how .downlink-feed-row-icon treats the same kind of identifying mark. */
+.downlink-section-heading {
+	display: flex;
+	align-items: center;
+	gap: var(--size-4-2);
+}
+
+.downlink-section-heading-icon {
+	display: flex;
+	flex-shrink: 0;
+	color: var(--text-muted);
+	--icon-size: var(--icon-m);
+	--icon-stroke: var(--icon-m-stroke-width);
+}
+
 .downlink-section-header .clickable-icon {
 	transform: translateY(-5px);
 }
@@ -1947,28 +1972,55 @@ button.downlink-preview-section-tab {
 	padding-inline-end: var(--size-4-2);
 }
 
-/* The feeds list's All / Podcasts / YouTube tabs. Deliberately the same type, case and accent
- * underline as the Preview panel's section tabs — it's the same gesture, and two tab bars in one
- * plugin that don't look alike read as two different plugins. They're not the same class: those
- * carry sticky positioning and the rule dividing Preview's fixed panel from its scrolling prose,
- * which are facts about that panel rather than about tabs.
+/* Every tab bar Downlink draws: the feeds list's All / Podcasts / YouTube, and the source tabs over
+ * both add-feed fields. Deliberately the same type, case and accent underline as the Preview panel's
+ * section tabs — it's the same gesture, and two tab bars in one plugin that don't look alike read as
+ * two different plugins. They're not the same class: those carry sticky positioning and the rule
+ * dividing Preview's fixed panel from its scrolling prose, which are facts about that panel rather
+ * than about tabs.
  *
- * The -5px lift matches the icon buttons beside it: the h3 this row is built around sits on a
- * baseline of its own, and everything else in the row is levelled to it. */
-.downlink-dashboard-tabs {
+ * Nothing here is about where the bar sits — that's .downlink-section-header-tabs below, which is
+ * what lets the same bar stand in a dashboard section header and in a dialog's setting row. */
+.downlink-tabs {
 	display: flex;
 	flex-wrap: wrap;
 	align-items: center;
 	gap: var(--size-4-3);
+}
+
+/* The bar's host beside a heading: a dashboard section header, or the Add feed dialog's source row.
+ * The -5px lift matches the icon buttons in the same row — the h3 sits on a baseline of its own and
+ * everything beside it is levelled to that. It's on the host rather than on the bar because it's a
+ * fact about the row, not about tabs, which is what lets the dialog's copy below drop it: a setting
+ * name is not an h3 and needs no lift. min-width: 0 so a wrapped bar shrinks rather than pushing the
+ * header past the pane's edge. */
+.downlink-section-header-tabs {
+	display: flex;
+	align-items: center;
+	min-width: 0;
 	margin-left: var(--size-4-3);
 	transform: translateY(-5px);
+}
+
+/* In the Add feed dialog the bar sits in the source row's name line, to the right of the label —
+ * the dashboard's arrangement exactly. .downlink-source-setting is display:block, so that line has
+ * the dialog's full width to give it; making the info box a row is what puts the tabs beside the
+ * name rather than under it, and the empty description element between them costs nothing. */
+.downlink-source-setting .setting-item-info {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+}
+
+.downlink-source-setting .downlink-section-header-tabs {
+	transform: none;
 }
 
 /* Stripped back to text with a rule under it rather than Obsidian's button chrome, for the reason
  * Preview's are: these sit in the heading position, where filled buttons would read as the section's
  * actions rather than as a choice of what it's showing. The transparent border is always there so
  * selecting a tab moves a rule instead of adding one, which would shift the row by 2px. */
-button.downlink-dashboard-tab {
+button.downlink-tab {
 	background: none;
 	box-shadow: none;
 	border: none;
@@ -1987,19 +2039,19 @@ button.downlink-dashboard-tab {
 /* The feed count on a tab. Held back with opacity rather than a colour of its own, so it stays
  * subordinate in all three states the tab has — faint, hovered and accented — without a rule per
  * state, and without competing with the label it belongs to. */
-.downlink-dashboard-tab-count {
+.downlink-tab-count {
 	opacity: 0.65;
 }
 
-.downlink-dashboard-tab:hover {
+.downlink-tab:hover {
 	background: none;
 	color: var(--text-muted);
 }
 
 /* The vault's accent — the same colour Preview's active tab uses, one colour meaning "this is the
  * state you're in" wherever Downlink draws a choice. */
-.downlink-dashboard-tab.is-active,
-.downlink-dashboard-tab.is-active:hover {
+.downlink-tab.is-active,
+.downlink-tab.is-active:hover {
 	color: var(--text-accent);
 	border-bottom-color: var(--text-accent);
 }

@@ -22,8 +22,8 @@ import {
 } from './subfolder-picker';
 import { promptSeasonlessStructure } from './seasonless-feed-modal';
 import {
-	FeedSearchSource,
 	FeedSearchState,
+	clearFeedSearchResults,
 	createFeedSearchState,
 	feedSearchError,
 	feedSearchValue,
@@ -31,7 +31,8 @@ import {
 	resetFeedSearch,
 	suspendFeedSearch,
 } from './feed-search';
-import { activeFeedSearchSource } from './feed-search-sources';
+import { FeedSearchTab, activeFeedSearchTab, feedSearchTabs } from './feed-search-sources';
+import { renderTabs as renderTabBar } from './tabs';
 import { FEED_ICONS } from './file-explorer';
 import { openPluginSettings } from './plugin-settings';
 import { downlinkDiskUsage } from './downlink-disk-usage';
@@ -87,13 +88,6 @@ function emptyTrackedItemCounts(): TrackedItemCounts {
 	return { total: 0, podcastEpisodes: 0, youtubeVideos: 0, byFeedUrl: new Map() };
 }
 
-/** The plain field, for a feed type whose search is off — or, for YouTube, has no key to search
- *  with. "Channel ID" stays the truth there, since searching isn't on offer to explain. */
-const FEED_URL_PLACEHOLDERS: Record<DownlinkFeedType, string> = {
-	podcast: 'https://example.com/feed.xml',
-	youtube: 'Channel ID',
-};
-
 /** The input types that hold a caret, and so can't have the view rebuilt under them. `type` reads
  *  back lowercased, and as 'text' for an input that declares none. */
 const TEXT_ENTRY_TYPES = new Set(['text', 'search', 'url', 'email', 'tel', 'number', 'password']);
@@ -128,15 +122,23 @@ const FEED_SORT_OPTIONS: { value: DownlinkFeedSort; label: string; icon: string;
 ];
 
 export class DownlinkDashboardView extends ItemView {
-	private newFeedUrl = '';
 	private newFeedType: DownlinkFeedType = 'podcast';
-	/** Survives the re-render a background refresh causes, like newFeedUrl above. */
+	/**
+	 * Which way in the add-feed field is: a directory, or the box a URL is pasted into.
+	 *
+	 * On the view rather than in settings, the call `feedFilter` below makes and `feedSort` doesn't:
+	 * which directory you're searching is what you're doing now, and the settings toggles already say
+	 * which ones are on offer at all. Undefined until a tab is picked, which resolves to the first.
+	 */
+	private searchTabId?: string;
+	/** Survives the re-render a background refresh causes, like the search states below. */
 	private readonly networkState = createNetworkPickerState();
 	/**
 	 * Likewise: a term, its results and the picked row all come back as the user left them.
 	 *
-	 * One per feed type rather than one shared, since results from one source aren't results from the
-	 * other — flipping the type and back brings each field's own search back as it was.
+	 * One per feed **type**, not per source: the tabs over the field are one question asked of two
+	 * directories, so the term carries across them and only the answers are dropped. Flipping the
+	 * type is the real change of subject, and brings each field's own search back as it was.
 	 */
 	private readonly searchStates: Record<DownlinkFeedType, FeedSearchState> = {
 		podcast: createFeedSearchState(),
@@ -428,8 +430,8 @@ export class DownlinkDashboardView extends ItemView {
 	/**
 	 * Whether the Podcast Index search service is answering.
 	 *
-	 * Drawn only where that search is switched on — the same gate activeFeedSearchSource uses to decide
-	 * the field is a Podcast Index search at all. A user who never turned it on has no reason to be told
+	 * Drawn only where that search is switched on — the same gate feedSearchTabs uses to decide whether
+	 * the field gets a Podcast Index tab at all. A user who never turned it on has no reason to be told
 	 * about a server they don't call.
 	 *
 	 * **No quota figure, deliberately**, where the YouTube tile leads with one: the key behind the proxy
@@ -504,7 +506,13 @@ export class DownlinkDashboardView extends ItemView {
 
 	private renderAddFeedForm(container: HTMLElement): void {
 		const section = container.createDiv({ cls: 'downlink-dashboard-section' });
-		section.createEl('h3', { text: 'Add new feed' });
+		// A header rather than a bare heading, for the tabs: the same arrangement the feeds list has,
+		// where the row reads title → what you're looking at.
+		const header = section.createDiv({ cls: 'downlink-section-header' });
+		this.renderSectionHeading(header, 'list-plus', 'Add new feed');
+		// Its own host, so picking a tab redraws the bar and the field it governs without rebuilding
+		// the row that holds them — the feed type dropdown, and whatever is typed in a picker below.
+		const tabsEl = header.createDiv({ cls: 'downlink-section-header-tabs' });
 
 		const form = section.createDiv({ cls: 'downlink-add-feed-form' });
 
@@ -516,13 +524,14 @@ export class DownlinkDashboardView extends ItemView {
 		typeSelect.value = this.newFeedType;
 		typeSelect.addEventListener('change', () => {
 			this.newFeedType = typeSelect.value as DownlinkFeedType;
+			renderTabs();
 			renderSource();
 			renderPodcastRows();
 		});
 
-		// The field's host, filled by renderSource below: either the Apple Podcasts search or a plain
-		// URL box. It's a wrapper rather than the input itself so the search control can replace what
-		// sits here without the row around it being rebuilt.
+		// The field's host, filled by renderSource below: a directory search or a plain URL box. It's a
+		// wrapper rather than the input itself so the search control can replace what sits here without
+		// the row around it being rebuilt.
 		const sourceEl = form.createDiv({ cls: 'downlink-add-feed-source' });
 
 		const submitButton = form.createEl('button', { text: 'Add feed', cls: 'mod-cta' });
@@ -533,10 +542,7 @@ export class DownlinkDashboardView extends ItemView {
 		// list nobody has chosen from invites a click whose entire answer is a Notice saying to go
 		// back and choose. An empty plain field is the same story with less to look at.
 		const syncSubmitState = () => {
-			const source = this.searchSource();
-			submitButton.disabled = !(source
-				? feedSearchValue(this.searchStates[this.newFeedType], source)
-				: this.newFeedUrl.trim());
+			submitButton.disabled = !this.addableFeedUrl();
 		};
 
 		// Below the row rather than in it: the picker grows as it's used, and a control that changes
@@ -572,36 +578,72 @@ export class DownlinkDashboardView extends ItemView {
 			// one about to be rendered re-arms itself if it still needs to.
 			for (const state of Object.values(this.searchStates)) suspendFeedSearch(state);
 
-			const source = this.searchSource();
-			if (source) {
+			const tab = this.searchTab();
+			const state = this.searchStates[this.newFeedType];
+			if (tab.source) {
 				renderFeedSearch(
 					this.plugin,
 					{ inputEl: sourceEl, resultsEl: resultsRow },
-					this.searchStates[this.newFeedType],
-					source,
+					state,
+					tab.source,
 					{ onChange: syncSubmitState },
 				);
 				syncSubmitState();
 				return;
 			}
 
+			// The plain box writes the same `term` the search field does, which is what carries a
+			// pasted URL onto a directory tab and a typed name back off one. One value, three ways of
+			// resolving it, rather than a second field that empties whenever the tab changes.
 			const urlInput = sourceEl.createEl('input', {
-				attr: { type: 'text', placeholder: FEED_URL_PLACEHOLDERS[this.newFeedType] },
+				attr: { type: 'text', placeholder: tab.placeholder },
 			});
-			urlInput.value = this.newFeedUrl;
+			urlInput.value = state.term;
 			urlInput.addEventListener('input', () => {
-				this.newFeedUrl = urlInput.value;
+				state.term = urlInput.value;
 				syncSubmitState();
 			});
 			syncSubmitState();
 		};
+
+		// Which directory the field is asking, where there's more than one on offer. Redrawn on a feed
+		// type change because the tabs are a fact about the type: a podcast has up to three, a channel
+		// one, and one is no bar at all.
+		const renderTabs = () => {
+			tabsEl.empty();
+			const active = this.searchTab();
+			renderTabBar(
+				tabsEl,
+				feedSearchTabs(this.plugin, this.newFeedType).map((tab) => ({ value: tab.id, label: tab.label })),
+				active.id,
+				(id) => {
+					this.searchTabId = id;
+					// The term survives, the answers don't: they belong to the directory that gave them.
+					// A search tab re-runs it on its own — renderFeedSearch's catch-up sees a term its
+					// results don't answer — and a submit source waits to be asked, as ever.
+					clearFeedSearchResults(this.searchStates[this.newFeedType]);
+					renderTabs();
+					renderSource();
+				},
+			);
+		};
+
+		renderTabs();
 		renderSource();
 	}
 
-	/** Which search the source field is, or undefined when it's the plain URL/ID box — the same
-	 *  answer the Add feed modal asks for, so the two can't offer different things. */
-	private searchSource(): FeedSearchSource | undefined {
-		return activeFeedSearchSource(this.plugin, this.newFeedType);
+	/** Which way in the source field is showing — the same answer the Add feed modal asks for, so the
+	 *  two can't offer different things. */
+	private searchTab(): FeedSearchTab {
+		return activeFeedSearchTab(this.plugin, this.newFeedType, this.searchTabId);
+	}
+
+	/** What the form would add: the picked row or a pasted identifier on a search tab, whatever is
+	 *  typed on the plain one. '' when there's nothing to add yet. */
+	private addableFeedUrl(): string {
+		const state = this.searchStates[this.newFeedType];
+		const source = this.searchTab().source;
+		return source ? feedSearchValue(state, source) : state.term.trim();
 	}
 
 	private resetSearchState(): void {
@@ -609,7 +651,7 @@ export class DownlinkDashboardView extends ItemView {
 	}
 
 	private async submitAddFeed(): Promise<void> {
-		const source = this.searchSource();
+		const source = this.searchTab().source;
 		if (source) {
 			const searchError = feedSearchError(this.searchStates[this.newFeedType], source);
 			if (searchError) {
@@ -618,9 +660,7 @@ export class DownlinkDashboardView extends ItemView {
 			}
 		}
 
-		const feedUrl = source
-			? feedSearchValue(this.searchStates[this.newFeedType], source)
-			: this.newFeedUrl.trim();
+		const feedUrl = this.addableFeedUrl();
 		if (!feedUrl) {
 			new Notice('Downlink: enter a feed URL.');
 			return;
@@ -646,8 +686,7 @@ export class DownlinkDashboardView extends ItemView {
 				resolveSeasonlessStructure: (title) => promptSeasonlessStructure(this.app, title),
 			});
 			// Emptied so the form is ready for the next feed rather than still showing the term that
-			// found the one just added.
-			this.newFeedUrl = '';
+			// found the one just added. The plain box's value is that same term, so this clears it too.
 			this.resetSearchState();
 			resetSubfolderPickerState(this.subfolderState);
 			// Rendered here rather than left to the re-render the registry change brings: that one is
@@ -663,7 +702,7 @@ export class DownlinkDashboardView extends ItemView {
 	private renderFeedsList(container: HTMLElement): void {
 		const section = container.createDiv({ cls: 'downlink-dashboard-section' });
 		const header = section.createDiv({ cls: 'downlink-section-header' });
-		header.createEl('h3', { text: 'Feeds' });
+		this.renderSectionHeading(header, 'list', 'Feeds');
 
 		const feeds = this.plugin.feedRegistry.unique();
 		// Counted once at the top of the render, alongside the tile's own totals: the sort needs all of
@@ -719,44 +758,33 @@ export class DownlinkDashboardView extends ItemView {
 	}
 
 	/**
-	 * All / Podcasts / YouTube, shaped after the Preview panel's section tabs — same type, same case,
-	 * same accent underline on the one you're in, because they're the same gesture in two places.
-	 * They're not the same class: Preview's tabs carry the sticky positioning and the rule dividing
-	 * its fixed panel from its scrolling prose, which are facts about that panel and not about tabs.
+	 * All / Podcasts / YouTube, through the shared tab renderer — the same control the source tabs
+	 * over the add-feed field use, and shaped after the Preview panel's section tabs, because all
+	 * three are the same gesture and two tab bars in one plugin that don't look alike read as two
+	 * different plugins.
 	 *
 	 * The choice lives on the view, so it's forgotten when the dashboard closes — see
 	 * DownlinkSettings.feedSort for why the sort beside it is the opposite.
 	 */
 	private renderFeedFilterTabs(header: HTMLElement, feeds: DownlinkFeed[]): void {
-		const tabsEl = header.createDiv({ cls: 'downlink-dashboard-tabs', attr: { role: 'tablist' } });
-
-		for (const tab of FEED_FILTER_TABS) {
-			// Off the registry rather than the manifest: this is how many feeds there are, which is the
-			// number the tile that used to hold it was reporting. A zero is shown rather than hidden —
-			// the tab is drawn either way, and the count is what explains an empty list before it is
-			// clicked.
-			const count = tab.value === 'all' ? feeds.length : feeds.filter((feed) => feed.type === tab.value).length;
-			const active = this.feedFilter === tab.value;
-			const tabEl = tabsEl.createEl('button', {
-				cls: 'downlink-dashboard-tab',
-				text: tab.label,
-				attr: {
-					type: 'button',
-					role: 'tab',
-					'aria-selected': String(active),
-					// The count is a span of its own, so without this a screen reader announces a bare
-					// "PODCASTS" and drops the number.
-					'aria-label': `${tab.label} (${count})`,
-				},
-			});
-			tabEl.createSpan({ cls: 'downlink-dashboard-tab-count', text: ` (${count})` });
-			tabEl.toggleClass('is-active', active);
-			tabEl.addEventListener('click', () => {
-				if (this.feedFilter === tab.value) return;
-				this.feedFilter = tab.value;
+		const tabsEl = header.createDiv({ cls: 'downlink-section-header-tabs' });
+		renderTabBar(
+			tabsEl,
+			FEED_FILTER_TABS.map((tab) => ({
+				value: tab.value,
+				label: tab.label,
+				// Off the registry rather than the manifest: this is how many feeds there are, which is
+				// the number the tile that used to hold it was reporting. A zero is shown rather than
+				// hidden — the tab is drawn either way, and the count is what explains an empty list
+				// before it is clicked.
+				count: tab.value === 'all' ? feeds.length : feeds.filter((feed) => feed.type === tab.value).length,
+			})),
+			this.feedFilter,
+			(value) => {
+				this.feedFilter = value;
 				this.render();
-			});
-		}
+			},
+		);
 	}
 
 	/**
@@ -942,6 +970,23 @@ export class DownlinkDashboardView extends ItemView {
 		}
 	}
 
+	/**
+	 * A section's heading: what it is, then what it's called.
+	 *
+	 * One builder for all three so they can't drift apart in icon size or spacing, the same job
+	 * renderIconButton does for the action buttons below. The icon goes *inside* the h3 rather than
+	 * beside it, which is what levels it with the heading text for free: .downlink-section-header
+	 * centers its children on a box that includes the h3's bottom margin, so a sibling would need the
+	 * -5px lift the icon buttons in that row already pay.
+	 */
+	private renderSectionHeading(parent: HTMLElement, icon: string, text: string): HTMLElement {
+		const heading = parent.createEl('h3', { cls: 'downlink-section-heading' });
+		setIcon(heading.createSpan({ cls: 'downlink-section-heading-icon' }), icon);
+		// A span rather than the h3's own text, so the flex gap is the only thing between the two.
+		heading.createSpan({ text });
+		return heading;
+	}
+
 	/** The handler takes the event because one of these opens a menu, which has to be positioned at
 	 *  the pointer; every other call site ignores it. */
 	private renderIconButton(
@@ -1000,7 +1045,7 @@ export class DownlinkDashboardView extends ItemView {
 	private renderActivityStream(container: HTMLElement): void {
 		const section = container.createDiv({ cls: 'downlink-dashboard-section' });
 		const header = section.createDiv({ cls: 'downlink-section-header' });
-		header.createEl('h3', { text: 'Activity' });
+		this.renderSectionHeading(header, 'activity', 'Activity');
 
 		// The feeds currently carrying a refresh error, counted beside the stream that explains them
 		// — every one of them put a `refresh-error` event in the list below. Drawn only when there

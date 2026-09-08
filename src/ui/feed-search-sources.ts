@@ -1,6 +1,9 @@
-// The two places a feed can be searched for, as FeedSearchSource descriptors: what the field says,
-// when it searches, what already counts as an answer, and how a source's own result type flattens
-// into a row. Everything else about the control is in feed-search.ts, written once.
+// The places a feed can be looked for, as FeedSearchSource descriptors: what the field says, when it
+// searches, what already counts as an answer, and how a source's own result type flattens into a row.
+// Everything else about the control is in feed-search.ts, written once.
+//
+// feedSearchTabs is what a surface asks for: the sources on offer for a feed type, plus the plain box
+// a URL is pasted into, in the order the tabs over the field are drawn.
 //
 // They're factories rather than constants because both need the plugin — the YouTube one to resolve
 // the API key at the moment of the search, and both to be handed to a render that takes them per
@@ -18,28 +21,96 @@ import { DownlinkFeedType } from '../types';
 import { httpUrl } from '../utils/urls';
 
 /**
- * Which source (if any) the source field is for a given feed type — the one answer both add-feed
- * surfaces ask, so neither can end up offering a search the other doesn't.
+ * One way in to a feed: a directory to search, or the plain box an identifier is pasted into.
  *
- * `undefined` means the field is the plain URL/ID box it has always been: the user turned that
- * source's search off, or — for YouTube — there's no key to search with, since the search runs
- * against the same Data API key ingestion does.
+ * `source` absent *is* that plain box — the same thing this module's old activeFeedSearchSource
+ * returning undefined meant, so both surfaces' existing "a search, or a field" branch is what draws
+ * it, unchanged.
+ *
+ * `label` is separate from `source.name` on purpose. The name is a phrase inside a sentence
+ * ("Searching the Podcast Index…"), article and all; a tab is a heading, and reads "Podcast Index".
  */
-export function activeFeedSearchSource(plugin: DownlinkPlugin, type: DownlinkFeedType): FeedSearchSource | undefined {
-	if (type === 'podcast') {
-		// The Podcast Index wins wherever it's switched on, and Apple is what's left. Off by default,
-		// which is the one place these two differ from the YouTube gate below: this is the only search
-		// that sends the term to Downlink's own server rather than to a directory the user already
-		// deals with, and that should be a thing they chose. See searchPodcastIndex in settings.ts.
-		if (plugin.settings.searchPodcastIndex) return podcastIndexSource();
-		return plugin.settings.searchApplePodcasts ? applePodcastsSource() : undefined;
-	}
-	if (type !== 'youtube' || !plugin.settings.searchYouTube) return undefined;
+export interface FeedSearchTab {
+	/** Stable, and the same string as `source.id` where there is a source. Held by the surface as the
+	 *  tab it's showing, and matched back against the list on the next render. */
+	id: string;
+	label: string;
+	/** What the field says when it's empty — the source's own, or the shape of the identifier the
+	 *  plain box takes. Here rather than in each surface, which held a copy of it each. */
+	placeholder: string;
+	source?: FeedSearchSource;
+}
 
-	// Linked, and to a secret the keychain still holds — checked through listSecrets rather than
-	// getSecret, the way the dashboard's health tile checks it: the key itself is never read to
-	// decide what a field looks like. Without one the search would offer itself and then fail on the
-	// first Enter, which is worse than a field that never claimed to search.
+/** The tab that isn't a search: a feed URL or a channel ID, typed straight in. One id for both,
+ *  since a feed type only ever offers one of them and the surfaces key their state by feed type. */
+const DIRECT_TAB_ID = 'direct';
+
+/**
+ * Every way in on offer for a feed type, in the order the tabs are drawn — the one answer both
+ * add-feed surfaces ask, so neither can end up offering a search the other doesn't.
+ *
+ * A podcast has up to three: the directories the user has switched on, then RSS, which is always
+ * there. The Podcast Index leads where it's on, which is what keeps the old default — it's off
+ * unless the user went and asked for it, since it's the one search that sends the term to Downlink's
+ * own server rather than to a directory they already deal with. See searchPodcastIndex in settings.ts.
+ *
+ * A YouTube feed has exactly **one**, searchable or not. That's what keeps the tab bar off a YouTube
+ * field without either surface knowing anything about feed types: a bar is drawn only where there's
+ * a choice to make.
+ */
+export function feedSearchTabs(plugin: DownlinkPlugin, type: DownlinkFeedType): FeedSearchTab[] {
+	if (type === 'youtube') {
+		const source = youtubeSource(plugin);
+		return [
+			{
+				id: source?.id ?? DIRECT_TAB_ID,
+				label: 'YouTube',
+				// "Channel ID" stays the truth where searching isn't on offer to explain.
+				placeholder: source?.placeholder ?? 'Channel ID',
+				source,
+			},
+		];
+	}
+
+	const tabs: FeedSearchTab[] = [];
+	if (plugin.settings.searchPodcastIndex) tabs.push(searchTab('Podcast Index', podcastIndexSource()));
+	if (plugin.settings.searchApplePodcasts) tabs.push(searchTab('Apple Podcasts', applePodcastsSource()));
+	tabs.push({ id: DIRECT_TAB_ID, label: 'RSS', placeholder: 'https://example.com/feed.xml' });
+	return tabs;
+}
+
+/**
+ * The tab a surface should be showing: the one it last had, or the first on offer.
+ *
+ * The fallback is the whole of "a search switched off in settings takes its tab with it". Saving a
+ * setting fires 'data-changed', the dashboard re-renders, and a tab id that no longer names anything
+ * resolves to the next one along rather than to a field that can't search.
+ */
+export function activeFeedSearchTab(
+	plugin: DownlinkPlugin,
+	type: DownlinkFeedType,
+	tabId: string | undefined,
+): FeedSearchTab {
+	const tabs = feedSearchTabs(plugin, type);
+	// The list is never empty — RSS and YouTube are both unconditional — but the last fallback keeps
+	// that from being something every caller has to know.
+	return tabs.find((tab) => tab.id === tabId) ?? tabs[0] ?? { id: DIRECT_TAB_ID, label: 'RSS', placeholder: '' };
+}
+
+function searchTab(label: string, source: FeedSearchSource): FeedSearchTab {
+	return { id: source.id, label, placeholder: source.placeholder, source };
+}
+
+/**
+ * YouTube's search, where there is one to offer: switched on, and linked to a secret the keychain
+ * still holds.
+ *
+ * Checked through listSecrets rather than getSecret, the way the dashboard's health tile checks it:
+ * the key itself is never read to decide what a field looks like. Without one the search would offer
+ * itself and then fail on the first Enter, which is worse than a field that never claimed to search.
+ */
+function youtubeSource(plugin: DownlinkPlugin): FeedSearchSource | undefined {
+	if (!plugin.settings.searchYouTube) return undefined;
 	const secretId = plugin.settings.youtubeApiKeySecretId;
 	const linked = secretId !== '' && (plugin.app.secretStorage?.listSecrets() ?? []).includes(secretId);
 	return linked ? youtubeChannelsSource(plugin) : undefined;

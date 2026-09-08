@@ -231,6 +231,31 @@ export function resetFeedSearch(state: FeedSearchState): void {
 }
 
 /**
+ * Drops the answers but keeps the question: the results, the picked row and the status go, the term
+ * the user typed stays.
+ *
+ * This is what switching source tabs does. The term is the one thing a user is asking to carry —
+ * "not on Apple, try the Index" is the whole reason the tabs exist — where the rows underneath it
+ * belong to the directory that answered and can't be shown under another one's name. Nothing else is
+ * needed to re-run it: renderFeedSearch's catch-up at the end of the function sees a term its
+ * `resultsTerm` doesn't answer and schedules the search, and a `submit` source is gated out of that
+ * catch-up, so a tab switch can never spend 100 units of YouTube quota.
+ *
+ * The timer goes and the query id is bumped for the reason resetFeedSearch does both: a request in
+ * flight for the source just left has to recognize itself as stale rather than land in the new one's
+ * list.
+ */
+export function clearFeedSearchResults(state: FeedSearchState): void {
+	window.clearTimeout(state.timer);
+	Object.assign(state, createFeedSearchState(), {
+		term: state.term,
+		queryId: state.queryId + 1,
+		paint: state.paint,
+		clear: state.clear,
+	});
+}
+
+/**
  * Empties the field and the search behind it, exactly as its clear button does — for a caller that
  * has a reason to reach the control without holding it, which today is a dialog deciding what its
  * Escape key means. False when there was nothing to clear, or when no field is on screen.
@@ -274,11 +299,15 @@ export function renderFeedSearch(
 	options: FeedSearchOptions = {},
 ): void {
 	// State is per feed type, not per source, so a podcast field that switched directories is still
-	// holding the previous one's rows. Nothing else catches this: the debounce catch-up at the end
-	// of this function is gated on the term being unanswered, and after a source switch it isn't —
-	// so the results would sit there under the new source's name until the user typed again. A live
-	// path, since toggling the setting triggers 'data-changed' and the dashboard re-renders itself.
-	if (state.sourceId !== undefined && state.sourceId !== source.id) resetFeedSearch(state);
+	// holding the previous one's rows. The surfaces clear those themselves when a tab is clicked;
+	// this catches the switch nobody clicked for — a search toggled off in settings, which fires
+	// 'data-changed' and re-renders the dashboard under the user. Without it the previous directory's
+	// rows would sit there under the new source's name until the term was typed again, since the
+	// catch-up at the end of this function is gated on the term being *unanswered*.
+	//
+	// Results only: the term survives a source switch, which is what makes the tabs one question
+	// asked of two directories rather than two questions. See clearFeedSearchResults.
+	if (state.sourceId !== undefined && state.sourceId !== source.id) clearFeedSearchResults(state);
 	state.sourceId = source.id;
 
 	// A timer from a previous render would fire holding detached elements. The term it was going to

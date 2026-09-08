@@ -344,8 +344,8 @@ export class DownlinkSettingTab extends PluginSettingTab {
 			.setDesc(
 				'Find podcasts by name when adding a feed. Downlink searches Apple’s public podcast ' +
 					'directory — no account or API key needed — and sends nothing but the term you type. ' +
-					'Turn this off to add podcasts by pasting their RSS feed URL, which the search field ' +
-					'accepts either way.',
+					'Turn this off to drop the Apple Podcasts tab from the add-feed field. Pasting a feed ' +
+					'URL works either way, on every tab.',
 			)
 			.addToggle((toggle) =>
 				toggle.setValue(this.plugin.settings.searchApplePodcasts).onChange(async (value) => {
@@ -375,9 +375,9 @@ export class DownlinkSettingTab extends PluginSettingTab {
 			.setDesc(
 				createFragment((desc) => {
 					desc.appendText(
-						'Search the Podcast Index instead of Apple Podcasts when adding a podcast. It knows ' +
-							'which shows support Podcasting 2.0 features, and it publishes a show description ' +
-							'where Apple publishes none.',
+						'Add a Podcast Index tab to the add-feed field, beside Apple Podcasts. It knows which ' +
+							'shows support Podcasting 2.0 features, and it publishes a show description where ' +
+							'Apple publishes none, so it leads the tabs while it’s on.',
 					);
 					desc.createEl('br');
 					desc.createSpan({
