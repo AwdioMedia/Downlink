@@ -65,6 +65,16 @@ export interface MediaPlayerOptions {
 	 * readout is, so the two can't disagree about the second they're on.
 	 */
 	onTimeUpdate?: (seconds: number) => void;
+	/**
+	 * Playback has started or resumed — for a surface outside the transport that has to know the
+	 * listener is listening, the way onTimeUpdate is for one that tracks where they are.
+	 *
+	 * The Preview panel's lock is the one that does: pressing play is the moment the panel has to stop
+	 * following the active note, and it fires off the element's own `play` event so every route to
+	 * playing counts — the transport's button, a click on the picture, the fullscreen key bindings, and
+	 * the resume across a track switch or an HLS fallback.
+	 */
+	onPlay?: () => void;
 	skipIntervals: () => SkipIntervals;
 	/**
 	 * Persists a new interval chosen from a jump button's own menu.
@@ -664,7 +674,10 @@ export class MediaPlayer {
 		mediaEl.addEventListener('durationchange', () => this.syncDuration());
 		mediaEl.addEventListener('timeupdate', () => this.syncTime());
 		mediaEl.addEventListener('seeked', () => this.syncTime());
-		mediaEl.addEventListener('play', () => this.syncPlayState());
+		mediaEl.addEventListener('play', () => {
+			this.syncPlayState();
+			this.options.onPlay?.();
+		});
 		mediaEl.addEventListener('pause', () => this.syncPlayState());
 		mediaEl.addEventListener('ended', () => this.syncPlayState());
 		mediaEl.addEventListener('volumechange', () => {

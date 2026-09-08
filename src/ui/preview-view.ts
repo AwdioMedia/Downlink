@@ -214,6 +214,18 @@ interface SwitchSpec {
 	onChange: (on: boolean) => void;
 }
 
+/**
+ * A switch already drawn, so something other than the user can move it.
+ *
+ * `set` is renderSwitch's own selector, which is the only correct way to move one: it guards the
+ * no-op, moves the toggle, re-marks the flanking icons and runs onChange. A caller that reached past
+ * it — assigning the field the switch reports into, say — would leave the control saying one thing
+ * and the panel doing another.
+ */
+interface SwitchHandle {
+	set: (value: boolean) => void;
+}
+
 const AUDIO_END: SwitchEnd = { icon: 'ear', tooltip: 'Listen to the audio' };
 const VIDEO_END: SwitchEnd = { icon: 'eye', tooltip: 'Watch the video' };
 
@@ -302,11 +314,35 @@ export class PreviewView extends ItemView {
 	 * in it, the panel would otherwise follow you there and tear down the player mid-sentence — losing
 	 * both your place in the audio and the metadata you were reading off.
 	 *
+	 * Which is why **playback sets it** (see setLocked): by the time the listener opens that note it's
+	 * too late to reach for the switch, and pressing play is the one moment that says they're in the
+	 * case this exists for. Nothing sets it back — pausing to write is exactly when it has to hold.
+	 *
 	 * Deliberately **not** persisted and unlocked by default. It's a mode you're in for as long as
 	 * you're working on one thing, and a panel that came back locked to an episode from last week —
 	 * silently ignoring every note you opened — would read as broken rather than as remembered.
 	 */
 	private locked = false;
+	/** The lock switch itself, so playback can turn it on. Built once in onOpen and outliving every
+	 *  resetView(), exactly as `locked` does. */
+	private lockSwitch?: SwitchHandle;
+	/**
+	 * The `downlinkId` of the note the panel is currently showing, or undefined when it's showing an
+	 * empty state or something with no note behind it (the test episode).
+	 *
+	 * What it's for: a sync that resolves to the note already on screen must do nothing at all. Every
+	 * loader here opens with resetView(), which destroys the MediaPlayer — so re-running one to arrive
+	 * at the panel already drawn would restart an episode mid-play. That happened on every unlock (the
+	 * catch-up sync) and on every tab switch back to the note being played.
+	 *
+	 * Keyed on the manifest id rather than the path, because the path isn't the identity: renaming the
+	 * playing episode's note shouldn't restart it.
+	 */
+	private showingId?: string;
+	/** Tears down whatever the current load attached outside the panel's own DOM — the YouTube embed's
+	 *  focus listener is the only one today. Cleared by resetView(), so nothing accumulates across
+	 *  loads the way a registerDomEvent() (which lives until the view unloads) would. */
+	private disposeMedia?: () => void;
 
 	constructor(leaf: WorkspaceLeaf, private plugin: DownlinkPlugin) {
 		super(leaf);
@@ -376,10 +412,12 @@ export class PreviewView extends ItemView {
 
 		this.renderEmptyState();
 
-		// Registered once: the closure reads this.mediaPlayer by reference at unload time,
-		// so it correctly tears down whichever player is current even after multiple
-		// loadEpisode() calls, without stacking a destroy callback per load.
+		// Registered once: the closures read this.mediaPlayer and this.disposeMedia by reference at
+		// unload time, so they correctly tear down whichever load is current even after multiple
+		// loadEpisode() calls, without stacking a callback per load. resetView() handles load-to-load;
+		// this is the panel being closed on whatever it was last showing.
 		this.register(() => this.mediaPlayer?.destroy());
+		this.register(() => this.disposeMedia?.());
 	}
 
 	async onClose(): Promise<void> {
@@ -436,6 +474,11 @@ export class PreviewView extends ItemView {
 			// Drives the chapter list's highlight and the chapter art on the stage. A no-op for an
 			// episode with no chapters, which is most of them.
 			onTimeUpdate: (seconds) => this.syncChapterPosition(seconds),
+			// Playing is the state the lock exists to protect: the listener's next move is usually to
+			// open a note of their own to write in, and by then the panel has already followed them and
+			// torn the player down. Setting it here puts the lock on before the navigation that would
+			// break it, rather than asking the listener to predict that they'll want it.
+			onPlay: () => this.setLocked(true),
 			// Read through rather than copied in: a change in settings has to reach the player that's
 			// already open, since the interval is drawn inside the button it moves.
 			skipIntervals: () => ({
@@ -527,10 +570,13 @@ export class PreviewView extends ItemView {
 	 *
 	 * Unlocking resumes immediately rather than waiting for the next navigation: the user is looking at
 	 * a panel that has been ignoring where they are, and leaving it stale until they happen to open
-	 * something would make unlocking look like it did nothing.
+	 * something would make unlocking look like it did nothing. When the active note *is* the one on
+	 * screen — the common case, since playback locked the panel to the note the listener was reading —
+	 * that catch-up is a no-op rather than a re-render, or unlocking would restart the episode. See
+	 * `showingId`.
 	 */
 	private renderLockSwitch(parentEl: HTMLElement): void {
-		this.renderSwitch(parentEl, {
+		this.lockSwitch = this.renderSwitch(parentEl, {
 			label: 'Lock the preview to this note',
 			tooltip: 'Keep this note in the preview while you navigate',
 			off: UNLOCKED_END,
@@ -560,7 +606,7 @@ export class PreviewView extends ItemView {
 	 * The flanking icons are the label, and they're clickable too: an icon naming one end of a switch
 	 * that does nothing when pressed is a dead target sitting right beside a live one.
 	 */
-	private renderSwitch(parentEl: HTMLElement, spec: SwitchSpec): void {
+	private renderSwitch(parentEl: HTMLElement, spec: SwitchSpec): SwitchHandle {
 		const rowEl = parentEl.createDiv({
 			cls: 'downlink-preview-switch',
 			// Grouped and labelled because the switch alone doesn't say what it switches — the two icons
@@ -605,12 +651,38 @@ export class PreviewView extends ItemView {
 		markEnds(spec.value);
 
 		toggle.onChange(select);
+
+		return { set: select };
+	}
+
+	/**
+	 * Moves the lock without the user touching it — playback does, through the switch rather than
+	 * around it, so the toggle, its icons and the `locked` field can't disagree. It also picks up the
+	 * unlock catch-up in renderLockSwitch's onChange for free.
+	 *
+	 * Only ever called with true today. Nothing auto-*un*locks: pausing to write a note is exactly the
+	 * moment the lock has to hold.
+	 */
+	private setLocked(on: boolean): void {
+		this.lockSwitch?.set(on);
 	}
 
 	/** Whether the panel is pinned to the note it's showing. Read by active-note-sync, which skips
 	 *  syncing entirely while this is true — see the `locked` field for why it exists. */
 	isLocked(): boolean {
 		return this.locked;
+	}
+
+	/** Whether the panel is already showing this note — see `showingId`. Read by active-note-sync,
+	 *  which skips the whole sync when it is, rather than re-rendering the panel into itself. */
+	isShowing(downlinkId: string): boolean {
+		return this.showingId !== undefined && this.showingId === downlinkId;
+	}
+
+	/** Records which note the panel is now showing. Called by active-note-sync once it has dispatched
+	 *  to a loader — each of which has already run resetView(), which clears this. */
+	setShowingNote(downlinkId: string): void {
+		this.showingId = downlinkId;
 	}
 
 	/**
@@ -927,7 +999,7 @@ export class PreviewView extends ItemView {
 		// doesn't guarantee — a player that goes dead the day they change it.
 		const stageEl = this.mediaHostEl.createDiv({ cls: 'downlink-preview-stage' });
 
-		stageEl.createEl('iframe', {
+		const embedEl = stageEl.createEl('iframe', {
 			cls: 'downlink-preview-youtube-embed',
 			attr: {
 				src: `https://www.youtube.com/embed/${video.videoId}`,
@@ -936,6 +1008,28 @@ export class PreviewView extends ItemView {
 				frameborder: '0',
 			},
 		});
+
+		// An episode locks the panel when it starts playing (see loadEpisode). A cross-origin iframe
+		// publishes no play state, so this locks on the click that reaches into it instead: focus
+		// moving into an iframe blurs the window and leaves the iframe as the document's activeElement.
+		//
+		// Deliberately not YouTube's iframe API — `enablejsapi=1` plus its onStateChange postMessage
+		// would report playback exactly, and it's the undocumented interface this panel refuses to
+		// drive elsewhere. The trade taken instead: this locks on *any* click into the player rather
+		// than on playing exactly, which is the harmless direction (the lock is visible and reversible),
+		// and if the heuristic ever stops holding the failure is simply no auto-lock.
+		//
+		// Off the embed's own document rather than the globals, so a preview panel dragged out into a
+		// popped-out window watches the window it's actually in.
+		const embedDoc = embedEl.ownerDocument;
+		const embedWin = embedDoc.defaultView;
+		if (embedWin) {
+			const onWindowBlur = (): void => {
+				if (embedDoc.activeElement === embedEl) this.setLocked(true);
+			};
+			embedWin.addEventListener('blur', onWindowBlur);
+			this.disposeMedia = () => embedWin.removeEventListener('blur', onWindowBlur);
+		}
 
 		if (options?.channelImageUrl) {
 			this.renderThumbnails([{ url: options.channelImageUrl, label: 'Channel', shape: 'round' }], video.title);
@@ -1460,12 +1554,16 @@ export class PreviewView extends ItemView {
 		this.mediaPlayer?.destroy();
 		this.mediaPlayer = undefined;
 
+		this.disposeMedia?.();
+		this.disposeMedia = undefined;
+
 		if (this.showNotesComponent) {
 			// removeChild unloads it, tearing down anything the rendered markdown registered.
 			this.removeChild(this.showNotesComponent);
 			this.showNotesComponent = undefined;
 		}
 
+		this.showingId = undefined;
 		this.episodeArtwork = undefined;
 		this.chapters = [];
 		this.chapterEls = [];

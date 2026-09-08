@@ -50,6 +50,14 @@ export function syncNoteToPreview(plugin: DownlinkPlugin, file: TFile): void {
 	// than inside the view, is what makes the lock total: no read, no render, nothing to go stale.
 	if (view.isLocked()) return;
 
+	// The panel is already showing this note, so there is nothing to do — and doing it anyway is
+	// destructive rather than merely wasteful: every loader below opens with resetView(), which tears
+	// down the MediaPlayer, so re-rendering the panel into itself restarts an episode mid-play. That's
+	// what the unlock catch-up did to the note it was locked to, and what switching tabs back to the
+	// episode you were playing did. Bailing here rather than in the view skips the frontmatter read and
+	// both section reads off disk with it.
+	if (view.isShowing(entry.downlinkId)) return;
+
 	const cache = plugin.app.metadataCache.getFileCache(file);
 	const fm = cache?.frontmatter;
 	if (!fm) return;
@@ -207,6 +215,11 @@ export function syncNoteToPreview(plugin: DownlinkPlugin, file: TFile): void {
 			break;
 		}
 	}
+
+	// After the switch, because every branch dispatches to a loader and every loader opens with
+	// resetView(), which clears this. Set for the empty state loadEpisode falls back to as well: the
+	// panel is showing that note's "no playable source", and re-opening the note shouldn't redraw it.
+	view.setShowingNote(entry.downlinkId);
 }
 
 /**
