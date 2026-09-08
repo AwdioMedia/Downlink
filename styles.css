@@ -2562,6 +2562,8 @@ button.downlink-feed-result-art:focus-visible {
 	--icon-size: var(--icon-s);
 }
 
+/* The margin is what puts this and everything after it — Accept all — against the right edge, opposite
+ * the view controls. Removing it doesn't just move the count; it moves the button that acts on it. */
 .downlink-review-count {
 	margin-left: auto;
 	font-size: var(--font-ui-small);
@@ -2684,6 +2686,28 @@ button.downlink-feed-result-art:focus-visible {
 	font-family: var(--font-monospace);
 	font-size: var(--font-ui-smaller);
 	line-height: var(--line-height-tight);
+
+	/* Blue and amber rather than green and red, and Downlink's own rather than the theme's
+	 * --background-modifier-success/-error. Two reasons, and the first is the one that matters: green and
+	 * red differ on exactly the axis a red-green colourblind reader cannot see, so a diff separated by that
+	 * pair is a diff they read entirely off the +/- markers. Blue and amber sit on the blue-yellow axis,
+	 * which that deficiency doesn't touch. The second is legibility: a theme is free to make those two
+	 * tokens fully saturated, and themes do — white text on the green one was unreadable.
+	 *
+	 * Alpha tints rather than opaque colours, so one pair composes correctly over a light and a dark
+	 * background and the text can stay --text-normal. The lightbox action button is the other place
+	 * Downlink names a colour of its own, and for the same kind of reason: the vault's theme can't be
+	 * relied on to answer the question this rule is asking. */
+	--downlink-diff-incoming: rgba(56, 139, 253, 0.18);
+	--downlink-diff-current: rgba(210, 153, 34, 0.2);
+}
+
+/* setExpanded hides the diff by property, and this element carries a `display` of its own — an author
+ * declaration beats the UA stylesheet's `[hidden] { display: none }` whatever their specificity, and
+ * Obsidian's stylesheet carries no [hidden] rule to inherit either. The same trap as the preview player's
+ * fullscreen button. Without this the chevron flips, aria-expanded flips, and nothing moves. */
+.downlink-review-diff[hidden] {
+	display: none;
 }
 
 /* Which side is which, said once at the top of each diff rather than left to colour. Sticky, because a
@@ -2719,13 +2743,13 @@ button.downlink-feed-result-art:focus-visible {
 }
 
 /* Backgrounds rather than text colour: a diff has to stay readable, and tinting the text is what makes
- * a red line harder to read than the black one above it. */
+ * a line harder to read than the one above it. The two tints are declared on the grid above. */
 .downlink-review-diff-cell.is-added {
-	background: var(--background-modifier-success);
+	background: var(--downlink-diff-incoming);
 }
 
 .downlink-review-diff-cell.is-removed {
-	background: var(--background-modifier-error);
+	background: var(--downlink-diff-current);
 }
 
 /* The side a change has nothing on. Drawn faint rather than left blank, so a pure insertion reads as
@@ -2773,9 +2797,11 @@ button.downlink-feed-result-art:focus-visible {
 		grid-template-columns: minmax(0, 1fr);
 	}
 
-	/* The second heading would sit directly under the first, labelling nothing. The remaining one names
-	 * the pair rather than a column, and the markers carry the rest. */
-	.downlink-review-diff-head.is-after {
+	/* Both heads go, not just the second. In one column they stack, and a heading over a column that isn't
+	 * there labels nothing — the first one read as a title for the pair below it, which is the one thing it
+	 * doesn't mean. The +/- markers say which side every line came from, which is all a unified diff ever
+	 * had, and the row's own summary still says whether the section is new. */
+	.downlink-review-diff-head {
 		display: none;
 	}
 

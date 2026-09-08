@@ -366,11 +366,6 @@ export class ReviewUpdatesView extends ItemView {
 	private renderToolbar(container: HTMLElement): void {
 		const toolbar = container.createDiv({ cls: 'downlink-review-toolbar' });
 
-		this.renderToolbarButton(toolbar, 'check-check', 'Accept all', () => {
-			for (const row of this.rows) this.applyVerdict(row, 'accepted');
-			this.syncApplyState();
-		});
-
 		// Every row's diff is built up front and only hidden, so opening all of them costs nothing beyond
 		// the height — which is what having a whole tab to put them in is for.
 		this.renderToolbarButton(toolbar, 'unfold-vertical', 'Expand all', () => {
@@ -380,9 +375,17 @@ export class ReviewUpdatesView extends ItemView {
 			for (const row of this.rows) this.setExpanded(row, false);
 		});
 
+		// The count's own `margin-left: auto` carries everything after it to the right edge, which is where
+		// Accept all belongs: it's the control that moves that number, so it reads beside it rather than at
+		// the far end of a toolbar of view controls.
+		this.countEl = toolbar.createDiv({ cls: 'downlink-review-count' });
+
 		// No "Decline all": Cancel already is it, and a second control that means the same thing is a
 		// second thing to reason about.
-		this.countEl = toolbar.createDiv({ cls: 'downlink-review-count' });
+		this.renderToolbarButton(toolbar, 'check-check', 'Accept all', () => {
+			for (const row of this.rows) this.applyVerdict(row, 'accepted');
+			this.syncApplyState();
+		});
 	}
 
 	private renderToolbarButton(toolbar: HTMLElement, icon: string, label: string, onClick: () => void): void {
@@ -475,13 +478,11 @@ export class ReviewUpdatesView extends ItemView {
 
 		host.createDiv({
 			cls: 'downlink-review-diff-head',
-			// A note with no such section has no "before" at all, and a column headed "In your note" over
+			// A note with no such section has no "before" at all, and a column headed "In your vault" over
 			// nothing but empty cells reads as a note whose section was emptied.
-			text: update.current === undefined ? 'Not in your note yet' : 'In your note',
+			text: update.current === undefined ? 'Not in your vault yet' : 'In your vault',
 		});
-		// Its own modifier, not an :nth-of-type — a narrow pane hides this one, and the selector that does
-		// it must not depend on the cells that follow both heads in the same grid.
-		host.createDiv({ cls: 'downlink-review-diff-head is-after', text: 'From the source' });
+		host.createDiv({ cls: 'downlink-review-diff-head', text: 'New from source' });
 
 		let drawn = 0;
 		let hidden = 0;
@@ -598,11 +599,18 @@ export class ReviewUpdatesView extends ItemView {
 			return;
 		}
 
-		const verdicts = new Map(this.rows.map((row) => [row.update, row.verdict] as const));
+		// Expanded state travels with the verdict, keyed on the same update identity. A reader who opened
+		// six diffs to work through them is still working through them after applying two of the rest, and
+		// a re-render that shut all six would read as the list having been thrown away.
+		const before = new Map(this.rows.map((row) => [row.update, { verdict: row.verdict, expanded: row.expanded }] as const));
 		this.collection = { ...this.collection, updates: remaining };
 		this.render();
 		for (const row of this.rows) {
-			if (verdicts.get(row.update) === 'declined') this.applyVerdict(row, 'declined');
+			const previous = before.get(row.update);
+			if (!previous) continue;
+			if (previous.verdict === 'declined') this.applyVerdict(row, 'declined');
+			// After the verdict: declining collapses a row, and a row the reader had open should stay open.
+			else if (previous.expanded) this.setExpanded(row, true);
 		}
 		this.syncApplyState();
 	}
