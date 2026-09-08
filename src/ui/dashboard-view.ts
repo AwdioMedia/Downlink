@@ -356,27 +356,36 @@ export class DownlinkDashboardView extends ItemView {
 
 		const { unitsUsed, lastSuccessAt, lastError } = this.plugin.youtubeApiHealth.snapshot();
 		const quota = this.plugin.settings.youtubeDailyQuota;
-		const spend = `${unitsUsed.toLocaleString()} / ${quota.toLocaleString()}`;
+		// "units", spelled out, because a bare "14 / 10,000" says how much of something has gone
+		// without ever saying of what. They're Google's own accounting: every call Downlink makes on
+		// the ingestion path costs 1 and a search costs 100, against a daily grant.
+		const spend = `${unitsUsed.toLocaleString()} / ${quota.toLocaleString()} units`;
 
 		// An error only stands until something works: a call that got through clears it, so a stored
 		// failure older than the last success is one that has already been answered.
 		const failing = lastError && (!lastSuccessAt || lastError.at > lastSuccessAt) ? lastError : undefined;
 
 		let value = spend;
-		let status = lastSuccessAt ? 'Healthy' : 'Idle';
+		// The status line reports the *service*, so it's only drawn where a call has actually been made
+		// against it. The two key states have no status to report — nothing has been asked of the API —
+		// so they say what to do instead, on the same line and without the "Status:" it isn't.
+		let status: string | undefined = lastSuccessAt ? 'Healthy' : 'Idle';
+		let hint: string | undefined;
 		let tone: 'warning' | 'error' | undefined;
-		let fix: string | undefined;
+		let fix: string | undefined = 'Quota units spent today, against the daily limit in Downlink settings.';
 
 		if (!secretId) {
 			// Nothing has been spent and nothing can be, so the number would be a zero against a
 			// ceiling that doesn't apply yet — the missing key is the whole story.
 			value = 'Not linked';
-			status = 'link a key';
+			status = undefined;
+			hint = 'Link a key in settings';
 			tone = 'warning';
 			fix = 'Open Downlink settings to link your YouTube Data API key.';
 		} else if (secretMissing) {
 			value = 'Key missing';
-			status = 're-link a key';
+			status = undefined;
+			hint = 'Re-link a key in settings';
 			tone = 'warning';
 			fix = `The keychain has no secret named "${secretId}". Click to re-link your key in Downlink settings.`;
 		} else if (failing) {
@@ -388,9 +397,14 @@ export class DownlinkDashboardView extends ItemView {
 			if (failing.kind === 'key' || failing.kind === 'access') fix += '\nClick to open Downlink settings.';
 		}
 
-		const { tile, labelEl } = this.renderStatTile(container, 'YouTube API', value);
-		labelEl.appendText(' · ');
-		const statusEl = labelEl.createSpan({ cls: 'downlink-stat-status', text: status });
+		const { tile } = this.renderStatTile(container, 'YouTube API', value);
+
+		// A line of its own rather than a clause on the label: the label says what the tile is about and
+		// the spend above it is a quantity, where this is the one thing on the tile that can be bad.
+		// Appended to the label it read as a fourth fact in a row of them.
+		const detailEl = tile.createDiv({ cls: 'downlink-stat-detail' });
+		if (status) detailEl.appendText('Status: ');
+		const statusEl = detailEl.createSpan({ cls: 'downlink-stat-status', text: status ?? hint ?? '' });
 		if (tone) statusEl.addClass(`downlink-stat-status-${tone}`);
 		if (fix) tile.setAttr('title', fix);
 
