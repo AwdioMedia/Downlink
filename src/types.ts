@@ -350,6 +350,39 @@ export interface DownlinkManifestEntry {
 	/** Hash of the XML the *source* last published. Moves whenever the publisher edits the feed.
 	 *  Divergence from xmlHash is exactly "this note has a pending XML update". */
 	sourceXmlHash?: string;
+	// Transcript drift tracking — the same two-hash mechanism a third time, over the `# Transcript`
+	// section. Like chapters it's a separate file on the publisher's server, and more so: a transcript
+	// is very often added *after* an episode goes out, because automated transcription runs late.
+	// See src/feeds/transcript-sync.ts.
+	/** Hash of the transcript the note *body* holds. Only moves when the body does: when the section is
+	 *  first written, or when the user applies a pending update. */
+	transcriptHash?: string;
+	/** Hash of the transcript the *source* last published. Moves whenever the publisher replaces the
+	 *  file. Divergence from transcriptHash is exactly "this note has a pending transcript update". */
+	sourceTranscriptHash?: string;
+	/**
+	 * The URL the tracked transcript was read from.
+	 *
+	 * Recorded so the validators below are only ever replayed against the file they came from — a
+	 * corrected transcript usually arrives at a *new* filename, and a static host serving both with
+	 * the same `Last-Modified` would answer `If-Modified-Since` with a 304 for a file Downlink has
+	 * never actually read. Also what tells the collector the publisher has switched formats.
+	 */
+	transcriptUrl?: string;
+	/** The transcript's `ETag`, replayed as `If-None-Match`. Worth more here than it is for chapters:
+	 *  a transcript is tens of kilobytes where a chapters file is two. */
+	transcriptEtag?: string;
+	/** The transcript's `Last-Modified`, replayed as `If-Modified-Since` for servers that send one but
+	 *  no ETag. */
+	transcriptModifiedAt?: string;
+	/**
+	 * When the transcript file was last actually polled, ISO.
+	 *
+	 * Drives the age-based cadence in transcript-sync.ts, which is the one place transcripts
+	 * deliberately don't follow the chapters path: an episode years old whose transcript hasn't moved
+	 * doesn't need asking after every refresh cycle. Absent means "never polled", which always polls.
+	 */
+	transcriptCheckedAt?: string;
 }
 
 /** Keyed by downlinkId. */
@@ -472,6 +505,23 @@ export interface DownlinkFeed {
 	 * modal doesn't draw the control there.
 	 */
 	xmlUpdateMode?: DownlinkUpdateMode;
+	/**
+	 * The same, for the `# Transcript` section. Unset means inherit. Podcasts only, and moot for a feed
+	 * whose `embedTranscripts` is off, exactly as `xmlUpdateMode` is.
+	 */
+	transcriptUpdateMode?: DownlinkUpdateMode;
+	/**
+	 * Whether this feed's episode notes carry the publisher's transcript.
+	 *
+	 * Unset means inherit, so a feed the user never chose for keeps following
+	 * DownlinkSettings.embedTranscripts. Read through `embedsTranscripts` in transcript-sync.ts, never
+	 * directly — `??`, never `||`, or a stored `false` reads back as unset and the off state becomes
+	 * unreachable for a single feed.
+	 *
+	 * Podcasts only, and the one per-feed switch that decides whether any HTTP request is made at all:
+	 * a transcript is the only tracked section that costs a fetch of its own per episode.
+	 */
+	embedTranscripts?: boolean;
 }
 
 /** Keyed by feedId. */

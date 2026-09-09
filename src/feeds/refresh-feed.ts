@@ -11,6 +11,7 @@ import {
 	PodcastChapter,
 	PodcastEpisode,
 	PodcastFeedMetadata,
+	PodcastTranscript,
 	YouTubeChannelMetadata,
 	YouTubeVideo,
 } from '../types';
@@ -42,6 +43,8 @@ import {
 } from './description-sync';
 import { chaptersSection, ensureChaptersCssClass, fetchChapters } from './chapters';
 import { seedChapterHashes, syncChapters } from './chapter-sync';
+import { embedsTranscripts, seedTranscriptHashes, syncTranscript } from './transcript-sync';
+import { TranscriptFetched, fetchTranscript, selectTranscript, transcriptSection } from './transcripts';
 import { embedsSourceXml, seedXmlHashes, syncXml, xmlSection } from './xml-section';
 import { episodeSubfolder, subfolderStructureFor } from './subfolders';
 import { flattenHtmlToText } from '../utils/html-text';
@@ -88,9 +91,18 @@ export async function refreshFeed(plugin: DownlinkPlugin, feedId: string): Promi
 		let items: (PodcastEpisode | YouTubeVideo)[];
 		/** Set by the YouTube branch, run after the item loop — see the assignment for why. */
 		let playlistSync: (() => Promise<void>) | undefined;
+		/**
+		 * The show's own <language>, hoisted out of the branch below because the item loop needs it.
+		 *
+		 * It is what selectTranscript ranks a repeatable <podcast:transcript> against — the spec says an
+		 * absent `language` attribute means the channel's, so this is the only thing that can tell a
+		 * bilingual show's two transcripts apart. Undefined degrades the rule cleanly to format-then-order.
+		 */
+		let channelLanguage: string | undefined;
 		if (feed.type === 'podcast') {
 			const parsed = parsePodcastFeed(xml);
 			items = parsed.episodes;
+			channelLanguage = parsed.podcast.language;
 			// Keeps the dashboard on the show's current name — see the YouTube branch below. Set before
 			// the two writes underneath, both of which label links with it.
 			feed.title = parsed.podcast.title;
@@ -126,9 +138,9 @@ export async function refreshFeed(plugin: DownlinkPlugin, feedId: string): Promi
 			const sourceId = isEpisode ? (item as PodcastEpisode).guid : (item as YouTubeVideo).videoId;
 			const existingEntry = entryBySourceId.get(sourceId);
 			if (existingEntry) {
-				await updateItemNoteFrontmatter(plugin, feed, existingEntry, item, isEpisode);
+				await updateItemNoteFrontmatter(plugin, feed, existingEntry, item, isEpisode, channelLanguage);
 			} else {
-				await createItemNote(plugin, feed, item);
+				await createItemNote(plugin, feed, item, channelLanguage);
 				newItemCount++;
 			}
 		}
@@ -739,6 +751,7 @@ async function createItemNote(
 	plugin: DownlinkPlugin,
 	feed: DownlinkFeed,
 	item: PodcastEpisode | YouTubeVideo,
+	language: string | undefined,
 ): Promise<void> {
 	const { vault } = plugin.app;
 	const isEpisode = feed.type === 'podcast';
@@ -780,6 +793,14 @@ async function createItemNote(
 	// watches for the publisher editing it. Podlove's inline form costs nothing — it arrived with the
 	// feed, so the note gets its table on this first pass either way.
 	const chapters = isEpisode ? await resolveEpisodeChapters(item as PodcastEpisode) : undefined;
+	// The other section that costs a request of its own, and the only one that costs a large one — an
+	// hour of dialogue against a chapters file's couple of kilobytes. Fetched here for the same reason
+	// the chapters are: there's nothing yet to compare against. Every refresh after this goes through
+	// syncTranscript, which polls conditionally and on a cadence.
+	const transcribed =
+		isEpisode && embedsTranscripts(feed, plugin.settings.embedTranscripts)
+			? await resolveEpisodeTranscript(item as PodcastEpisode, language)
+			: undefined;
 	// The publisher's own markup, last — it's the one section nobody opens a note to read, and the
 	// only one that isn't Downlink's reading of the feed but the feed itself. Podcasts only, and only
 	// where this feed embeds it — its own override, or the vault default it inherits. See
@@ -791,6 +812,7 @@ async function createItemNote(
 		joinSections(
 			descriptionSection(item, isEpisode),
 			chapters ? chaptersSection(chapters) : '',
+			transcribed ? transcriptSection(transcribed.fetched.cues) : '',
 			xmlSection(sourceXml),
 		),
 		publicationWriteOptions(publishedAt),
@@ -812,6 +834,8 @@ async function createItemNote(
 		// both hashes unset, which is what tells the next refresh this note still needs its section
 		// written rather than merely watched for drift.
 		if (chapters) seedChapterHashes(entry, chapters);
+		// The same, and it also records which file the section was built from — see transcriptUrl.
+		if (transcribed) seedTranscriptHashes(entry, transcribed.fetched, transcribed.transcript);
 		// Only where a block was actually written, for the same reason: leaving both hashes unset is
 		// what tells the next refresh this note still needs its section rather than merely watching it.
 		if (sourceXml) seedXmlHashes(entry, sourceXml);
@@ -820,7 +844,7 @@ async function createItemNote(
 
 	const channelLink = channelNoteLink(plugin, feed, file.path);
 	await plugin.app.fileManager.processFrontMatter(file, (fm: Record<string, unknown>) => {
-		applyItemFrontmatter(fm, item, isEpisode, channelLink);
+		applyItemFrontmatter(fm, item, isEpisode, channelLink, transcribed?.transcript);
 		// Only where a table was actually written — the class is what styles.css reaches the table
 		// through, and it says nothing about a note that hasn't got one.
 		if (chapters && chapters.length > 0) ensureChaptersCssClass(fm);
@@ -840,15 +864,16 @@ async function updateItemNoteFrontmatter(
 	entry: DownlinkManifestEntry,
 	item: PodcastEpisode | YouTubeVideo,
 	isEpisode: boolean,
+	language: string | undefined,
 ): Promise<void> {
 	const file = plugin.app.vault.getAbstractFileByPath(entry.path);
 	if (!(file instanceof TFile)) return;
 
-	// First of the three body passes, because all three can append and appends land at the end of the
-	// file — so the order they run in is the order a note gaining several of them comes out in. Mutates
-	// the entry; the caller persists the whole feed's worth in one write.
+	// First of the four body passes, because most of them can append and appends land at the end of
+	// the file — so the order they run in is the order a note gaining several of them comes out in.
+	// Mutates the entry; the caller persists the whole feed's worth in one write.
 	//
-	// `wrote` is carried through the two below because an accepted update *replaces* a section, and
+	// `wrote` is carried through the three below because an accepted update *replaces* a section, and
 	// replaceSection slices at offsets read from the metadata cache before this write — which Obsidian
 	// updates asynchronously. At most one note-body replace per note per refresh; the rest stay
 	// divergent and land on the next one.
@@ -861,9 +886,18 @@ async function updateItemNoteFrontmatter(
 		entryHeading(isEpisode ? 'podcast-episode' : 'youtube-video'),
 	);
 
+	// The same call syncTranscript makes below, and safe to make twice: selectTranscript is a pure
+	// function of the episode's transcripts and the show's language, both of which are fixed here. What
+	// would *not* be safe is the two of them choosing from different inputs — that leaves a note whose
+	// `transcript-url` names one file and whose body came from another.
+	const transcript =
+		isEpisode && embedsTranscripts(feed, plugin.settings.embedTranscripts)
+			? selectTranscript((item as PodcastEpisode).transcripts, { language })
+			: undefined;
+
 	const channelLink = channelNoteLink(plugin, feed, file.path);
 	await plugin.app.fileManager.processFrontMatter(file, (fm: Record<string, unknown>) => {
-		applyItemFrontmatter(fm, item, isEpisode, channelLink);
+		applyItemFrontmatter(fm, item, isEpisode, channelLink, transcript);
 		// Surfaced in frontmatter so a Bases view can find reworked items; the full list of dates
 		// stays in the manifest rather than adding a growing list to every note.
 		if (changes.length > 0) {
@@ -873,18 +907,26 @@ async function updateItemNoteFrontmatter(
 	});
 
 	// Before the stamp below and after the frontmatter above, for the same reason the stamp is last:
-	// this can write to the body, and a modified time set before that write would be undone by it.
+	// these can write to the body, and a modified time set before that write would be undone by it.
 	// Mutates the entry; the caller persists the whole feed's worth in one write.
-	const wroteChapters = isEpisode
-		? await syncChapters(plugin, feed, file, entry, item as PodcastEpisode, !wrote)
-		: false;
+	//
+	// An accumulator rather than a lengthening `!wrote && !wroteChapters && …` chain: with four passes
+	// that expression is where a copy-paste slip silently mangles somebody's note body.
+	let canWrite = !wrote;
 
-	// After syncChapters, not before it: both can append a section to a note that predates them, and
-	// a note gaining both on one refresh has to end up with the XML underneath the chapters rather
-	// than the other way round. Appends land at the end of the file, so the order they run in is the
-	// order they come out in.
 	if (isEpisode) {
-		await syncXml(plugin, feed, file, entry, (item as PodcastEpisode).sourceXml, !wrote && !wroteChapters);
+		const episode = item as PodcastEpisode;
+
+		const wroteChapters = await syncChapters(plugin, feed, file, entry, episode, canWrite);
+		canWrite &&= !wroteChapters;
+
+		// After the chapters and before the XML, which is the order the sections sit in. The other two
+		// append, so their order here *is* their order in a note that gains both at once; this one
+		// inserts ahead of `# XML` precisely because appending would put it after the markup.
+		const wroteTranscript = await syncTranscript(plugin, feed, file, entry, episode, language, canWrite);
+		canWrite &&= !wroteTranscript;
+
+		await syncXml(plugin, feed, file, entry, episode.sourceXml, canWrite);
 	}
 
 	// Re-stamped after the pass above, because a refresh that did rewrite this note's frontmatter
@@ -916,6 +958,34 @@ async function resolveEpisodeChapters(episode: PodcastEpisode): Promise<PodcastC
 }
 
 /**
+ * The transcript an episode is ingested with, paired with the record it came from — resolveEpisodeChapters
+ * for the section next door.
+ *
+ * The `PodcastTranscript` comes back alongside the cues because two things need it and they must not
+ * choose separately: the note's `transcript-url` frontmatter, and the hashes seeded against it. If
+ * each called selectTranscript on its own, a change of mind between the two calls would leave a note
+ * whose property names one file and whose body came from another.
+ *
+ * Nothing here throws, for the reason its neighbour doesn't: a transcript is a second server reached
+ * by following a URL out of the feed, and failing the refresh that just ingested the episode over it
+ * would be a far worse trade than a note without its transcript. An unreachable file leaves both
+ * hashes unset, which is exactly what tells the next refresh this note still needs its section.
+ */
+async function resolveEpisodeTranscript(
+	episode: PodcastEpisode,
+	language: string | undefined,
+): Promise<{ fetched: TranscriptFetched; transcript: PodcastTranscript } | undefined> {
+	const transcript = selectTranscript(episode.transcripts, { language });
+	if (!transcript) return undefined;
+
+	const fetched = await fetchTranscript(transcript);
+	// The whole result, not just the cues: it carries the `ETag` and `Last-Modified` this file just
+	// came back with, and seeding those is what lets the *next* refresh ask a conditional question
+	// instead of downloading every transcript in the window a second time.
+	return fetched.status === 'fetched' ? { fetched, transcript } : undefined;
+}
+
+/**
  * Builds the wikilink an item note stores to point back at its channel-level note. Folders alone
  * can't carry that relationship — a user can move an episode/video note anywhere in the vault —
  * so it lives in the item's own frontmatter, where Obsidian also keeps it correct across renames
@@ -940,6 +1010,10 @@ function applyItemFrontmatter(
 	item: PodcastEpisode | YouTubeVideo,
 	isEpisode: boolean,
 	channelLink: string | undefined,
+	/** The one of an episode's transcripts the `# Transcript` section is built from, where the feed
+	 *  embeds them. Passed in rather than chosen here, so the property and the body can't disagree
+	 *  about which file the note holds. */
+	transcript?: PodcastTranscript,
 ): void {
 	// Captured once, at ingest, and never overwritten — the title an episode or video carried when it
 	// was published is an archival fact, and it's the one the note's filename was built from, so
@@ -992,6 +1066,16 @@ function applyItemFrontmatter(
 		// invented for them: the publisher's own `<psc:chapters>` markup is already sitting in this
 		// note's `# XML` section, which is the better answer to where the table came from anyway.
 		if (episode.chapters?.kind === 'file') fm['chapters-url'] = episode.chapters.url;
+		// The same judgement, for the same reason: the transcript itself can't live in frontmatter, but
+		// the URL earns its own key as what a reader checks the note's section against — a file on the
+		// publisher's server that can be replaced or withdrawn after publication.
+		//
+		// The *selected* one, not all of them: an episode publishing five language variants gets one
+		// key, naming the file this note's section was actually built from. A list would say nothing
+		// about which. `transcript-language` and `transcript-type` are deliberately refused — nobody
+		// filters a library by transcript mime type, and every <podcast:transcript> element is already
+		// sitting verbatim in this note's `# XML` section, which is the better answer anyway.
+		if (transcript) fm['transcript-url'] = transcript.url;
 		if (episode.alternateEnclosures.length > 0) {
 			// Index-aligned flat Lists — same reasoning as categories/funding on channel notes
 			// (Obsidian's property type inference doesn't understand arrays of objects). Only

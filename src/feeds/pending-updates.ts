@@ -31,7 +31,7 @@ import { folderNoteTitle } from './folder-note';
 import { replaceSection } from './note-sections';
 
 /** Which piece of a note an update is about. Only the modal's wording turns on this. */
-export type DownlinkUpdateKind = 'description' | 'chapters' | 'xml';
+export type DownlinkUpdateKind = 'description' | 'chapters' | 'xml' | 'transcript';
 
 /** One note's pending change, resolved far enough to be shown but not yet written. */
 export interface PendingUpdate {
@@ -76,9 +76,9 @@ export interface UpdateCollection {
 	updates: PendingUpdate[];
 	settled: SettledUpdates;
 	/**
-	 * Entries skipped because a second server didn't answer — only chapters can produce these, since
-	 * only chapters fetches a file of its own. Deliberately *not* settled: a host having a bad day
-	 * says nothing about what it publishes, so these stay counted and are offered again next time.
+	 * Entries skipped because a second server didn't answer — chapters and transcripts, the two kinds
+	 * that fetch a file of their own. Deliberately *not* settled: a host having a bad day says nothing
+	 * about what it publishes, so these stay counted and are offered again next time.
 	 *
 	 * Reported rather than silently dropped, because otherwise a button reading (12) opens a review
 	 * listing ten rows, and an unexplained gap between the two reads as a bug.

@@ -1688,6 +1688,127 @@ button.downlink-preview-section-tab {
 	color: var(--text-accent);
 }
 
+/* --- The transcript pane ------------------------------------------------------------------------
+ *
+ * The chapter list's rules, adapted for prose. Same accent-bar-not-coloured-text treatment for the
+ * playing row, same fixed timecode column, same "stay inside the content box" reasoning about the
+ * scroll region's other axis. What differs is that a paragraph is a block of speech rather than a
+ * label, so the timecode sits at the top of it rather than centred against it. */
+
+.downlink-preview-transcript-untimed {
+	color: var(--text-faint);
+	font-size: var(--font-ui-smaller);
+	margin-bottom: var(--size-4-1);
+}
+
+.downlink-preview-transcript {
+	display: flex;
+	flex-direction: column;
+	gap: var(--size-4-1);
+}
+
+/* `align-items: flex-start` rather than `center`: a paragraph can run to several lines, and a
+ * timecode floating in the vertical middle of one reads as unattached to the sentence it starts.
+ *
+ * `scroll-margin-block` is belt-and-braces for the keyboard: scrollToActiveParagraph centres the row
+ * itself and never needs it, but a `:focus-visible` row reached by Tab is scrolled by the browser,
+ * which knows nothing about the sticky tab bar overhead. */
+.downlink-preview-transcript-line {
+	display: flex;
+	align-items: flex-start;
+	gap: var(--size-4-2);
+	padding: var(--size-4-1) var(--size-4-2);
+	border-radius: var(--radius-s);
+	color: var(--text-normal);
+	font-size: var(--font-ui-small);
+	line-height: var(--line-height-normal);
+	scroll-margin-block: var(--size-4-8);
+}
+
+/* Only a timed paragraph is a control. An untimed one has nowhere to seek to, so it gets no pointer
+ * and no hover — see renderTranscriptLine, which also withholds the role and the tabindex. */
+.downlink-preview-transcript-line.is-seekable {
+	cursor: pointer;
+}
+
+.downlink-preview-transcript-line.is-seekable:hover {
+	background-color: var(--background-modifier-hover);
+}
+
+.downlink-preview-transcript-line:focus-visible {
+	box-shadow: 0 0 0 2px var(--background-modifier-border-focus);
+	outline: none;
+}
+
+/* A column, not a trailing value — the width is the longest timecode in this transcript, set as a
+ * variable by renderTranscript. Same reasoning as the chapter list's, and it matters more here: these
+ * run down the left of a wall of prose, where a ragged edge is the whole shape of the pane. */
+.downlink-preview-transcript-time {
+	flex-shrink: 0;
+	min-width: var(--downlink-transcript-time-width, 0);
+	text-align: right;
+	color: var(--text-muted);
+	font-size: var(--font-ui-smaller);
+	font-variant-numeric: tabular-nums;
+	/* Nudged onto the first line's baseline: the timecode is a size smaller than the speech beside it,
+	 * so flex-start alone leaves it riding high. */
+	padding-top: 0.15em;
+}
+
+.downlink-preview-transcript-text {
+	flex: 1 1 auto;
+	min-width: 0;
+	overflow-wrap: anywhere;
+}
+
+/* The speaker leads the paragraph rather than sitting in a column of its own: names vary in length
+ * far more than timecodes do, and a column wide enough for the longest would spend most of the pane's
+ * width on whitespace at the exact width this panel is short of. */
+.downlink-preview-transcript-speaker {
+	font-weight: var(--font-semibold);
+	color: var(--text-muted);
+}
+
+/* Behind the playhead — the same argument the chapter list's dimming makes. */
+.downlink-preview-transcript-line.is-played,
+.downlink-preview-transcript-line.is-played .downlink-preview-transcript-speaker {
+	color: var(--text-faint);
+}
+
+/* Playing now. The accent is a bar down the leading edge and never the text itself: this is the
+ * publisher's prose, and recolouring prose to mark a state reads as a link. */
+.downlink-preview-transcript-line.is-active {
+	background-color: var(--background-modifier-hover);
+	box-shadow: inset 2px 0 0 var(--text-accent);
+}
+
+.downlink-preview-transcript-line.is-active .downlink-preview-transcript-speaker {
+	color: var(--text-accent);
+}
+
+/* The way back to the playhead, sticky at the foot of the pane so it's reachable from wherever the
+ * reader scrolled to. `bottom` rather than a fixed position, because the pane scrolls inside
+ * `.downlink-preview-scroll` rather than being one.
+ *
+ * `width: fit-content` plus auto inline margins, not `align-self` — the pane around it is a plain
+ * block, so a flex alignment property would resolve against nothing and quietly do nothing. */
+.downlink-preview-transcript-follow {
+	position: sticky;
+	bottom: var(--size-4-2);
+	display: flex;
+	align-items: center;
+	gap: var(--size-4-1);
+	width: fit-content;
+	margin: var(--size-4-2) auto 0;
+	font-size: var(--font-ui-smaller);
+}
+
+.downlink-preview-transcript-follow-icon {
+	display: inline-flex;
+	--icon-size: var(--icon-s);
+	--icon-stroke: var(--icon-s-stroke-width);
+}
+
 /* The same images, in the note itself — the one rule in this file that isn't scoped to a Downlink
  * surface, so it's the one that has to earn it.
  *

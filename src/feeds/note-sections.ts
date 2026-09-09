@@ -46,6 +46,43 @@ export async function replaceSection(
 }
 
 /**
+ * Writes a new `# Heading` section into a note ahead of another one, or at the end when that other
+ * heading isn't there.
+ *
+ * Every other body write in a refresh either replaces a section or appends one, and appending is what
+ * a backfill has always done — which is fine while the section being backfilled belongs at the end.
+ * The transcript doesn't: it goes between the chapters and the archived XML, and a note that already
+ * carries `# XML` would otherwise end up with its transcript underneath the markup nobody reads.
+ *
+ * Unlike an append this splices at an offset from the metadata cache, so it takes the same
+ * `canWriteBody` gate replaceSection's callers do — the cache updates asynchronously, so an offset
+ * read before another write in the same pass is stale. **The `startsWith('#')` check is what makes a
+ * stale offset harmless rather than corrupting**: an offset that no longer lands on a heading falls
+ * through to the append, which puts the section in the wrong place and destroys nothing.
+ */
+export async function insertSectionBefore(
+	plugin: DownlinkPlugin,
+	file: TFile,
+	heading: string,
+	body: string,
+	beforeHeading: string,
+): Promise<void> {
+	const headings = plugin.app.metadataCache.getFileCache(file)?.headings ?? [];
+
+	await plugin.app.vault.process(file, (content) => {
+		const section = `# ${heading}\n\n${body}\n`;
+		const at = headingStart(headings, beforeHeading, content);
+
+		if (at === undefined) {
+			const separator = content.length === 0 || content.endsWith('\n') ? '' : '\n';
+			return `${content}${separator}\n${section}`;
+		}
+
+		return `${content.slice(0, at)}${section}\n${content.slice(at)}`;
+	});
+}
+
+/**
  * Reads a note's `# Heading` section back out of its body — exactly what replaceSection would replace.
  *
  * This is what makes the review modal honest. The "before" it shows is what the note *actually holds*,
@@ -101,6 +138,23 @@ export function hasHeading(plugin: DownlinkPlugin, file: TFile, heading: string)
  * Both sides of the comparison are lowercased. A heading is prose the user can retype, and matching
  * `# xml` against `XML` is the difference between finding their section and appending a second one.
  */
+/**
+ * Where a section's own H1 begins, verified against the content rather than trusted.
+ *
+ * The offsets come from a cache that can predate an edit, and this one is spliced *at* rather than
+ * sliced *between* — so an offset landing anywhere but the start of a heading means the cache is
+ * stale, and the caller's append is the safe answer. Undefined for a heading the note doesn't carry.
+ */
+function headingStart(headings: HeadingCache[], heading: string, content: string): number | undefined {
+	const section = headings.find(
+		(candidate) => candidate.level === 1 && candidate.heading.trim().toLowerCase() === heading.toLowerCase(),
+	);
+	if (!section) return undefined;
+
+	const at = section.position.start.offset;
+	return at >= 0 && at < content.length && content.startsWith('#', at) ? at : undefined;
+}
+
 function sectionRange(
 	headings: HeadingCache[],
 	heading: string,

@@ -6,6 +6,7 @@ import {
 	getNextRefreshDueAt,
 	refreshIntervalChoices,
 } from '../feeds/refresh-scheduler';
+import { embedsTranscripts } from '../feeds/transcript-sync';
 import { embedsSourceXml } from '../feeds/xml-section';
 import { storedSubfolderStructure, subfolderStructureChoices, subfolderStructureFor } from '../feeds/subfolders';
 import { reorganizeSubfolders } from '../feeds/reorganize-subfolders';
@@ -91,6 +92,7 @@ export class FeedSettingsModal extends Modal {
 		if (feed.type === 'podcast') {
 			this.addSubfolderStructureSetting(contentEl, feed);
 			this.addEmbedSourceXmlSetting(contentEl, feed);
+			this.addEmbedTranscriptsSetting(contentEl, feed);
 		}
 
 		this.addUpdateModeSettings(contentEl, feed);
@@ -100,21 +102,24 @@ export class FeedSettingsModal extends Modal {
 	 * What a refresh does when this feed's source rewrites a section — per kind, overriding the vault
 	 * default. See src/feeds/update-mode.ts.
 	 *
-	 * Built from UPDATE_KINDS rather than written out three times, so this and the settings tab can't
-	 * offer different things. Two of the three are podcast-only for the reason the controls above are;
+	 * Built from UPDATE_KINDS rather than written out four times, so this and the settings tab can't
+	 * offer different things. Three of the four are podcast-only for the reason the controls above are;
 	 * the description one isn't, because a YouTube video's description is body copy tracked the same way.
 	 *
-	 * The XML row is skipped for a feed that isn't embedding XML at all: there is no section for a mode
-	 * to be about, and a control that can't do anything is worse than an absent one. It reappears the
-	 * next time this modal is opened after switching embedding back on — the dropdown above it doesn't
-	 * redraw the modal, and a row that materialized under the pointer would be its own surprise.
+	 * The XML and transcript rows are skipped for a feed that isn't embedding those at all: there is no
+	 * section for a mode to be about, and a control that can't do anything is worse than an absent one.
+	 * Each reappears the next time this modal is opened after switching its embedding back on — the
+	 * dropdown above it doesn't redraw the modal, and a row that materialized under the pointer would be
+	 * its own surprise.
 	 */
 	private addUpdateModeSettings(contentEl: HTMLElement, feed: DownlinkFeed): void {
 		const embedsXml = embedsSourceXml(feed, this.plugin.settings.embedSourceXml);
+		const embedsTranscript = embedsTranscripts(feed, this.plugin.settings.embedTranscripts);
 
 		for (const { kind, key, name, desc, podcastOnly } of UPDATE_KINDS) {
 			if (podcastOnly && feed.type !== 'podcast') continue;
 			if (kind === 'xml' && !embedsXml) continue;
+			if (kind === 'transcript' && !embedsTranscript) continue;
 
 			const vaultDefault = this.plugin.settings[key];
 			new Setting(contentEl)
@@ -261,6 +266,38 @@ export class FeedSettingsModal extends Modal {
 					.setValue(embedsSourceXml(feed, this.plugin.settings.embedSourceXml) ? 'on' : 'off')
 					.onChange(async (value) => {
 						feed.embedSourceXml = value === inherited ? undefined : value === 'on';
+						await this.plugin.feedRegistry.update(feed);
+					});
+			});
+	}
+
+	/**
+	 * Whether this show's episode notes carry the publisher's transcript. The `embedSourceXml` control
+	 * next door, for the section that costs a request rather than a doubling.
+	 *
+	 * A dropdown rather than a toggle for the reason spelled out at the top of this file: a toggle
+	 * writes an explicit value the first time it's touched and silently detaches the feed from the
+	 * vault default with no way back. Picking the entry marked `(default)` stores nothing.
+	 */
+	private addEmbedTranscriptsSetting(contentEl: HTMLElement, feed: DownlinkFeed): void {
+		new Setting(contentEl)
+			.setName('Embed transcripts')
+			.setDesc(
+				'Keep the publisher’s transcript in this show’s episode notes, and follow it along with ' +
+					'playback in Preview. Overrides the global default. Turning it off leaves sections already ' +
+					'written in place; it only stops new ones, and stops the requests they cost.',
+			)
+			.addDropdown((dropdown) => {
+				const inherited = this.plugin.settings.embedTranscripts ? 'on' : 'off';
+				dropdown.addOption('on', inherited === 'on' ? 'On (default)' : 'On');
+				dropdown.addOption('off', inherited === 'off' ? 'Off (default)' : 'Off');
+				// Seeded through the helper the rest of the plugin reads this with, which is also what
+				// keeps a stored `false` out of a truthiness test — it would otherwise read back as
+				// "inherit" and make the off state unselectable.
+				dropdown
+					.setValue(embedsTranscripts(feed, this.plugin.settings.embedTranscripts) ? 'on' : 'off')
+					.onChange(async (value) => {
+						feed.embedTranscripts = value === inherited ? undefined : value === 'on';
 						await this.plugin.feedRegistry.update(feed);
 					});
 			});

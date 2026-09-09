@@ -131,6 +131,22 @@ export interface DownlinkSettings {
 	 */
 	embedSourceXml: boolean;
 	/**
+	 * Whether episode notes carry the publisher's transcript, under `# Transcript`.
+	 *
+	 * On by default, because a transcript is the one thing Downlink ingests that makes an episode
+	 * *searchable* — which is most of what a local archive is for. The cost is real and worth stating:
+	 * it's the only tracked section that lives in a separate file, so it's the only one that costs an
+	 * HTTP request of its own per episode, and an hour of dialogue is tens of kilobytes of note.
+	 *
+	 * Turning it off stops new sections and stops pending updates being counted, and — unlike every
+	 * other switch here — stops the requests too. It never removes a section a note already has: that's
+	 * body content, and Downlink doesn't take body content back.
+	 *
+	 * The vault-wide default rather than the last word: a feed carrying its own
+	 * DownlinkFeed.embedTranscripts overrides it. See `embedsTranscripts`.
+	 */
+	embedTranscripts: boolean;
+	/**
 	 * What a refresh does about a description a source has rewritten — review it, or apply it. The
 	 * vault-wide default; individual feeds override it. See DownlinkUpdateMode and
 	 * src/feeds/update-mode.ts.
@@ -143,6 +159,8 @@ export interface DownlinkSettings {
 	descriptionUpdateMode: DownlinkUpdateMode;
 	/** The same, for chapters tables. See descriptionUpdateMode. */
 	chapterUpdateMode: DownlinkUpdateMode;
+	/** The same, for the `# Transcript` section. See descriptionUpdateMode. */
+	transcriptUpdateMode: DownlinkUpdateMode;
 	/** The same, for the archived `# XML` section. See descriptionUpdateMode. */
 	xmlUpdateMode: DownlinkUpdateMode;
 	/**
@@ -170,8 +188,10 @@ export const DEFAULT_SETTINGS: DownlinkSettings = {
 	youtubeDailyQuota: 10000,
 	setModifiedDateFromPublished: false,
 	embedSourceXml: true,
+	embedTranscripts: true,
 	descriptionUpdateMode: 'review',
 	chapterUpdateMode: 'review',
+	transcriptUpdateMode: 'review',
 	xmlUpdateMode: 'review',
 	chaptersCssClassClaimed: false,
 };
@@ -424,6 +444,23 @@ export class DownlinkSettingTab extends PluginSettingTab {
 			.addToggle((toggle) =>
 				toggle.setValue(this.plugin.settings.embedSourceXml).onChange(async (value) => {
 					this.plugin.settings.embedSourceXml = value;
+					await this.plugin.saveSettings();
+				}),
+			);
+
+		new Setting(containerEl)
+			.setName('Embed transcripts in episode notes')
+			.setDesc(
+				'Keep the publisher’s transcript in every episode note, in a “Transcript” section that the ' +
+					'Preview panel follows along with playback. This is what makes an episode searchable in ' +
+					'your vault. It is also the only thing Downlink fetches a separate file for, so it costs a ' +
+					'request per episode and adds an hour of dialogue to a note. Turning it off leaves ' +
+					'sections already written in place; it only stops new ones, and stops the requests. ' +
+					'Individual feeds can override this from their own settings.',
+			)
+			.addToggle((toggle) =>
+				toggle.setValue(this.plugin.settings.embedTranscripts).onChange(async (value) => {
+					this.plugin.settings.embedTranscripts = value;
 					await this.plugin.saveSettings();
 				}),
 			);

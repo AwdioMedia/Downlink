@@ -35,7 +35,8 @@ import {
 	showExternalLinkMenu,
 	showInternalLinkMenu,
 } from './link-clicks';
-import { MediaPlayer } from './media-player';
+import { MediaPlayer, PlayheadPhase } from './media-player';
+import { TranscriptCue } from '../feeds/transcripts';
 
 export const PREVIEW_VIEW_TYPE = 'downlink-preview';
 
@@ -188,6 +189,23 @@ export interface PreviewNotes {
 	label: string;
 }
 
+/** One tabbed section of the panel's scrolling band, before its pane element exists. */
+interface PreviewSection {
+	label: string;
+	render: (paneEl: HTMLElement) => Promise<void> | void;
+	/**
+	 * Called when this section's tab is selected, including the initial selection.
+	 *
+	 * Optional because most panes are static once drawn. The transcript isn't: it has to re-aim at the
+	 * playhead the moment it becomes visible, since nothing it measures means anything while its pane
+	 * is `display: none`.
+	 */
+	onShow?: () => void;
+}
+
+/** The same, once it has one. */
+type PreviewPane = PreviewSection & { paneEl: HTMLElement };
+
 /**
  * One end of a switch in the panel's corner controls: the icon labelling it, and what that end means.
  *
@@ -247,6 +265,16 @@ function timecodeWidth(chapters: PodcastChapter[]): number {
 	return chapters.reduce((widest, chapter) => Math.max(widest, formatTimecode(chapter.startSeconds).length), 0);
 }
 
+/** The same, for a transcript — whose paragraphs may carry no start at all, and contribute nothing to
+ *  the column when they don't. */
+function cueTimecodeWidth(cues: TranscriptCue[]): number {
+	return cues.reduce(
+		(widest, cue) =>
+			cue.startSeconds === undefined ? widest : Math.max(widest, formatTimecode(cue.startSeconds).length),
+		0,
+	);
+}
+
 /**
  * What an internal link inside a rendered body points at.
  *
@@ -270,6 +298,9 @@ export class PreviewView extends ItemView {
 	private metaEl!: HTMLElement;
 	private cardsEl!: HTMLElement;
 	private notesEl!: HTMLElement;
+	/** The one element in the panel that scrolls. Built once in onOpen, so it outlives every
+	 *  resetView() the way notesEl does — see scrollToActiveParagraph for why it has to be reachable. */
+	private scrollEl!: HTMLElement;
 	/** Bumped by every resetView(). Async work started by one load compares against this before
 	 *  touching the DOM, so a slow read can't render into the panel after the user has moved on. */
 	private renderGeneration = 0;
@@ -307,6 +338,46 @@ export class PreviewView extends ItemView {
 	 *  separately from the artwork levels so a chapter change can be compared before redrawing them —
 	 *  the playhead reports several times a second and most ticks change nothing. */
 	private chapterImageUrl?: string;
+	/**
+	 * Set while a scrub has moved the chapter highlight without redrawing the artwork, so the release
+	 * knows there's a redraw owing.
+	 *
+	 * Without it the artwork never lands: syncChapterPosition returns early when the index hasn't
+	 * moved, and by the time the drag ends the index has already caught up — so the `seeked` that
+	 * follows would bail before reaching the artwork, leaving the stage on whichever chapter was
+	 * playing before the drag.
+	 */
+	private chapterArtworkStale = false;
+	/**
+	 * The episode's transcript, read back out of its note's `# Transcript` section — the note rather
+	 * than the publisher's file, for the reason the chapters are.
+	 *
+	 * Held on the view for the same reason too: which paragraph is lit is a function of the playhead,
+	 * so it's consulted on every tick.
+	 */
+	private transcript: TranscriptCue[] = [];
+	/** The rendered paragraphs, index-aligned with `transcript`. */
+	private transcriptEls: HTMLElement[] = [];
+	/** Which paragraph the playhead is in, or -1 before the first one starts. */
+	private activeTranscriptIndex = -1;
+	/**
+	 * Whether the transcript still scrolls itself to keep up with playback.
+	 *
+	 * Cleared by a scroll the *user* made, because someone reading ahead — or back — is doing something
+	 * the playhead shouldn't undo a moment later. Restored by the pill, by an explicit seek, and by
+	 * switching to the tab, all of which are unambiguous "take me back to the audio".
+	 */
+	private followTranscript = true;
+	/**
+	 * The scrollTop this view last asked for, so a `scroll` event can be told from the user's.
+	 *
+	 * Compared against rather than tracked with a flag: a scrollTop write that lands on the value
+	 * already there fires no event at all, so a flag would never be cleared and would silently swallow
+	 * the user's next scroll.
+	 */
+	private autoScrollTop?: number;
+	/** The "Jump to playhead" pill, shown only while following is off. */
+	private followPillEl?: HTMLElement;
 	/**
 	 * Pins the panel to the note it's showing, so navigating the editor doesn't change it.
 	 *
@@ -400,6 +471,17 @@ export class PreviewView extends ItemView {
 		// used to scroll as one, so reading to the bottom of an episode's notes took the title and the
 		// metadata off screen, and left them passing behind the player on the way.
 		const scrollEl = container.createDiv({ cls: 'downlink-preview-scroll' });
+		this.scrollEl = scrollEl;
+
+		// A scroll the *user* made stops the transcript following the playhead. Told apart from this
+		// view's own scrolling by comparing against the position it last asked for, rather than by a
+		// flag: a scrollTop write that lands on the value already there fires no event, so a flag would
+		// never clear and would swallow the next real scroll. Listening for the scroll itself rather than
+		// for wheel/touch is what catches the keyboard and the scrollbar too.
+		this.registerDomEvent(scrollEl, 'scroll', () => {
+			if (this.autoScrollTop !== undefined && Math.abs(scrollEl.scrollTop - this.autoScrollTop) < 2) return;
+			this.setFollowingTranscript(false);
+		});
 
 		// Mini cards get the full pane width for the same reason the notes below them do: each one is
 		// already a compressed card, and narrowing the grid by a thumbnail column it doesn't use would
@@ -451,6 +533,7 @@ export class PreviewView extends ItemView {
 			actions?: PreviewActionLink[];
 			notes?: PreviewNotes;
 			chapters?: Promise<PodcastChapter[]>;
+			transcript?: Promise<TranscriptCue[]>;
 		},
 	): void {
 		const tracks = selectPlaybackTracks(episode, {
@@ -473,7 +556,7 @@ export class PreviewView extends ItemView {
 			onFallback: (reason) => new Notice(`Downlink: ${reason}`),
 			// Drives the chapter list's highlight and the chapter art on the stage. A no-op for an
 			// episode with no chapters, which is most of them.
-			onTimeUpdate: (seconds) => this.syncChapterPosition(seconds),
+			onTimeUpdate: (seconds, phase) => this.syncPlayhead(seconds, phase),
 			// Playing is the state the lock exists to protect: the listener's next move is usually to
 			// open a note of their own to write in, and by then the panel has already followed them and
 			// torn the player down. Setting it here puts the lock on before the navigation that would
@@ -515,7 +598,7 @@ export class PreviewView extends ItemView {
 
 		this.renderActions(options?.actions);
 
-		this.renderSectionsWhenReady(options?.notes, options?.chapters);
+		this.renderSectionsWhenReady(options?.notes, options?.chapters, options?.transcript);
 	}
 
 	/**
@@ -717,6 +800,19 @@ export class PreviewView extends ItemView {
 	}
 
 	/**
+	 * Everything that tracks the playhead, from the one callback the player reports it through.
+	 *
+	 * Two surfaces do — the chapter list and the transcript — and they have to move together: a chapter
+	 * click that lit a chapter row but left the transcript where it was would read as broken the moment
+	 * both tabs exist. Each half keeps its own "has this actually changed" guard, which is what makes
+	 * it safe to hang DOM work off something firing several times a second.
+	 */
+	private syncPlayhead(seconds: number, phase: PlayheadPhase = 'playing'): void {
+		this.syncChapterPosition(seconds, phase);
+		this.syncTranscriptPosition(seconds);
+	}
+
+	/**
 	 * Moves the chapter highlight and the stage artwork to wherever the playhead now is.
 	 *
 	 * Called on every tick of the transport's own readout, which is several times a second — so it
@@ -725,8 +821,14 @@ export class PreviewView extends ItemView {
 	 *
 	 * The active chapter is the last one that has started, which is how a chapter list works: chapters
 	 * run to the next one's start, and the format's optional `endTime` is redundant with that.
+	 *
+	 * **The artwork is held back during a scrub**, because a drag crosses chapters several a second and
+	 * each one would restart an image download for a chapter the listener is passing straight through.
+	 * The highlight still moves — that's the point of following a drag — and `chapterArtworkStale` is
+	 * what gets the picture redrawn on release, since by then the index has stopped changing and the
+	 * early return below would otherwise never let it through.
 	 */
-	private syncChapterPosition(seconds: number): void {
+	private syncChapterPosition(seconds: number, phase: PlayheadPhase = 'playing'): void {
 		if (this.chapters.length === 0) return;
 
 		let index = -1;
@@ -735,7 +837,8 @@ export class PreviewView extends ItemView {
 			index = position;
 		}
 
-		if (index === this.activeChapterIndex) return;
+		const settling = phase === 'playing' && this.chapterArtworkStale;
+		if (index === this.activeChapterIndex && !settling) return;
 		this.activeChapterIndex = index;
 
 		for (const [position, rowEl] of this.chapterEls.entries()) {
@@ -746,6 +849,12 @@ export class PreviewView extends ItemView {
 			rowEl.toggleClass('is-played', position < index);
 		}
 
+		if (phase === 'scrubbing') {
+			this.chapterArtworkStale = true;
+			return;
+		}
+
+		this.chapterArtworkStale = false;
 		this.syncChapterArtwork();
 	}
 
@@ -771,6 +880,83 @@ export class PreviewView extends ItemView {
 	}
 
 	/**
+	 * Moves the transcript highlight to wherever the playhead now is, and scrolls to keep up.
+	 *
+	 * syncChapterPosition's twin, with two differences that both come from the transcript being read
+	 * back out of a note the user can edit:
+	 *
+	 * - **The scan doesn't stop early.** The chapter one breaks on the first start past the playhead
+	 *   because a chapters table is sorted on the way in; parseTranscriptSection deliberately preserves
+	 *   whatever order the note is in, so a hand-edited line out of sequence has to cost one wrong
+	 *   highlight rather than truncating the lookup at that point.
+	 * - **Untimed paragraphs are skipped entirely.** A wholly untimed transcript therefore never
+	 *   highlights anything, which is correct — there is nowhere in the audio to point at — and is why
+	 *   the pane says so in words.
+	 */
+	private syncTranscriptPosition(seconds: number): void {
+		if (this.transcript.length === 0) return;
+
+		let index = -1;
+		for (const [position, cue] of this.transcript.entries()) {
+			if (cue.startSeconds === undefined || cue.startSeconds > seconds) continue;
+			index = position;
+		}
+
+		if (index === this.activeTranscriptIndex) return;
+		this.activeTranscriptIndex = index;
+
+		for (const [position, rowEl] of this.transcriptEls.entries()) {
+			rowEl.toggleClass('is-active', position === index);
+			rowEl.toggleClass('is-played', position < index);
+		}
+
+		this.scrollToActiveParagraph();
+	}
+
+	/**
+	 * Keeps the playing paragraph in view, while the reader is letting it.
+	 *
+	 * **Scrolls the one container by hand rather than calling `scrollIntoView`.** That walks up and
+	 * scrolls *every* scrollable ancestor, and this panel has a second one: in a short pane the view
+	 * itself scrolls (see the stylesheet), so a popped-out or stacked panel would have the player
+	 * dragged off screen by a transcript keeping up with itself.
+	 *
+	 * **Centred, which is also what disposes of the sticky tab bar.** The bar sits at `top: 0` over the
+	 * scrolled content and wraps, so its height isn't a constant any `scroll-margin-top` could pay for;
+	 * centring never puts the target near the top edge except when the scroll clamps at zero, where the
+	 * bar is back in normal flow and covering nothing. It's the better reading position anyway — a
+	 * follower wants to see what's coming, not have the current line pinned to the ceiling.
+	 *
+	 * Instant rather than smooth: a smooth scroll re-aimed several times a second during a scrub queues
+	 * animations against each other and arrives late at all of them.
+	 */
+	private scrollToActiveParagraph(): void {
+		if (!this.followTranscript) return;
+
+		const rowEl = this.transcriptEls[this.activeTranscriptIndex];
+		// A hidden pane is `display: none`, so every rect it reports is zero. Nothing to do until the
+		// tab is opened, which is what the pane's own onShow is for.
+		if (!rowEl || rowEl.offsetParent === null) return;
+
+		const scrollEl = this.scrollEl;
+		const offset = rowEl.getBoundingClientRect().top - scrollEl.getBoundingClientRect().top + scrollEl.scrollTop;
+		const target = Math.max(0, offset - (scrollEl.clientHeight - rowEl.offsetHeight) / 2);
+		if (Math.abs(scrollEl.scrollTop - target) < 1) return;
+
+		this.autoScrollTop = target;
+		scrollEl.scrollTop = target;
+	}
+
+	/** Turns following on or off, and shows the pill exactly when it's off. */
+	private setFollowingTranscript(following: boolean): void {
+		if (this.followTranscript === following) return;
+
+		this.followTranscript = following;
+		if (this.followPillEl) this.followPillEl.hidden = following;
+		if (following) this.scrollToActiveParagraph();
+	}
+
+	/**
 	 * Fills the panel's scrolling band once everything it needs has come off disk.
 	 *
 	 * Both halves of it — the note's prose and its chapters table — are sections of the same file, so
@@ -780,16 +966,20 @@ export class PreviewView extends ItemView {
 	 *
 	 * The player is already mounted by this point, so nothing about playback waits on the read.
 	 */
-	private renderSectionsWhenReady(notes?: PreviewNotes, chapters?: Promise<PodcastChapter[]>): void {
-		if (!notes && !chapters) return;
+	private renderSectionsWhenReady(
+		notes?: PreviewNotes,
+		chapters?: Promise<PodcastChapter[]>,
+		transcript?: Promise<TranscriptCue[]>,
+	): void {
+		if (!notes && !chapters && !transcript) return;
 
 		// Captured before awaiting: resetView() bumps the generation on every load, so a read that
 		// lands after the user has already moved on is dropped instead of appending an old item's
 		// notes under the new one's title.
 		const generation = this.renderGeneration;
-		void Promise.all([notes?.markdown, chapters]).then(([markdown, chapterList]) => {
+		void Promise.all([notes?.markdown, chapters, transcript]).then(([markdown, chapterList, cues]) => {
 			if (generation !== this.renderGeneration) return;
-			void this.renderSections(notes, markdown, chapterList ?? []);
+			void this.renderSections(notes, markdown, chapterList ?? [], cues ?? []);
 		});
 	}
 
@@ -808,8 +998,9 @@ export class PreviewView extends ItemView {
 		notes: PreviewNotes | undefined,
 		markdown: string | undefined,
 		chapters: PodcastChapter[],
+		transcript: TranscriptCue[],
 	): Promise<void> {
-		const sections: { label: string; render: (paneEl: HTMLElement) => Promise<void> | void }[] = [];
+		const sections: PreviewSection[] = [];
 
 		if (notes && markdown) {
 			const { sourcePath, label } = notes;
@@ -817,6 +1008,19 @@ export class PreviewView extends ItemView {
 		}
 		if (chapters.length > 0) {
 			sections.push({ label: 'Chapters', render: (paneEl) => this.renderChapters(paneEl, chapters) });
+		}
+		if (transcript.length > 0) {
+			sections.push({
+				label: 'Transcript',
+				render: (paneEl) => this.renderTranscript(paneEl, transcript),
+				// Opening the tab is unambiguous intent to look at the transcript, so it resumes
+				// following and re-centres. It also has to: while the pane was hidden every rect it
+				// reported was zero, so nothing could have scrolled it.
+				onShow: () => {
+					this.setFollowingTranscript(true);
+					this.scrollToActiveParagraph();
+				},
+			});
 		}
 		if (sections.length === 0) return;
 
@@ -838,12 +1042,23 @@ export class PreviewView extends ItemView {
 		for (const pane of panes) await pane.render(pane.paneEl);
 	}
 
-	/** The tab strip itself, when there's more than one section to choose between. */
-	private renderSectionTabs(tabsEl: HTMLElement, panes: { label: string; paneEl: HTMLElement }[]): void {
+	/**
+	 * The tab strip itself, when there's more than one section to choose between.
+	 *
+	 * **`onShow` fires against a pane that hasn't been rendered yet**, because `select(0)` below runs
+	 * before renderSections' render loop — every handler has to be safe against an empty pane. Don't
+	 * "fix" that by moving `select(0)` after the loop: the panes would all be visible at once until it
+	 * finished.
+	 *
+	 * It also never fires for a single section, which doesn't draw tabs at all. That's why
+	 * renderTranscript ends by trying its own scroll rather than relying on this.
+	 */
+	private renderSectionTabs(tabsEl: HTMLElement, panes: PreviewPane[]): void {
 		tabsEl.setAttribute('role', 'tablist');
 
 		const tabs = panes.map((pane) => ({
 			paneEl: pane.paneEl,
+			onShow: pane.onShow,
 			tabEl: tabsEl.createEl('button', {
 				cls: 'downlink-preview-section-tab',
 				text: pane.label,
@@ -859,6 +1074,10 @@ export class PreviewView extends ItemView {
 				// nothing here has to out-specify one.
 				tab.paneEl.hidden = index !== active;
 			}
+
+			// After the visibility changes, never before: a pane that measures itself needs to have been
+			// laid out, and a hidden one reports zero for everything.
+			tabs[active]?.onShow?.();
 		};
 
 		for (const [index, tab] of tabs.entries()) tab.tabEl.addEventListener('click', () => select(index));
@@ -926,7 +1145,9 @@ export class PreviewView extends ItemView {
 			// Moved from the click rather than left to the `seeked` event it usually causes: an element
 			// that hasn't loaded yet takes the position as its default playback start and reports
 			// nothing until it does, which would leave the row the user just selected unlit.
-			this.syncChapterPosition(chapter.startSeconds);
+			// syncPlayhead rather than the chapter half alone: a chapter click has to move the transcript
+			// too, or the two tabs disagree about where the episode is.
+			this.syncPlayhead(chapter.startSeconds);
 		};
 		rowEl.addEventListener('click', jump);
 		// The keyboard half of the button role it claims. Space is the one that has to be prevented —
@@ -968,6 +1189,120 @@ export class PreviewView extends ItemView {
 		setIcon(anchor, 'link');
 		anchor.addEventListener('click', (evt) => evt.stopPropagation());
 		onExternalLinkContextMenu(anchor, this.app, url);
+	}
+
+	/**
+	 * The transcript, as a podcast app shows one: paragraphs that light up as they're spoken, scroll
+	 * themselves to keep up, and seek when clicked.
+	 *
+	 * Rows are what the note's `# Transcript` section holds, which is the same argument the chapter
+	 * list makes — a paragraph the reader corrected is the one the panel follows.
+	 *
+	 * **No count line**, unlike the chapters pane. "N chapters" is the one thing a chapter list can't
+	 * say about itself; "412 paragraphs" is a number nobody wants.
+	 *
+	 * **A line when nothing is timed**, though. An HTML or plain-text transcript has nowhere in the
+	 * audio to point at, so its rows don't highlight, don't scroll and don't seek — and a pane that
+	 * silently does none of what the tab beside it does reads as broken rather than as honest.
+	 */
+	private renderTranscript(paneEl: HTMLElement, cues: TranscriptCue[]): void {
+		this.transcript = cues;
+
+		const timed = cues.some((cue) => cue.startSeconds !== undefined);
+		if (!timed) {
+			paneEl.createDiv({
+				cls: 'downlink-preview-transcript-untimed',
+				text: 'This transcript has no timecodes, so it doesn’t follow playback.',
+			});
+		}
+
+		const listEl = paneEl.createDiv({ cls: 'downlink-preview-transcript' });
+		// Counted off the strings rather than measured, for the reason the chapter list documents: a
+		// panel in a background tab isn't laid out, and a measurement there comes back zero.
+		listEl.style.setProperty('--downlink-transcript-time-width', `${cueTimecodeWidth(cues)}ch`);
+		this.transcriptEls = cues.map((cue) => this.renderTranscriptLine(listEl, cue));
+
+		if (timed) this.renderFollowPill(paneEl);
+
+		// The section lands well after playback may have started — it waits on a disk read, and the
+		// panel may have been opened onto an episode already running. Seeding from the player's own
+		// position is what stops it opening with nothing lit and the reader at the top.
+		this.activeTranscriptIndex = -1;
+		this.syncTranscriptPosition(this.mediaPlayer?.position() ?? 0);
+	}
+
+	/**
+	 * One paragraph: its start, who said it, and what they said.
+	 *
+	 * A div with a button role rather than a real `<button>`, matching the chapter row — and for the
+	 * same reason it matters more here, since a paragraph is a block of prose rather than a label.
+	 *
+	 * **An untimed paragraph gets none of the button treatment**: no role, no tabindex, no tooltip, no
+	 * pointer. There is nowhere to seek to, and a control that looks live and does nothing is worse
+	 * than plain text.
+	 */
+	private renderTranscriptLine(listEl: HTMLElement, cue: TranscriptCue): HTMLElement {
+		const start = cue.startSeconds === undefined ? undefined : formatTimecode(cue.startSeconds);
+
+		const rowEl = listEl.createDiv({
+			cls: `downlink-preview-transcript-line${start === undefined ? '' : ' is-seekable'}`,
+			attr:
+				start === undefined
+					? {}
+					: { role: 'button', tabindex: '0', 'aria-label': `${cue.speaker ?? 'Transcript'} — jump to ${start}` },
+		});
+
+		if (start !== undefined) {
+			setTooltip(rowEl, `Jump to ${start}`);
+			rowEl.createSpan({ cls: 'downlink-preview-transcript-time', text: start });
+		}
+
+		const textEl = rowEl.createSpan({ cls: 'downlink-preview-transcript-text' });
+		if (cue.speaker) textEl.createSpan({ cls: 'downlink-preview-transcript-speaker', text: `${cue.speaker}: ` });
+		textEl.appendText(cue.text);
+
+		if (cue.startSeconds === undefined) return rowEl;
+
+		const jump = (): void => {
+			this.mediaPlayer?.seekTo(cue.startSeconds ?? 0);
+			// Clicking a paragraph is unambiguous "take me here", so it resumes following as well as
+			// seeking — otherwise a reader who had scrolled away would jump the audio and then watch the
+			// highlight walk off the bottom of a list that stopped keeping up.
+			this.setFollowingTranscript(true);
+			// Moved from the click rather than left to the `seeked` it usually causes, exactly as the
+			// chapter row does: an element that hasn't loaded yet takes the position as its default
+			// playback start and reports nothing until it does.
+			this.syncPlayhead(cue.startSeconds ?? 0);
+		};
+
+		rowEl.addEventListener('click', jump);
+		rowEl.addEventListener('keydown', (evt) => {
+			if (evt.key !== 'Enter' && evt.key !== ' ') return;
+			evt.preventDefault();
+			jump();
+		});
+
+		return rowEl;
+	}
+
+	/**
+	 * The way back to the playhead after reading somewhere else.
+	 *
+	 * Required rather than a nicety: without it, following is switched off by a scroll the reader may
+	 * not have thought of as a decision, and the tab quietly stops doing the one thing it advertises.
+	 * Sticky at the bottom of the pane so it's reachable from wherever they scrolled to.
+	 */
+	private renderFollowPill(paneEl: HTMLElement): void {
+		const pill = paneEl.createEl('button', {
+			cls: 'downlink-preview-transcript-follow',
+			text: 'Jump to playhead',
+			attr: { type: 'button' },
+		});
+		setIcon(pill.createSpan({ cls: 'downlink-preview-transcript-follow-icon' }), 'chevron-down');
+		pill.hidden = this.followTranscript;
+		pill.addEventListener('click', () => this.setFollowingTranscript(true));
+
+		this.followPillEl = pill;
 	}
 
 	/**
@@ -1569,6 +1904,15 @@ export class PreviewView extends ItemView {
 		this.chapterEls = [];
 		this.activeChapterIndex = -1;
 		this.chapterImageUrl = undefined;
+		this.chapterArtworkStale = false;
+		this.transcript = [];
+		this.transcriptEls = [];
+		this.activeTranscriptIndex = -1;
+		// Following resets to on, unlike the lock: it's a property of the transcript being shown rather
+		// than a mode the panel is in, so a new episode starts keeping up again.
+		this.followTranscript = true;
+		this.autoScrollTop = undefined;
+		this.followPillEl = undefined;
 
 		// `locked` deliberately survives this: resetView tears down the *contents* of the panel, and the
 		// lock is a mode the panel is in. (While locked nothing re-renders anyway — the sync that would

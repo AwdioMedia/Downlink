@@ -12,6 +12,7 @@ import DownlinkPlugin from '../main';
 import { DownlinkFeed, DownlinkManifestEntry } from '../types';
 import { collectDescriptionUpdates, pendingDescriptionUpdates } from '../feeds/description-sync';
 import { collectChapterUpdates, pendingChapterUpdates } from '../feeds/chapter-sync';
+import { collectTranscriptUpdates, pendingTranscriptUpdates } from '../feeds/transcript-sync';
 import { collectXmlUpdates, pendingXmlUpdates } from '../feeds/xml-section';
 import { DownlinkUpdateKind, UpdateCollection } from '../feeds/pending-updates';
 
@@ -42,7 +43,7 @@ function countable(noun: string, count: number): string {
 	return count === 1 ? noun : `${noun}s`;
 }
 
-/** The three kinds, in the order the dashboard draws their buttons and a refresh writes their sections. */
+/** The four kinds, in the order the dashboard draws their buttons and a refresh writes their sections. */
 export const UPDATE_ACTIONS: UpdateAction[] = [
 	{
 		kind: 'description',
@@ -68,6 +69,15 @@ export const UPDATE_ACTIONS: UpdateAction[] = [
 		plural: () => 'chapters',
 		nothing: 'Downlink: nothing to update — those episodes may have aged out of the feed.',
 		done: (updated) => `Downlink: updated chapters on ${updated} ${countable('episode', updated)}.`,
+	},
+	{
+		kind: 'transcript',
+		pending: pendingTranscriptUpdates,
+		collect: collectTranscriptUpdates,
+		noun: () => 'transcript',
+		plural: (_entries, count) => countable('transcript', count),
+		nothing: 'Downlink: nothing to update — those episodes may have aged out of the feed.',
+		done: (updated) => `Downlink: updated transcripts on ${updated} ${countable('episode', updated)}.`,
 	},
 	{
 		kind: 'xml',

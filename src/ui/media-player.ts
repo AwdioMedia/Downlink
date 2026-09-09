@@ -54,17 +54,33 @@ export interface SkipIntervals {
 /** Which jump button an interval belongs to. */
 export type SkipDirection = keyof SkipIntervals;
 
+/**
+ * Whether a reported position is where the media is, or where a dragged scrubber thumb is.
+ *
+ * They are not the same number while a drag is in progress: the seek waits for the release, so the
+ * element is still playing from wherever it was. See MediaPlayerOptions.onTimeUpdate.
+ */
+export type PlayheadPhase = 'playing' | 'scrubbing';
+
 export interface MediaPlayerOptions {
 	/** Called when HLS playback fails and playback falls back to a standard source (or gives up). */
 	onFallback?: (reason: string) => void;
 	/**
 	 * Where the playhead is, whenever it moves — for a surface outside the transport that tracks it.
 	 *
-	 * The chapter list is the one that does: which chapter is playing, and which artwork the stage is
-	 * showing, are both a function of the position. Fired from the same place the transport's own
-	 * readout is, so the two can't disagree about the second they're on.
+	 * The chapter list and the transcript are the two that do: which chapter is playing, which artwork
+	 * the stage is showing, and which paragraph is lit are all a function of the position. Fired from
+	 * the same place the transport's own readout is, so they can't disagree about the second they're on.
+	 *
+	 * **`phase` says whether that position is the media's or the thumb's**, and the distinction earns
+	 * its place because the two listeners want different things from a drag. `playing` comes from the
+	 * element itself. `scrubbing` comes from the scrubber's `input` while the pointer is still down, so
+	 * the transcript can follow a drag — which is most of what scrubbing a transcript is *for*, hunting
+	 * for a moment. The chapter list moves its highlight then too, but skips the artwork: a burst of
+	 * chapter-art loads for chapters the user is dragging straight past is exactly what "seek on
+	 * release, not on input" already refuses a few lines below.
 	 */
-	onTimeUpdate?: (seconds: number) => void;
+	onTimeUpdate?: (seconds: number, phase: PlayheadPhase) => void;
 	/**
 	 * Playback has started or resumed — for a surface outside the transport that has to know the
 	 * listener is listening, the way onTimeUpdate is for one that tracks where they are.
@@ -176,7 +192,11 @@ export class MediaPlayer {
 		// segments it is about to be asked to throw away.
 		this.scrubberEl.addEventListener('input', () => {
 			this.scrubbing = true;
-			this.renderTimes(Number(this.scrubberEl.value));
+			const position = Number(this.scrubberEl.value);
+			this.renderTimes(position);
+			// The thumb's position, not the element's — reported so a transcript can follow the drag,
+			// which is most of what dragging a scrubber over a transcript is for. See PlayheadPhase.
+			this.options.onTimeUpdate?.(position, 'scrubbing');
 		});
 		this.scrubberEl.addEventListener('change', () => {
 			this.scrubbing = false;
@@ -707,7 +727,7 @@ export class MediaPlayer {
 		const position = this.mediaEl?.currentTime ?? 0;
 		if (!this.scrubbing) this.scrubberEl.value = String(position);
 		this.renderTimes(position);
-		this.options.onTimeUpdate?.(position);
+		this.options.onTimeUpdate?.(position, 'playing');
 	}
 
 	/**

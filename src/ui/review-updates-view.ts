@@ -210,9 +210,9 @@ export class ReviewUpdatesView extends ItemView {
 			container.createDiv({
 				cls: 'downlink-review-empty',
 				text:
-					'Nothing to review. When a publisher rewrites a description, edits an episode’s chapters, or ' +
-					'changes a feed’s markup, the change is listed here — and nothing is written to your notes ' +
-					'until you accept it.',
+					'Nothing to review. When a publisher rewrites a description, edits an episode’s chapters, ' +
+					'replaces a transcript, or changes a feed’s markup, the change is listed here — and nothing ' +
+					'is written to your notes until you accept it.',
 			});
 			container.createDiv({
 				cls: 'downlink-review-empty-note',
@@ -355,9 +355,12 @@ export class ReviewUpdatesView extends ItemView {
 		}
 
 		if (unavailable > 0) {
+			// Kind-agnostic wording: chapters and transcripts both fetch a file of their own, and naming
+			// the kind here reads worse than leaving it out ("2 chapters files"). The heading above
+			// already says which kind this review is.
 			status.createDiv({
 				text:
-					`${unavailable} chapter ${plural(unavailable, 'file', 'files')} could not be reached — ` +
+					`${unavailable} ${plural(unavailable, 'file', 'files')} could not be reached — ` +
 					`${plural(unavailable, 'it', 'they')} will be offered again.`,
 			});
 		}

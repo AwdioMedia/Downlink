@@ -7,6 +7,7 @@ import { TFile } from 'obsidian';
 import DownlinkPlugin from '../main';
 import { DownlinkFeed, PodcastChapter } from '../types';
 import { CHAPTERS_HEADING, parseChaptersTable } from '../feeds/chapters';
+import { TRANSCRIPT_HEADING, TranscriptCue, parseTranscriptSection } from '../feeds/transcripts';
 import { DESCRIPTION_HEADING, SHOW_NOTES_HEADING } from '../feeds/description-sync';
 import { readSection } from '../feeds/note-sections';
 import { httpUrl } from '../utils/urls';
@@ -102,6 +103,10 @@ export function syncNoteToPreview(plugin: DownlinkPlugin, file: TFile): void {
 					// they corrected or a row they deleted should read as what the note actually says.
 					// It also means browsing between episodes costs no network at all.
 					chapters: readChapters(plugin, file),
+					// The same, for the same reason: out of the note’s own `# Transcript` section rather than
+					// the file the feed points at. A paragraph the reader corrected is the one the panel
+					// follows the playhead through.
+					transcript: readTranscript(plugin, file),
 				},
 			);
 			break;
@@ -506,6 +511,18 @@ function durationText(fm: Record<string, unknown>): string | undefined {
 async function readChapters(plugin: DownlinkPlugin, file: TFile): Promise<PodcastChapter[]> {
 	const markdown = await readSection(plugin, file, CHAPTERS_HEADING);
 	return markdown ? parseChaptersTable(markdown) : [];
+}
+
+/**
+ * An episode's transcript, read back out of its note's `# Transcript` section.
+ *
+ * readChapters' twin, and empty for all the same reasons — a feed that publishes no transcript, a
+ * note ingested before the section existed, a feed whose transcripts are switched off, or a section
+ * the user removed. The panel draws no transcript tab in any of them.
+ */
+async function readTranscript(plugin: DownlinkPlugin, file: TFile): Promise<TranscriptCue[]> {
+	const markdown = await readSection(plugin, file, TRANSCRIPT_HEADING);
+	return markdown ? parseTranscriptSection(markdown) : [];
 }
 
 /**

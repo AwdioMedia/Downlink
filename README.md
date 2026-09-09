@@ -39,7 +39,7 @@ are two Podcasting 2.0 elements:
 | Requirement | Status |
 | --- | --- |
 | `<podcast:funding>` | **Supported** |
-| `<podcast:transcript>` | Parsed; display in progress |
+| `<podcast:transcript>` | **Supported** |
 
 **`<podcast:funding>`** — parsed from the feed, written to the show note as `funding-url` and
 `funding-text`, and rendered as a Support button per funding target in the Downlink panel — on the
@@ -49,10 +49,12 @@ fundraiser gets all three, and a target whose text the publisher left empty stil
 button rather than a bare URL. Creator funding links reach the listener the way the publisher wrote
 them.
 
-**`<podcast:transcript>`** — parsed today, including the `url`, `type`, `language`, and `rel`
-attributes, so multiple transcripts and multiple languages per episode are all captured. Surfacing
-them in episode notes and the Downlink panel is the remaining work, tracked in
-[ROADMAP.md](./ROADMAP.md). We'll apply for certification once it ships.
+**`<podcast:transcript>`** — read from the feed and written into the episode note as a `# Transcript`
+section, in whichever of five formats the publisher offers: WebVTT, SubRip, the Podcast Index's JSON
+transcript format, HTML, or plain text. The tag is repeatable, so an episode publishing several is
+ranked by language first and then by format, preferring the timed ones. In the Downlink panel the
+transcript is a tab that follows the playhead, scrolls itself to keep up, and seeks when you click a
+paragraph.
 
 ## Beyond the requirements
 Not certification criteria — just how Downlink is built:
@@ -178,7 +180,7 @@ Create databases
 > Show notes live in the body of a note as markdown.
 
 **Do you support transcripts?**
-> Yes. Transcripts live in the body of a note. Downlink utilizes [Subtitles MD](https://community.obsidian.md/plugins/subtitles-md) for .srt. and .vtt support.
+> Yes. Transcripts live in the body of a note, under `# Transcript`, as paragraphs stamped with the time each one starts. Downlink reads WebVTT, SubRip (`.srt`), the Podcast Index's JSON transcript format, HTML and plain text itself — no other plugin required. In the Downlink panel a transcript follows along with playback and seeks when you click a paragraph. You can turn transcripts off for a whole vault or for one show, in settings.
 
 **Do you support chapters? Chapter artwork?**
 > Yes, in both formats publishers use: Podcasting 2.0's `<podcast:chapters>`, and the older **Podlove Simple Chapters** (`psc:`) that predates it and is still what Podlove Publisher emits. If a show publishes both, the Podcasting 2.0 file is used. Downlink does not support embedded ID3 tags for chapters or chapter artwork — reading those means downloading and demuxing the audio file itself.
@@ -213,7 +215,7 @@ toggle behaves. It's tested against the Podcast Standards Project's
 See [ROADMAP.md](./ROADMAP.md) for what's planned and what each item is waiting on.
 
 Highlights:
-- **Podcasting** — `<podcast:podping>` live notifications, `<podcast:publisher>` networks (including subscribing to a whole network from one publisher feed), transcripts
+- **Podcasting** — `<podcast:podping>` live notifications, `<podcast:publisher>` networks (including subscribing to a whole network from one publisher feed)
 - **YouTube** — series with seasons and episodes, once the Data API exposes them
 - **Views** — per-channel dashboards, a playlists view
 - **Playback** — optional local downloads

@@ -24,7 +24,7 @@ export const UPDATE_MODE_OPTIONS: { value: DownlinkUpdateMode; label: string }[]
  * The field a kind's mode is stored under — deliberately the same name on DownlinkSettings and on
  * DownlinkFeed, so one descriptor addresses both and `updateModeFor` needs no mapping table.
  */
-type UpdateModeKey = 'descriptionUpdateMode' | 'chapterUpdateMode' | 'xmlUpdateMode';
+type UpdateModeKey = 'descriptionUpdateMode' | 'chapterUpdateMode' | 'transcriptUpdateMode' | 'xmlUpdateMode';
 
 export interface UpdateKindDescriptor {
 	kind: DownlinkUpdateKind;
@@ -45,7 +45,7 @@ export interface UpdateKindDescriptor {
 }
 
 /**
- * The three kinds, in the order both surfaces list them — which is the order the dashboard draws their
+ * The four kinds, in the order both surfaces list them — which is the order the dashboard draws their
  * buttons in, and the order a refresh writes their sections in.
  */
 export const UPDATE_KINDS: UpdateKindDescriptor[] = [
@@ -67,6 +67,16 @@ export const UPDATE_KINDS: UpdateKindDescriptor[] = [
 			'What happens when a publisher edits an episode’s chapters after release — a title corrected, ' +
 			'a start time nudged. “Review” shows you the change first. “Accept” lets a refresh rewrite the ' +
 			'chapters table itself, including any corrections you made to it.',
+		podcastOnly: true,
+	},
+	{
+		kind: 'transcript',
+		key: 'transcriptUpdateMode',
+		name: 'Transcript updates',
+		desc:
+			'What happens when a publisher replaces an episode’s transcript after release — a re-run of ' +
+			'their transcription, a corrected name. “Review” shows you the change first. “Accept” lets a ' +
+			'refresh rewrite the transcript itself, including any corrections you made to it.',
 		podcastOnly: true,
 	},
 	{
