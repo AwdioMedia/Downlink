@@ -12,6 +12,7 @@
 import DownlinkPlugin from '../main';
 import { ApplePodcastResult, searchApplePodcasts } from '../feeds/apple-podcasts';
 import { PodcastIndexResult, podcastIndexPageUrl, searchPodcastIndex } from '../feeds/podcast-index';
+import { FeedPreview, fetchFeedPreview } from '../feeds/feed-preview';
 import { YouTubeChannelResult, requireYouTubeApiKey, searchYouTubeChannels } from '../feeds/youtube-api';
 import { namesYouTubeChannel, youtubeChannelUrl, youtubeFeedUrl } from '../feeds/resolve-youtube-feed-url';
 import { FeedSearchResult, FeedSearchSource } from './feed-search';
@@ -41,8 +42,15 @@ export interface FeedSearchTab {
 	source?: FeedSearchSource;
 }
 
-/** The tab that isn't a search: a feed URL or a channel ID, typed straight in. One id for both,
- *  since a feed type only ever offers one of them and the surfaces key their state by feed type. */
+/**
+ * The tab that isn't a search: an identifier typed straight in.
+ *
+ * Still the whole of the YouTube field where there's no key to search with — a tab with no
+ * `source`, which is what both surfaces branch on to draw a plain box. A podcast's RSS tab has
+ * outgrown it: it takes the same feed URL it always did, but it now goes and reads what's at the
+ * end of one, so it's a source that *resolves* rather than a field that does nothing. See
+ * rssFeedSource.
+ */
 const DIRECT_TAB_ID = 'direct';
 
 /**
@@ -75,7 +83,7 @@ export function feedSearchTabs(plugin: DownlinkPlugin, type: DownlinkFeedType): 
 	const tabs: FeedSearchTab[] = [];
 	if (plugin.settings.searchPodcastIndex) tabs.push(searchTab('Podcast Index', podcastIndexSource()));
 	if (plugin.settings.searchApplePodcasts) tabs.push(searchTab('Apple Podcasts', applePodcastsSource()));
-	tabs.push({ id: DIRECT_TAB_ID, label: 'RSS', placeholder: 'https://example.com/feed.xml' });
+	tabs.push(searchTab('RSS', rssFeedSource()));
 	return tabs;
 }
 
@@ -99,6 +107,95 @@ export function activeFeedSearchTab(
 
 function searchTab(label: string, source: FeedSearchSource): FeedSearchTab {
 	return { id: source.id, label, placeholder: source.placeholder, source };
+}
+
+/**
+ * A feed URL, read rather than searched.
+ *
+ * The tab that has always taken a pasted URL, and still does — `direct` is `httpUrl` exactly as
+ * the two directories' is, so the Add button goes live the moment the URL is valid and nothing has
+ * to be picked. What's new is that it draws what's at the end of it: no index can answer an
+ * arbitrary URL, so the only way to know what show it is, is to fetch the feed and read the
+ * publisher's own channel. That's `preview`.
+ *
+ * **No `search`.** There is no directory here to look a name up in, and saying so is what keeps a
+ * half-typed URL silent rather than answered with "No feeds found for https://feeds.meg". Someone
+ * who wants to search by name has the two directory tabs beside this one.
+ */
+export function rssFeedSource(): FeedSearchSource {
+	return {
+		id: 'rss',
+		name: 'RSS',
+		itemPlural: 'feeds',
+		placeholder: 'https://example.com/feed.xml',
+		trigger: 'debounce',
+		direct: (term) => httpUrl(term),
+		// Verbatim from the two directories, as their two errors are from each other: a pasted feed
+		// URL has to behave identically whichever tab happens to be open.
+		directNotice: 'Feed URL — Downlink will add this feed directly.',
+		emptyError: 'paste a podcast feed URL.',
+		unselectedError: 'paste a podcast feed URL.',
+		preview: feedPreviewRow,
+	};
+}
+
+/**
+ * What a pasted feed URL turns out to be, as a row — the same shape a directory's answer takes, so
+ * the picker draws it with no branch of its own.
+ *
+ * The row's `feedUrl` is the URL the user pasted rather than the feed's own `atom:link`, because
+ * it's what addFeed will register and therefore what "already in your vault" has to be tested
+ * against. Nothing else here goes any further than the picker: addFeed fetches the feed itself and
+ * builds every note from that, exactly as it does for a show picked out of a directory.
+ */
+async function feedPreviewRow(term: string): Promise<FeedSearchResult> {
+	const feedUrl = httpUrl(term) ?? term.trim();
+	const preview = await fetchFeedPreview(feedUrl);
+	return {
+		feedUrl,
+		title: preview.title,
+		subtitle: preview.author,
+		// No largeUrl: a feed publishes one cover, so the row's own image is what the viewer opens —
+		// the same case a YouTube avatar and a Podcast Index row are.
+		artwork: preview.artworkUrl ? { url: preview.artworkUrl, label: 'Cover' } : undefined,
+		details: [
+			...(preview.categories[0] ? [preview.categories[0]] : []),
+			...episodes(preview.episodeCount),
+			...(preview.complete ? ['No longer updated'] : []),
+		],
+		caption: feedCaption(preview),
+	};
+}
+
+/**
+ * A previewed show's caption: the row's fields plus the ones a 48px row has no room for.
+ *
+ * `beside`, like every other captioned pane — and here it matters twice over, since a publisher's
+ * own cover art is routinely 3000px and would take the whole screen stacked, squeezing the show's
+ * facts into a strip along the bottom. See indexCaption.
+ *
+ * The episode count is the feed's current window rather than a crawl history, so it reads lower
+ * than the Podcast Index's number for the same show. That disagreement is correct: this one counts
+ * what the publisher is actually serving right now.
+ */
+function feedCaption(preview: FeedPreview): LightboxCaption {
+	const latest = formatDate(preview.latestEpisodeAt);
+	return {
+		layout: 'beside',
+		title: preview.title,
+		subtitle: preview.author,
+		details: [
+			preview.categories,
+			[...episodes(preview.episodeCount), ...(preview.explicit ? ['Explicit'] : [])],
+			[
+				...(latest ? [`Latest episode ${latest}`] : []),
+				...(preview.complete ? ['No longer updated'] : []),
+			],
+			[...(preview.locked ? ['Import locked'] : [])],
+		],
+		description: preview.description,
+		...(preview.link ? { link: { url: preview.link, label: 'Visit website' } } : {}),
+	};
 }
 
 /**
@@ -132,18 +229,27 @@ export function applePodcastsSource(): FeedSearchSource {
 		directNotice: 'Feed URL — Downlink will add this feed directly.',
 		emptyError: 'search for a podcast, or paste its feed URL.',
 		unselectedError: 'select a podcast from the search results.',
-		search: async (term) =>
-			(await searchApplePodcasts(term)).map((result) => ({
-				feedUrl: result.feedUrl,
-				title: result.title,
-				subtitle: result.author,
-				artwork: result.artworkUrl
-					? { url: result.artworkUrl, largeUrl: result.largeArtworkUrl, label: 'Cover' }
-					: undefined,
-				details: [...(result.genre ? [result.genre] : []), ...episodes(result.episodeCount)],
-				caption: showCaption(result),
-			})),
+		// The same row the RSS tab draws. A URL pasted here is answered by the feed rather than by
+		// Apple, which is the only source that can answer it — and it's what makes a paste behave
+		// identically whichever tab the user happens to be on.
+		preview: feedPreviewRow,
+		search: appleRows,
 	};
+}
+
+/** Apple's answers as rows. A function of its own rather than an inline `search`, because the
+ *  Podcast Index falls back to it — see podcastIndexSource. */
+async function appleRows(term: string): Promise<FeedSearchResult[]> {
+	return (await searchApplePodcasts(term)).map((result) => ({
+		feedUrl: result.feedUrl,
+		title: result.title,
+		subtitle: result.author,
+		artwork: result.artworkUrl
+			? { url: result.artworkUrl, largeUrl: result.largeArtworkUrl, label: 'Cover' }
+			: undefined,
+		details: [...(result.genre ? [result.genre] : []), ...episodes(result.episodeCount)],
+		caption: showCaption(result),
+	}));
 }
 
 /**
@@ -231,6 +337,7 @@ export function podcastIndexSource(): FeedSearchSource {
 		directNotice: 'Feed URL — Downlink will add this feed directly.',
 		emptyError: 'search for a podcast, or paste its feed URL.',
 		unselectedError: 'select a podcast from the search results.',
+		preview: feedPreviewRow,
 		notice: () =>
 			fellBack
 				? 'The Podcast Index search service was unavailable, so these are Apple Podcasts results.'
@@ -247,7 +354,7 @@ export function podcastIndexSource(): FeedSearchSource {
 				// The notice above is what keeps this from being a silent swap of one directory's
 				// answers for another's, which would be worse than a search that admitted it failed.
 				try {
-					const rows = await applePodcastsSource().search(term);
+					const rows = await appleRows(term);
 					fellBack = true;
 					return rows;
 				} catch {

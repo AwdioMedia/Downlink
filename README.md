@@ -62,7 +62,9 @@ Not certification criteria — just how Downlink is built:
 - **Your data stays yours.** Every episode becomes a plain Markdown file with YAML frontmatter in
   your own vault. Uninstall Downlink and your archive is still there, still readable, still yours.
 - **No lock-in and no gatekeeping.** Any valid RSS URL works. There's no directory to be listed in,
-  no approval, and no catalog we curate.
+  no approval, and no catalog we curate. Paste one and Downlink reads the feed itself to show you
+  the cover, title and publisher before you add it — a URL you found on a website is hard to
+  recognize as the right show, and its artwork isn't.
 - **Publisher intent is recorded, not overridden.** `<podcast:locked>`, `<itunes:block>`,
   `<itunes:complete>`, `<podcast:guid>`, and `<itunes:new-feed-url>` are all ingested and surfaced
   rather than quietly ignored.
@@ -166,7 +168,7 @@ Create databases
 **Do I need a Podcast Index API key?**
 > No. You used to, and now you don't.
 > By default Downlink searches Apple Podcasts, which needs no account and no key, but the data Apple gives back is thin — a title, an author, cover art, a genre, an episode count. The Podcast Index knows more: whether a feed is still being crawled, whether its publisher has locked it against imports, how many episodes it has published across its whole history rather than just the ones currently in the feed, and a description of the show, which Apple doesn't publish at all.
-> The Podcast Index requires an API key, and its terms of service forbid embedding credentials in an open-source project. Rather than make every user register for one, we run a small proxy at Cloudflare that holds a single key. Turn on **Search the Podcast Index** in Advanced settings and it joins Apple Podcasts as a tab over the add-feed field — the same term, tried in either directory, with an **RSS** tab beside them for a feed URL you already have. See the Telemetry answer above for exactly what that sends and what is kept (nothing), or read `worker/` for the source.
+> The Podcast Index requires an API key, and its terms of service forbid embedding credentials in an open-source project. Rather than make every user register for one, we run a small proxy at Cloudflare that holds a single key. Turn on **Search the Podcast Index** in Advanced settings and it joins Apple Podcasts as a tab over the add-feed field — the same term, tried in either directory, with an **RSS** tab beside them for a feed URL you already have — paste one on any of the three and Downlink reads the feed to show you what's at the end of it before you add it. See the Telemetry answer above for exactly what that sends and what is kept (nothing), or read `worker/` for the source.
 > Both searches are optional. With both off, you add podcasts by pasting an RSS feed URL, which the field accepts either way.
 
 **Mobile support?**

@@ -2259,6 +2259,18 @@ button.downlink-tab {
 	background: var(--interactive-hover);
 }
 
+/* A previewed identifier — what a pasted feed URL turns out to be. There's one of it and direct()
+ * has already answered, so it's a confirmation of what the Add button will add rather than a choice:
+ * no pointer, no hover shift, and no button role in the markup either (see renderResult). Its
+ * artwork is still a live control, which is what the button-only rules below keep working. */
+.downlink-feed-result.is-preview {
+	cursor: default;
+}
+
+.downlink-feed-result.is-preview:hover {
+	background: var(--interactive-normal);
+}
+
 /* A show already in the vault is listed so the search can answer "you have this", but it isn't a
  * choice — muted rather than hidden, and the cursor says so before the click does. */
 .downlink-feed-result.is-subscribed {

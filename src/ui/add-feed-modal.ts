@@ -116,9 +116,9 @@ export class AddFeedModal extends Modal {
 	}
 
 	/**
-	 * The "what am I adding?" row: a search where this feed type has one, a plain URL/ID field
-	 * otherwise — for a user who has turned that search off, picked the RSS tab, or has a YouTube
-	 * feed with no key to search with.
+	 * The "what am I adding?" row: the shared picker where this tab has a source of its own, a plain
+	 * ID field otherwise — which today is a YouTube feed with no key to search with, and nothing
+	 * else.
 	 *
 	 * The tabs go in the row's own name line, to the right of the label, which is the dashboard's
 	 * arrangement exactly: heading, then which directory it's asking, then the field. There's room
@@ -141,7 +141,7 @@ export class AddFeedModal extends Modal {
 
 		// No description on any of these: the field's own placeholder already says both of the things
 		// one would.
-		setting.setName(tab.source ? (this.type === 'podcast' ? 'Podcast' : 'YouTube channel') : 'Feed URL').setDesc('');
+		setting.setName(this.type === 'podcast' ? 'Podcast' : 'YouTube channel').setDesc('');
 		this.renderSourceTabs(setting);
 
 		if (tab.source) {

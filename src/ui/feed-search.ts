@@ -35,6 +35,16 @@ import { ImageLightbox, LightboxCaption, LightboxImage } from './image-lightbox'
  */
 const SEARCH_DEBOUNCE_MS = 500;
 
+/**
+ * Idle time before a pasted identifier is previewed.
+ *
+ * Longer than a search's, because a preview is a whole feed download where a directory query is a
+ * few kilobytes — a long-running show's feed runs to megabytes. A URL is pasted whole far more
+ * often than it's typed, so the extra beat costs a paste nothing and buys silence for the rare
+ * person entering one by hand, whose half-finished URL would otherwise be fetched and 404.
+ */
+const PREVIEW_DEBOUNCE_MS = 1200;
+
 /** Below this a term matches most of the directory, so it's not yet a search worth sending. */
 const MIN_TERM_LENGTH = 2;
 
@@ -128,7 +138,26 @@ export interface FeedSearchSource {
 	/** Why this can't be submitted yet: nothing typed, and something typed but nothing picked. */
 	emptyError: string;
 	unselectedError: string;
-	search(term: string): Promise<FeedSearchResult[]>;
+	/**
+	 * Looks the term up. Absent for a source that doesn't search at all — the RSS tab, which takes a
+	 * feed URL and resolves it, and whose `preview` is the whole of what it does. Without this being
+	 * optional a half-typed URL there would be sent off as a search term and come back as an error
+	 * about a phrase nobody asked to look up.
+	 */
+	search?: (term: string) => Promise<FeedSearchResult[]>;
+	/**
+	 * A row for a term that is already an answer: what `direct` matched, read from the source itself.
+	 *
+	 * A directory can only answer a *name*, so nothing indexes an arbitrary feed URL — the only way to
+	 * know what one points at is to fetch it and read the publisher's own channel. That's what this is
+	 * for, and why it's separate from `search`: it resolves an identifier rather than looking a phrase
+	 * up, and the two can't be the same call.
+	 *
+	 * Drawn under `directNotice` and **not selectable**: `direct` has already answered, so the row is
+	 * a confirmation of what's about to be added rather than a choice between rows. A source without
+	 * one shows the notice alone, exactly as before.
+	 */
+	preview?: (term: string) => Promise<FeedSearchResult>;
 	/**
 	 * An extra line under the status, for a source that has something to say about results it just
 	 * returned — today, only that it answered from a fallback directory rather than itself.
@@ -360,6 +389,44 @@ export function renderFeedSearch(
 		statusEl.createSpan({ cls: 'downlink-feed-search-fallback', text: notice });
 	};
 
+	/**
+	 * The rows, and the fullscreen viewer behind them.
+	 *
+	 * The viewer is built once for the whole list rather than per row: clicking one row's artwork
+	 * opens every result's, so its arrow keys walk the results the way the eye does. Each image is a
+	 * different show, which is why the titlebar carries the title rather than the level's name — the
+	 * opposite of the Preview panel, where every level is one thing at a different scale.
+	 *
+	 * `selectable` is false for a previewed row: there's one of it, and `direct` has already
+	 * answered, so it's a confirmation of what the Add button will add rather than a choice.
+	 */
+	const renderRows = (results: FeedSearchResult[], selectable: boolean) => {
+		const images: LightboxImage[] = [];
+		const imageIndexes = new Map<string, number>();
+		for (const result of results) {
+			const artwork = result.artwork;
+			if (!artwork) continue;
+			imageIndexes.set(result.feedUrl, images.length);
+			images.push({
+				url: artwork.largeUrl ?? artwork.url,
+				label: result.title,
+				alt: `${artwork.label}: ${result.title}`,
+				bannerUrl: artwork.bannerUrl,
+				caption: result.caption,
+			});
+		}
+
+		for (const result of results) {
+			renderResult(plugin, listEl, state, result, images, imageIndexes.get(result.feedUrl) ?? 0, paint, selectable);
+		}
+	};
+
+	/** A second line under the status, for a status that already has a first one. */
+	const appendLine = (text: string, cls?: string) => {
+		statusEl.createEl('br');
+		statusEl.createSpan({ ...(cls ? { cls } : {}), text });
+	};
+
 	const paintResults = () => {
 		statusEl.empty();
 		statusEl.removeClass('downlink-feed-search-error');
@@ -374,6 +441,26 @@ export function renderFeedSearch(
 			// Nothing to search: the user has already answered the question the search asks. Said out
 			// loud so a paste that stopped showing results doesn't read as a search that broke.
 			statusEl.setText(source.directNotice);
+
+			// A source that can go and read the identifier says what's at the end of it, under that
+			// notice — the cover, the title and the publisher, so a pasted URL is recognizable as the
+			// show the user meant before they add it. One that can't shows the notice alone, as before.
+			if (!source.preview) return;
+			if (state.status === 'searching') {
+				appendLine('Reading the feed…');
+				return;
+			}
+			if (state.status === 'error') {
+				// On a span rather than the whole status: the first line is a neutral notice, and the
+				// class is a bare colour rule, so it reads the same either way.
+				appendLine(state.error, 'downlink-feed-search-error');
+				return;
+			}
+			// Only rows that answer *this* identifier. Typing leaves the previous term's results in
+			// place on purpose — they beat flashing the list empty between keystrokes — but under a
+			// notice naming the URL just pasted, a directory's leftover rows would read as what's at
+			// the end of it. The debounce fills the gap a moment later.
+			if (state.resultsTerm === state.term.trim()) renderRows(state.results, false);
 			return;
 		}
 
@@ -405,28 +492,7 @@ export function renderFeedSearch(
 		statusEl.setText(`${count} result${count === 1 ? '' : 's'} — select one to add.`);
 		appendNotice();
 
-		// Built once for the whole list rather than per row: clicking one row's artwork opens every
-		// result's, so the viewer's arrow keys walk the results the way the eye does. Each image is a
-		// different show, which is why the titlebar carries the title rather than the level's name —
-		// the opposite of the Preview panel, where every level is one thing at a different scale.
-		const images: LightboxImage[] = [];
-		const imageIndexes = new Map<string, number>();
-		for (const result of state.results) {
-			const artwork = result.artwork;
-			if (!artwork) continue;
-			imageIndexes.set(result.feedUrl, images.length);
-			images.push({
-				url: artwork.largeUrl ?? artwork.url,
-				label: result.title,
-				alt: `${artwork.label}: ${result.title}`,
-				bannerUrl: artwork.bannerUrl,
-				caption: result.caption,
-			});
-		}
-
-		for (const result of state.results) {
-			renderResult(plugin, listEl, state, result, images, imageIndexes.get(result.feedUrl) ?? 0, paint);
-		}
+		renderRows(state.results, true);
 	};
 
 	// Repainting and telling the caller are one step, so there's no way for what's on screen to change
@@ -452,7 +518,7 @@ export function renderFeedSearch(
 		paint();
 		// A submit source waits to be asked. Typing is not asking, and at 100 units a keystroke it
 		// had better not be.
-		if (source.trigger === 'debounce') scheduleSearch(SEARCH_DEBOUNCE_MS);
+		if (source.trigger === 'debounce') scheduleSearch(idleDelay(state.term, source));
 	});
 
 	// Emptying the field empties the search behind it, which is the same emptying the caller does once
@@ -484,14 +550,48 @@ export function renderFeedSearch(
 	// including from a background refresh landing while the user is still typing — re-arming there
 	// would spend a search the user never asked for, once per re-render, for as long as an unanswered
 	// term sat in the field.
-	if (source.trigger === 'debounce' && searchable(state.term, source) && state.resultsTerm !== state.term.trim()) {
-		scheduleSearch(SEARCH_DEBOUNCE_MS);
+	if (
+		source.trigger === 'debounce' &&
+		(searchable(state.term, source) || previewable(state.term, source)) &&
+		state.resultsTerm !== state.term.trim()
+	) {
+		scheduleSearch(idleDelay(state.term, source));
 	}
 }
 
 function searchable(term: string, source: FeedSearchSource): boolean {
 	const trimmed = term.trim();
-	return trimmed.length >= (source.minTermLength ?? MIN_TERM_LENGTH) && source.direct(trimmed) === undefined;
+	return (
+		source.search !== undefined &&
+		trimmed.length >= (source.minTermLength ?? MIN_TERM_LENGTH) &&
+		source.direct(trimmed) === undefined
+	);
+}
+
+/** Whether this term is one the source can show a row for without searching: an identifier it
+ *  recognizes, and a source that knows how to go and read it. */
+function previewable(term: string, source: FeedSearchSource): boolean {
+	return source.preview !== undefined && source.direct(term.trim()) !== undefined;
+}
+
+/**
+ * What this term needs — a preview of a pasted identifier, a search of a typed one, or nothing.
+ *
+ * Returned as the call to make rather than as a flag, so runSearch's guard and its await stay one
+ * decision and everything around them — the queryId stale guard, the status, the repaint — is
+ * written once for both.
+ */
+function resolver(term: string, source: FeedSearchSource): (() => Promise<FeedSearchResult[]>) | undefined {
+	const { preview, search } = source;
+	if (preview && previewable(term, source)) return async () => [await preview(term)];
+	if (search && searchable(term, source)) return () => search(term);
+	return undefined;
+}
+
+/** How long a term waits before it's acted on. A preview waits longer than a search — see
+ *  PREVIEW_DEBOUNCE_MS. */
+function idleDelay(term: string, source: FeedSearchSource): number {
+	return previewable(term, source) ? PREVIEW_DEBOUNCE_MS : SEARCH_DEBOUNCE_MS;
 }
 
 /**
@@ -509,7 +609,8 @@ function alreadyAnswered(state: FeedSearchState, source: FeedSearchSource): bool
 
 async function runSearch(state: FeedSearchState, source: FeedSearchSource): Promise<void> {
 	const term = state.term.trim();
-	if (!searchable(term, source)) {
+	const resolve = resolver(term, source);
+	if (!resolve) {
 		state.status = 'idle';
 		state.results = [];
 		state.resultsTerm = '';
@@ -525,7 +626,7 @@ async function runSearch(state: FeedSearchState, source: FeedSearchSource): Prom
 	state.paint?.();
 
 	try {
-		const results = await source.search(term);
+		const results = await resolve();
 		if (queryId !== state.queryId) return;
 		state.results = results;
 		state.resultsTerm = term;
@@ -557,6 +658,11 @@ async function runSearch(state: FeedSearchState, source: FeedSearchSource): Prom
  * handling to pay for it. A `disabled` button was also the wrong way to say "already in your vault":
  * it swallows pointer events across its whole subtree, so the artwork would be dead on exactly the
  * rows where a user is most likely to be checking they have the right show.
+ *
+ * A row that isn't `selectable` claims no button role at all — it's a previewed identifier, where
+ * `direct` has already answered and there is nothing to choose between. It keeps the subscribed
+ * test, which is exactly what a paste should be told, and it keeps its artwork live: someone
+ * checking a URL is a show they already follow is the case both of those serve.
  */
 function renderResult(
 	plugin: DownlinkPlugin,
@@ -566,21 +672,25 @@ function renderResult(
 	images: LightboxImage[],
 	imageIndex: number,
 	paint: () => void,
+	selectable = true,
 ): void {
 	const subscribed = plugin.feedRegistry.getByFeedUrl(result.feedUrl) !== undefined;
-	const selected = state.selectedFeedUrl === result.feedUrl;
+	const selected = selectable && state.selectedFeedUrl === result.feedUrl;
 
 	const row = listEl.createDiv({
 		cls: 'downlink-feed-result',
-		attr: {
-			role: 'button',
-			tabindex: '0',
-			'aria-pressed': String(selected),
-			...(subscribed ? { 'aria-disabled': 'true' } : {}),
-		},
+		attr: selectable
+			? {
+					role: 'button',
+					tabindex: '0',
+					'aria-pressed': String(selected),
+					...(subscribed ? { 'aria-disabled': 'true' } : {}),
+				}
+			: {},
 	});
 	row.toggleClass('is-selected', selected);
 	row.toggleClass('is-subscribed', subscribed);
+	row.toggleClass('is-preview', !selectable);
 
 	renderResultArtwork(plugin, row, result, images, imageIndex);
 
@@ -591,6 +701,8 @@ function renderResult(
 	const details = [...result.details];
 	if (subscribed) details.push('Already in your vault');
 	if (details.length > 0) info.createDiv({ cls: 'downlink-feed-result-meta', text: details.join(' · ') });
+
+	if (!selectable) return;
 
 	const select = (): void => {
 		if (subscribed) return;
