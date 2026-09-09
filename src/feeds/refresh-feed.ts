@@ -58,11 +58,45 @@ import {
 import { feedNetworkPath, networkName, syncPodcastNetworkNote } from './podcast-network';
 import { aliasedWikilink, wikilinkTo } from '../utils/wikilinks';
 import { ensureFolder, sanitizeFileName, uniqueNotePath } from '../utils/vault-paths';
+import { LIBRARY_WALK_VERSION, LibraryWalkResult, mergeUploads, walkChannelLibrary } from './youtube-library';
+import { ProgressNotice } from '../ui/progress-notice';
+import { PodcastLinkChoices, applyPodcastLink } from './podcast-playlist-link';
 
-export async function refreshFeed(plugin: DownlinkPlugin, feedId: string): Promise<void> {
+/**
+ * How many newly created notes between manifest checkpoints while saves are suspended.
+ *
+ * Bounds what a crash mid-pass costs, and that cost is worse than a lost record: a note created but
+ * never recorded isn't found by `sourceId` next time, so it's created again as `Title 2.md`.
+ */
+const MANIFEST_CHECKPOINT = 250;
+
+/** Items in one pass before progress is worth reporting — more than a feed's own window could hold. */
+const PROGRESS_MIN_ITEMS = 50;
+
+/** How often to redraw progress. Often enough to look live, rarely enough not to thrash the DOM. */
+const PROGRESS_EVERY = 25;
+
+export interface RefreshFeedOptions {
+	/**
+	 * Podcast links for this channel's podcast playlists, chosen before the feed's notes existed.
+	 *
+	 * Only the add-feed flow passes this: it asks while the playlists are known but the notes aren't
+	 * written yet, so the choice has to travel to the pass that writes them. Every other caller passes
+	 * nothing, which is what keeps the key something a refresh never touches on its own.
+	 */
+	podcastLinks?: PodcastLinkChoices;
+}
+
+export async function refreshFeed(
+	plugin: DownlinkPlugin,
+	feedId: string,
+	options: RefreshFeedOptions = {},
+): Promise<void> {
 	const feed = plugin.feedRegistry.get(feedId);
 	if (!feed) return;
 
+	// Draws nothing unless something asks it to, so an ordinary refresh is as silent as it ever was.
+	const progress = new ProgressNotice();
 	try {
 		const xml = await fetchFeedXml(feed.feedUrl);
 
@@ -91,6 +125,8 @@ export async function refreshFeed(plugin: DownlinkPlugin, feedId: string): Promi
 		let items: (PodcastEpisode | YouTubeVideo)[];
 		/** Set by the YouTube branch, run after the item loop — see the assignment for why. */
 		let playlistSync: (() => Promise<void>) | undefined;
+		/** What the YouTube branch's uploads-playlist walk did, if anything. Podcast feeds never walk. */
+		let library: LibraryWalkResult = { videos: [], walked: false, complete: false };
 		/**
 		 * The show's own <language>, hoisted out of the branch below because the item loop needs it.
 		 *
@@ -110,13 +146,18 @@ export async function refreshFeed(plugin: DownlinkPlugin, feedId: string): Promi
 			const networkNote = await syncPodcastNetworkNote(plugin, feedNetworkPath(feed));
 			await updateChannelNote(plugin, feed, parsed.podcast, networkNote, countEpisodes(parsed.episodes));
 		} else {
-			// The Atom feed is only the polling signal here — it's what cheaply answers "are there
-			// new videos?" (and it's the sole source of the per-video entries). Everything written
-			// to the channel note comes from the Data API, which is why a key is mandatory: see
-			// CLAUDE.md and src/feeds/youtube-api.ts.
+			// Three sources, and each answers something the others can't. The Atom feed is the cheap
+			// **polling signal** — it's what answers "are there new videos?" for nothing, and it carries
+			// the entries for the ~15 it holds. The Data API is the **metadata source**: everything
+			// written to the channel note comes from channels.list, which is why a key is mandatory. And
+			// the channel's uploads playlist is the **library** — walked once per feed, because a fixed
+			// 15-entry window puts a channel's back catalogue out of reach at any price. See
+			// src/feeds/youtube-library.ts and src/feeds/youtube-api.ts.
 			const apiKey = requireYouTubeApiKey(plugin.app, plugin.settings.youtubeApiKeySecretId);
 			const parsed = parseYouTubeFeed(xml);
-			items = await withVideoDetails(plugin, apiKey, parsed.videos, entryBySourceId);
+			// The channel first, ahead of the videos: the uploads playlist id rides on this call, a
+			// channel note carrying current counts is worth having on screen before a pass that can run
+			// for minutes, and a channel that can't be found now fails before any video detail is paid for.
 			const channel = await fetchYouTubeChannelMetadata(apiKey, parsed.channel);
 			await updateYouTubeChannelNote(plugin, feed, channel);
 			// Downlink's own bookkeeping, not the user's content, so it tracks the rename: the
@@ -124,9 +165,27 @@ export async function refreshFeed(plugin: DownlinkPlugin, feedId: string): Promi
 			// channel note's filename and its folder are deliberately left alone — those are the
 			// user's to organize, and renaming files under them isn't Downlink's call.
 			feed.title = channel.title;
+			library = await walkChannelLibrary(feed, apiKey, channel, entryBySourceId, progress);
+			// withVideoDetails after the merge, so the back catalogue gets its durations, categories and
+			// descriptions in the same batched videos.list pass the window's new videos get.
+			items = await withVideoDetails(
+				plugin,
+				apiKey,
+				mergeUploads(parsed.videos, library.videos, entryBySourceId),
+				entryBySourceId,
+			);
 			// Deferred until after the item loop below, so newly created video notes exist to be
-			// linked — see the playlistSync call after it.
-			playlistSync = () => syncPlaylists(plugin, feed, channel.channelId, apiKey);
+			// linked — see the playlistSync call after it. The walk is what forces membership: see
+			// syncPlaylists.
+			playlistSync = () =>
+				syncPlaylists(
+					plugin,
+					feed,
+					channel.channelId,
+					apiKey,
+					library.walked && library.complete,
+					options.podcastLinks,
+				);
 		}
 
 		// Every item gets its frontmatter re-synced on every refresh (a corrected <link>, an
@@ -134,19 +193,36 @@ export async function refreshFeed(plugin: DownlinkPlugin, feedId: string): Promi
 		// body written. An existing note's body is never touched again after creation; see
 		// CLAUDE.md's Note Content Safety section for why.
 		let newItemCount = 0;
-		for (const item of items) {
-			const sourceId = isEpisode ? (item as PodcastEpisode).guid : (item as YouTubeVideo).videoId;
-			const existingEntry = entryBySourceId.get(sourceId);
-			if (existingEntry) {
-				await updateItemNoteFrontmatter(plugin, feed, existingEntry, item, isEpisode, channelLanguage);
-			} else {
-				await createItemNote(plugin, feed, item, channelLanguage);
-				newItemCount++;
+		// Every note created here costs two full data.json writes on its own — one registering it, one
+		// seeding its hashes — and each serializes the whole manifest alongside everything else in that
+		// file. That's quadratic in the notes being created, which a 15-item window hides and a back
+		// catalogue does not. Suspending collapses the pass into one write, with checkpoints so a crash
+		// can't cost more than a bounded number of notes' tracking. See DownlinkManifestStore.
+		plugin.manifestStore.suspendSaves();
+		try {
+			for (const item of items) {
+				const sourceId = isEpisode ? (item as PodcastEpisode).guid : (item as YouTubeVideo).videoId;
+				const existingEntry = entryBySourceId.get(sourceId);
+				if (existingEntry) {
+					await updateItemNoteFrontmatter(plugin, feed, existingEntry, item, isEpisode, channelLanguage);
+				} else {
+					await createItemNote(plugin, feed, item, channelLanguage);
+					newItemCount++;
+					if (newItemCount % MANIFEST_CHECKPOINT === 0) await plugin.manifestStore.checkpoint();
+				}
+				// Only where there's more to report than an ordinary refresh would have: a feed inside its
+				// own window finishes in seconds and needs no progress at all.
+				if (items.length > PROGRESS_MIN_ITEMS && newItemCount > 0 && newItemCount % PROGRESS_EVERY === 0) {
+					progress.update(`Downlink: adding ${feed.title} — ${newItemCount} of ${items.length} items…`);
+				}
 			}
+		} finally {
+			// One write for everything the loop recorded — the notes it registered, and every
+			// description-drift change it made to an existing entry's manifest record. In a `finally` so a
+			// throw mid-loop still persists what was created, rather than leaving those notes untracked
+			// and duplicated on the next refresh.
+			await plugin.manifestStore.resumeSaves();
 		}
-
-		// One write for every description-drift change the loop recorded on manifest entries.
-		await plugin.manifestStore.save();
 
 		// After the loop: playlist notes link to video notes, and the ones created this cycle only
 		// exist as of now.
@@ -154,6 +230,12 @@ export async function refreshFeed(plugin: DownlinkPlugin, feedId: string): Promi
 
 		feed.lastRefreshedAt = new Date().toISOString();
 		feed.lastRefreshError = undefined;
+		// Only a walk that reached the end of the playlist counts as having read the library. A run cut
+		// short by an exhausted quota leaves this unset so the next refresh resumes — which is nearly
+		// free, since every note it already created is dropped before the item loop sees it. After the
+		// loop, so a loop that threw never records a library it didn't finish ingesting. Persisted by
+		// the update below rather than by a write of its own.
+		if (library.walked && library.complete) feed.libraryWalkVersion = LIBRARY_WALK_VERSION;
 		await plugin.feedRegistry.update(feed);
 
 		if (newItemCount > 0) {
@@ -161,11 +243,17 @@ export async function refreshFeed(plugin: DownlinkPlugin, feedId: string): Promi
 				feedId: feed.feedId,
 				feedTitle: feed.title,
 				type: 'items-added',
-				message: `Added ${newItemCount} new item${newItemCount === 1 ? '' : 's'}`,
+				// The back catalogue arrives once, and saying so is what distinguishes a one-off of two
+				// thousand notes from a feed that has suddenly gone haywire.
+				message: library.walked
+					? `Ingested the back catalogue — added ${newItemCount} new item${newItemCount === 1 ? '' : 's'}`
+					: `Added ${newItemCount} new item${newItemCount === 1 ? '' : 's'}`,
 			});
 		}
 
-		new Notice(`Downlink: "${feed.title}" refreshed — added ${newItemCount} new item(s).`);
+		// An interrupted walk says so, rather than reading as a channel that only had 15 videos.
+		const incomplete = library.walked && !library.complete ? ' Some of its library is still to come.' : '';
+		new Notice(`Downlink: "${feed.title}" refreshed — added ${newItemCount} new item(s).${incomplete}`);
 	} catch (error) {
 		feed.lastRefreshError = error instanceof Error ? error.message : String(error);
 		await plugin.feedRegistry.update(feed);
@@ -176,6 +264,9 @@ export async function refreshFeed(plugin: DownlinkPlugin, feedId: string): Promi
 			message: feed.lastRefreshError,
 		});
 		new Notice(`Downlink: failed to refresh "${feed.title}" — ${feed.lastRefreshError}`);
+	} finally {
+		// A progress notice has no duration of its own, so nothing else will ever take it down.
+		progress.done();
 	}
 }
 
@@ -356,12 +447,17 @@ async function withVideoDetails(
 	return videos.map((video) => {
 		const detail = details.get(video.videoId);
 		if (!detail) return video;
+		// `??`, so the Atom feed's description wins for a video inside the window and an already-tracked
+		// note never re-hashes its body against a second source. A walked video has no feed entry, so
+		// this is where its description comes from — see YouTubeVideoDetails.description.
+		const description = video.description ?? detail.description;
 		// Stamped here rather than after the write: the frontmatter pass below is what consumes these
 		// values, and it runs unconditionally for every item the loop touches. The caller persists.
 		const entry = entryBySourceId.get(video.videoId);
 		if (entry) entry.detailsVersion = VIDEO_DETAILS_VERSION;
 		return {
 			...video,
+			description,
 			durationSeconds: detail.durationSeconds,
 			keywords: detail.keywords,
 			category: detail.categoryId ? categories.get(detail.categoryId) : undefined,
@@ -404,6 +500,13 @@ async function syncPlaylists(
 	feed: DownlinkFeed,
 	channelId: string,
 	apiKey: string,
+	forceMembership = false,
+	/**
+	 * Podcast links the user just chose, applied as each playlist note is written — see
+	 * src/feeds/podcast-playlist-link.ts. Only ever supplied by the add-feed flow, where the notes don't
+	 * exist yet; an ordinary refresh passes nothing and never touches the key.
+	 */
+	podcastLinks?: PodcastLinkChoices,
 ): Promise<void> {
 	try {
 		const playlists = await fetchChannelPlaylists(apiKey, channelId);
@@ -458,8 +561,15 @@ async function syncPlaylists(
 			// every refresh would be one call per 50 entries, per playlist, forever. An equal count
 			// isn't proof nothing moved (one added and one removed cancels out), but it's the only
 			// signal the API offers short of paying that cost every cycle.
+			//
+			// It watches the *playlist* side and is blind to the vault's, though, and the library walk
+			// changes the vault side wholesale without moving any playlist's count. So the refresh that
+			// completes a walk forces one re-enumeration: without it a dormant playlist would keep the
+			// fifteen links it had before the back catalogue landed — forever, with `item-count` sitting
+			// beside them reporting a gap that has actually closed. That matters most for a playlist
+			// marked as a podcast, whose episodes are only reachable through this list and its backlinks.
 			const previousCount = plugin.app.metadataCache.getFileCache(file)?.frontmatter?.['item-count'] as unknown;
-			const membershipChanged = previousCount !== playlist.itemCount;
+			const membershipChanged = forceMembership || previousCount !== playlist.itemCount;
 
 			const videoLinks = membershipChanged
 				? (await fetchPlaylistVideoIds(apiKey, playlist.playlistId))
@@ -487,6 +597,10 @@ async function syncPlaylists(
 
 				const channelLink = channelNoteLink(plugin, feed, file.path);
 				if (channelLink) fm.channel = channelLink;
+				// Only where the user made a choice about this playlist. Absent from the map means leave the
+				// key exactly as the note has it — which is what makes the note the record.
+				const linkedPodcast = podcastLinks?.get(playlist.playlistId);
+				if (linkedPodcast !== undefined) applyPodcastLink(plugin, fm, file.path, linkedPodcast);
 				// Only rewritten when the count moved — otherwise the previous list stands, rather than
 				// being cleared by a refresh that deliberately didn't look it up.
 				if (videoLinks) fm.videos = videoLinks;
@@ -1095,7 +1209,11 @@ function applyItemFrontmatter(
 			delete fm['published-at'];
 		}
 		if (video.thumbnailUrl) fm['thumbnail-url'] = video.thumbnailUrl;
-		fm['is-short'] = video.isShort;
+		// Write-if-present, not set-or-delete: a back-catalogue video whose shorts lookup didn't answer
+		// carries no key rather than a `false` claiming it isn't one. Nothing deletes a key off a note
+		// that has a real value, because a walked video is only ever in `items` on the pass that
+		// creates it — the Atom window can never re-reach it.
+		if (video.isShort !== undefined) fm['is-short'] = video.isShort;
 		// Write-if-present, not set-or-delete: a refresh only carries details for videos that didn't
 		// already have them (see withVideoDetails), so clearing on absence would wipe the values off
 		// every note it had already collected.

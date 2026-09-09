@@ -217,6 +217,21 @@ export interface YouTubeChannelMetadata {
 	createdAt?: string;
 	// Everything below comes from the YouTube Data API (channels.list), not the Atom feed — the
 	// public feed exposes none of it. See src/feeds/youtube-api.ts.
+	/**
+	 * The channel's uploads playlist ("UU…"), from `contentDetails.relatedPlaylists.uploads`.
+	 *
+	 * **Never written to a note.** It's an address, not a fact about the channel — what it's for is
+	 * reaching the back catalogue the Atom feed's 15-entry window can't, once per feed. See
+	 * src/feeds/youtube-library.ts.
+	 *
+	 * **Asked for, never derived.** `contentDetails` rides free on the channels.list call
+	 * fetchYouTubeChannelMetadata already makes, so inventing this from the channel id would be
+	 * guessing at an answer the API has already given — the `/c/` vs `/user/` mistake in
+	 * resolve-youtube-feed-url.ts with none of that case's excuse. (The shorts playlist genuinely has
+	 * no endpoint that returns it, which is why `fetchShortVideoIds` is the one place that derives an
+	 * id, and why it has to degrade to an absent answer.)
+	 */
+	uploadsPlaylistId?: string;
 	/** The channel's handle including the leading "@", e.g. "@YouTubeCreators". */
 	handle?: string;
 	description?: string;
@@ -241,8 +256,23 @@ export interface YouTubeVideo {
 	videoId: string;
 	title: string;
 	videoUrl?: string;
-	/** Derived from the video URL path (/shorts/ vs /watch); YouTube's feed has no explicit short-form tag. */
-	isShort: boolean;
+	/**
+	 * Whether this is a Short. The Data API publishes no field for it on any resource or part, so it
+	 * comes from one of two places: the Atom feed's URL path (`/shorts/` vs `/watch`) for a video
+	 * inside the feed's window, and the channel's derived shorts playlist for the back catalogue, which
+	 * has no such URL — see `fetchShortVideoIds`.
+	 *
+	 * **Undefined when neither could answer, and no `is-short` key is written.** That's the
+	 * `is-podcast` rule one level down: "not a short" and "YouTube didn't say" are different facts, and
+	 * since the shorts playlist is a derived id that can stop resolving, a `false` here would quietly
+	 * turn a lookup failure into a claim about every video in the channel.
+	 */
+	isShort?: boolean;
+	/**
+	 * The video's description. From the Atom feed for a video in its window; from videos.list for a
+	 * back-catalogue video walked out of the uploads playlist, which has no feed entry — see
+	 * YouTubeVideoDetails.description for why not the playlist row's own copy.
+	 */
 	description?: string;
 	thumbnailUrl?: string;
 	publishedAt?: string;
@@ -522,6 +552,27 @@ export interface DownlinkFeed {
 	 * a transcript is the only tracked section that costs a fetch of its own per episode.
 	 */
 	embedTranscripts?: boolean;
+	/**
+	 * Which generation of the uploads-playlist walk has read this channel's whole library — see
+	 * LIBRARY_WALK_VERSION in src/feeds/youtube-library.ts. YouTube feeds only.
+	 *
+	 * **Absent means the back catalogue hasn't been read yet**, which is the state every feed
+	 * registered before this existed is in: they backfill on their next refresh. Written only after a
+	 * walk that actually reached the end of the playlist, so a run cut short by an exhausted quota
+	 * leaves it unset and the next refresh picks up where it left off.
+	 *
+	 * A **version** rather than a boolean, for the reason DownlinkManifestEntry.detailsVersion is one:
+	 * without it, a channel read by an older build could never be asked to read its library again — and
+	 * there are real reasons to ask, since a walk can miss videos that were private at the time or past
+	 * the page ceiling.
+	 *
+	 * **Bumping that constant re-walks every YouTube feed in every vault on its next refresh.** That's
+	 * cheap rather than free: ceil(N/50) units per channel, and no new notes at all unless the walk
+	 * turns up videos the vault hasn't got, because every already-tracked video is dropped before the
+	 * item loop sees it. Which is also its limit — a re-walk **adds**, it does not re-enrich, so it
+	 * cannot fix a value on a note that already exists. Same warning the chapters columns carry.
+	 */
+	libraryWalkVersion?: number;
 }
 
 /** Keyed by feedId. */

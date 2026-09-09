@@ -17,6 +17,16 @@ export interface ManifestReconcileResult {
 export class DownlinkManifestStore {
 	private readonly manifest: DownlinkManifest;
 	private readonly pathIndex = new Map<string, string>();
+	/**
+	 * How many suspendSaves calls are in flight.
+	 *
+	 * A depth counter rather than a flag because `refreshFeed` is reachable from three places with no
+	 * guard between them — the scheduler (refresh-scheduler.ts), a feed row's own refresh button and
+	 * the feed settings modal — so two passes can overlap. A boolean would let the inner one's resume
+	 * write out on the outer one's behalf and un-suspend a loop that is still running.
+	 */
+	private suspendDepth = 0;
+	private dirtyWhileSuspended = false;
 
 	constructor(
 		manifest: DownlinkManifest,
@@ -56,7 +66,7 @@ export class DownlinkManifestStore {
 		if (!entry) return;
 		delete this.manifest[downlinkId];
 		this.pathIndex.delete(entry.path);
-		await this.onChange();
+		await this.touch();
 	}
 
 	/**
@@ -64,16 +74,83 @@ export class DownlinkManifestStore {
 	 * references into the manifest rather than copies.
 	 *
 	 * Exists so a caller mutating many entries in one pass (description drift across a whole feed's
-	 * items, say) writes data.json once at the end instead of once per entry.
+	 * items, say) writes data.json once at the end instead of once per entry. `suspendSaves` below is
+	 * the same idea taken one step further, for the case that made it necessary.
 	 */
 	async save(): Promise<void> {
+		await this.touch();
+	}
+
+	/**
+	 * Holds every write back until `resumeSaves`, collapsing a whole pass into one.
+	 *
+	 * `save()` above exists because mutating many entries shouldn't cost many writes. This exists
+	 * because *creating* many notes does: each one costs two full writes — one from
+	 * `assignDownlinkId`'s `register`, one from the seeding `save()` that follows it in
+	 * `createItemNote` — and every write serializes the settings, the whole manifest, the feed
+	 * registry, the activity log and the API health record together. So the cost is quadratic in the
+	 * notes being created, and a channel's back catalogue is a few thousand of them in one pass: 2,000
+	 * videos is 4,000 serializations of a manifest on its way to 2,000 entries, with a synced vault
+	 * replicating a megabyte-plus file every time. It bounds the ordinary 15-item refresh too, from 30
+	 * writes to one.
+	 *
+	 * **Always paired with `resumeSaves` in a `finally`.** A throw between the two would leave the
+	 * store never writing again for the rest of the session, which loses everything the pass recorded.
+	 */
+	suspendSaves(): void {
+		this.suspendDepth++;
+	}
+
+	/** Ends one suspension and writes, if anything asked to be written while it was held. */
+	async resumeSaves(): Promise<void> {
+		if (this.suspendDepth > 0) this.suspendDepth--;
+		if (this.suspendDepth > 0 || !this.dirtyWhileSuspended) return;
+		this.dirtyWhileSuspended = false;
+		try {
+			await this.onChange();
+		} catch (error) {
+			// Logged rather than raised: this runs from a `finally`, so throwing here would replace the
+			// error the caller was already handling — a refresh failure the user needs to see — with a
+			// less useful one.
+			console.error('[Downlink] Failed to persist the manifest after a suspended pass.', error);
+		}
+	}
+
+	/**
+	 * Writes now without ending the suspension, so a long pass isn't one all-or-nothing write.
+	 *
+	 * What a crash mid-pass costs is worse than a lost record: a note that was created but never
+	 * recorded isn't found by `sourceId` on the next refresh, so it gets created a *second* time as
+	 * `Title 2.md` — the same duplication `handleFolderRename` exists to prevent. Probing the vault for
+	 * the path instead is deliberately not the answer; a refresh decides a note exists by `sourceId`
+	 * off the manifest and never by re-deriving its path, and this is not the place to break that.
+	 */
+	async checkpoint(): Promise<void> {
+		if (this.suspendDepth === 0 || !this.dirtyWhileSuspended) return;
+		this.dirtyWhileSuspended = false;
+		try {
+			await this.onChange();
+		} catch (error) {
+			// Put the flag back: the pass is still running, and a checkpoint that failed must not convince
+			// the resume at the end that there was nothing left to write.
+			this.dirtyWhileSuspended = true;
+			throw error;
+		}
+	}
+
+	/** Every write goes through here, so suspension is total and can't be bypassed by a new caller. */
+	private async touch(): Promise<void> {
+		if (this.suspendDepth > 0) {
+			this.dirtyWhileSuspended = true;
+			return;
+		}
 		await this.onChange();
 	}
 
 	async register(entry: DownlinkManifestEntry): Promise<void> {
 		this.manifest[entry.downlinkId] = entry;
 		this.pathIndex.set(entry.path, entry.downlinkId);
-		await this.onChange();
+		await this.touch();
 	}
 
 	/** Call from a `vault.on('rename', ...)` handler to keep the manifest in sync live. */
@@ -87,7 +164,7 @@ export class DownlinkManifestStore {
 		entry.path = newPath;
 		this.pathIndex.delete(oldPath);
 		this.pathIndex.set(newPath, downlinkId);
-		await this.onChange();
+		await this.touch();
 	}
 
 	/**
@@ -115,7 +192,7 @@ export class DownlinkManifestStore {
 			moved++;
 		}
 
-		if (moved > 0) await this.onChange();
+		if (moved > 0) await this.touch();
 	}
 
 	/**
@@ -141,7 +218,7 @@ export class DownlinkManifestStore {
 			}
 		}
 
-		if (repaired.length > 0) await this.onChange();
+		if (repaired.length > 0) await this.touch();
 		return { repaired, missing };
 	}
 

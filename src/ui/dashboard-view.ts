@@ -21,6 +21,7 @@ import {
 	subfolderChoice,
 } from './subfolder-picker';
 import { promptSeasonlessStructure } from './seasonless-feed-modal';
+import { promptPodcastLinks } from './link-podcast-modal';
 import {
 	FeedSearchState,
 	clearFeedSearchResults,
@@ -684,6 +685,9 @@ export class DownlinkDashboardView extends ItemView {
 				// Only reachable for a podcast filed by season whose feed publishes none; addFeed asks
 				// before it creates anything, so cancelling here leaves nothing behind.
 				resolveSeasonlessStructure: (title) => promptSeasonlessStructure(this.app, title),
+				// Only reachable for a YouTube channel that marks a playlist as a podcast in Studio, which
+				// most don't — and skipping it links nothing rather than cancelling the add.
+				resolvePodcastLinks: (title, rows) => promptPodcastLinks(this.app, this.plugin, title, rows),
 			});
 			// Emptied so the form is ready for the next feed rather than still showing the term that
 			// found the one just added. The plain box's value is that same term, so this clears it too.

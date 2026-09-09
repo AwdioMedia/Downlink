@@ -10,6 +10,7 @@
 import { Notice } from 'obsidian';
 import DownlinkPlugin from '../main';
 import { DownlinkFeed } from '../types';
+import { needsLibraryWalk } from './youtube-library';
 import { refreshFeed } from './refresh-feed';
 
 export const REFRESH_INTERVAL_OPTIONS: { value: number; label: string }[] = [
@@ -77,12 +78,27 @@ async function refreshEach(plugin: DownlinkPlugin, feeds: DownlinkFeed[]): Promi
 	if (refreshInFlight) return;
 	refreshInFlight = true;
 	try {
+		announceLibraryWalks(feeds);
 		for (const feed of feeds) {
 			await refreshFeed(plugin, feed.feedId);
 		}
 	} finally {
 		refreshInFlight = false;
 	}
+}
+
+/**
+ * Says once, up front, that several channels are about to have their back catalogues read.
+ *
+ * Each one reports its own progress as it goes, but on the first pass after a vault gains this
+ * feature that's a run of unexplained minutes with no way to see the shape of it. One line makes it
+ * finite and obviously one-time. Only for more than one feed — a single channel's own progress notice
+ * already says what's happening, and naming it twice reads as a stutter.
+ */
+function announceLibraryWalks(feeds: DownlinkFeed[]): void {
+	const pending = feeds.filter(needsLibraryWalk).length;
+	if (pending < 2) return;
+	new Notice(`Downlink: reading the back catalogue for ${pending} channels — this runs once.`);
 }
 
 /** Called on layout-ready (covers "Obsidian just opened") and on a recurring timer. Feeds that

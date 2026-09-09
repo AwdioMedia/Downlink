@@ -4,6 +4,7 @@ import { addFeed } from '../feeds/add-feed';
 import { createNetworkPickerState, networkChoice, networkChoiceError, renderNetworkPicker } from './network-picker';
 import { createSubfolderPickerState, renderSubfolderPicker, subfolderChoice } from './subfolder-picker';
 import { promptSeasonlessStructure } from './seasonless-feed-modal';
+import { promptPodcastLinks } from './link-podcast-modal';
 import {
 	FeedSearchState,
 	clearFeedSearch,
@@ -278,6 +279,9 @@ export class AddFeedModal extends Modal {
 				// This modal has already closed by now, which is fine: the re-choice opens as a dialog of
 				// its own rather than as part of this one.
 				resolveSeasonlessStructure: (title) => promptSeasonlessStructure(this.app, title),
+				// Only reachable for a YouTube channel that marks a playlist as a podcast in Studio, which
+				// most don't — and skipping it links nothing rather than cancelling the add.
+				resolvePodcastLinks: (title, rows) => promptPodcastLinks(this.app, this.plugin, title, rows),
 			});
 		} catch (error) {
 			new Notice(`Downlink: failed to add feed — ${error instanceof Error ? error.message : String(error)}`);

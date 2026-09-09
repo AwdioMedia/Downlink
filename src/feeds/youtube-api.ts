@@ -12,7 +12,7 @@
 
 import { App, requestUrl } from 'obsidian';
 import { downlinkUserAgent } from './user-agent';
-import { YouTubeChannelMetadata } from '../types';
+import { YouTubeChannelMetadata, YouTubeVideo } from '../types';
 import { YouTubeApiErrorKind } from './youtube-api-health';
 import { parsePubDate } from './xpath-utils';
 
@@ -102,6 +102,13 @@ interface ApiChannelItem {
 			bannerExternalUrl?: string;
 		};
 	};
+	contentDetails?: {
+		relatedPlaylists?: {
+			/** The channel's uploads playlist ("UU…") — every video it has published, which the Atom
+			 *  feed's 15-entry window can never reach. See fetchUploadsPlaylistVideos. */
+			uploads?: string;
+		};
+	};
 }
 
 /** Shape of the subset of search.list we read. Unlike every other endpoint here, the id is an
@@ -122,6 +129,9 @@ interface ApiVideoItem {
 		tags?: string[];
 		/** Numeric ID; resolved to a name via videoCategories.list — see fetchVideoCategories. */
 		categoryId?: string;
+		/** The video's full description. Read for the back catalogue only — a walked video has no Atom
+		 *  entry to take one from. See YouTubeVideoDetails.description. */
+		description?: string;
 	};
 	contentDetails?: {
 		/** ISO 8601 duration, e.g. "PT4M13S". */
@@ -168,10 +178,37 @@ interface ApiPlaylistItem {
 	};
 }
 
-/** Shape of the subset of playlistItems.list we read. */
+/** Shape of the subset of playlistItems.list we read for membership — ids and nothing else. */
 interface ApiPlaylistEntry {
 	contentDetails?: {
 		videoId?: string;
+	};
+}
+
+/**
+ * Shape of the subset of playlistItems.list we read when walking a channel's *uploads* playlist,
+ * where each entry has to stand in for an Atom `<entry>` rather than merely name a video.
+ *
+ * Deliberately no `description`: that comes from videos.list, which withVideoDetails already calls
+ * for every walked video, and whose copy is known to be the full text.
+ */
+interface ApiUploadsItem {
+	snippet?: {
+		title?: string;
+		thumbnails?: Record<string, { url?: string } | undefined>;
+	};
+	contentDetails?: {
+		videoId?: string;
+		/** When the *video* was published. Not `snippet.publishedAt`, which is when it was added to
+		 *  the playlist — for an uploads playlist those usually agree, and nothing guarantees it.
+		 *  Absent for an entry the key can't see, which is half of the placeholder filter. */
+		videoPublishedAt?: string;
+	};
+	status?: {
+		/** "private" for an upload that has been taken private since. YouTube still lists it, as a
+		 *  placeholder titled "Private video" — in the *caller's* locale, which is why the filter
+		 *  tests this rather than the title. */
+		privacyStatus?: string;
 	};
 }
 
@@ -193,6 +230,16 @@ export interface YouTubeVideoDetails {
 	 */
 	keywords?: string[];
 	categoryId?: string;
+	/**
+	 * The video's full description.
+	 *
+	 * Only the back catalogue needs it: a video inside the Atom feed's window already carries its
+	 * description from the feed, and that one wins so an already-tracked note's body never re-hashes.
+	 * A walked video has no Atom entry at all, and this is the one source whose copy is known to be
+	 * the whole text — hence videos.list rather than the uploads playlist row, on a call
+	 * withVideoDetails was making for that video anyway.
+	 */
+	description?: string;
 	/** Whether the video has any caption track. The track contents need OAuth, so this is as far as
 	 *  an API key alone reaches. */
 	hasCaptions?: boolean;
@@ -272,8 +319,14 @@ export async function fetchYouTubeChannelMetadata(
 	}
 
 	// Parts are free — quota is charged per call (1 unit), not per part — so ask for everything
-	// the channel note writes in this one request.
-	const [item] = await listChannels(apiKey, ['snippet', 'statistics', 'brandingSettings'], { id: base.channelId });
+	// the channel note writes in this one request. `contentDetails` rides along for the uploads
+	// playlist id, which reaches no note: it's the address of the channel's whole library, and the
+	// only reason the back catalogue is reachable at all. See fetchUploadsPlaylistVideos.
+	const [item] = await listChannels(
+		apiKey,
+		['snippet', 'statistics', 'brandingSettings', 'contentDetails'],
+		{ id: base.channelId },
+	);
 	if (!item) {
 		throw new YouTubeApiError(`YouTube has no channel with the ID "${base.channelId}".`);
 	}
@@ -284,6 +337,8 @@ export async function fetchYouTubeChannelMetadata(
 	return {
 		...base,
 		channelId: item.id ?? base.channelId,
+		// Asked for, never derived — see the field's own note in types.ts.
+		uploadsPlaylistId: item.contentDetails?.relatedPlaylists?.uploads,
 		title: snippet?.title ?? base.title,
 		handle: snippet?.customUrl,
 		description: snippet?.description,
@@ -337,6 +392,7 @@ export async function fetchYouTubeVideoDetails(
 				durationSeconds: parseIsoDuration(contentDetails?.duration),
 				keywords: snippet?.tags && snippet.tags.length > 0 ? snippet.tags : undefined,
 				categoryId: snippet?.categoryId,
+				description: snippet?.description || undefined,
 				// The API sends this one as the string "true"/"false", unlike the real booleans in status.
 				hasCaptions: contentDetails?.caption === undefined ? undefined : contentDetails.caption === 'true',
 				// Recorded only when it's noteworthy: "rectangular" on every ordinary video would be a
@@ -384,9 +440,12 @@ export async function fetchVideoCategories(apiKey: string): Promise<Map<string, 
  */
 export async function fetchChannelPlaylists(apiKey: string, channelId: string): Promise<YouTubePlaylist[]> {
 	// `status` rides along on a call already being made — quota is charged per call, not per part.
-	const items = await listAllPages<ApiPlaylistItem>(apiKey, 'playlists', ['snippet', 'contentDetails', 'status'], {
-		channelId,
-	});
+	const { items } = await listAllPages<ApiPlaylistItem>(
+		apiKey,
+		'playlists',
+		['snippet', 'contentDetails', 'status'],
+		{ channelId },
+	);
 
 	const playlists: YouTubePlaylist[] = [];
 	for (const item of items) {
@@ -419,9 +478,150 @@ function parsePodcastStatus(podcastStatus: string | undefined): boolean | undefi
 	return undefined;
 }
 
+/** What a walk of a channel's uploads playlist found, and whether it got to the end of it. */
+export interface YouTubeUploadsWalk {
+	/** One per accessible entry, in playlist order — which for an uploads playlist is newest first. */
+	videos: YouTubeVideo[];
+	end: PageWalkEnd;
+}
+
+/**
+ * Walks a channel's uploads playlist ("UU…"), returning a YouTubeVideo per accessible entry.
+ *
+ * This is the only way to reach a channel's back catalogue. The Atom feed carries a fixed window of
+ * ~15 entries, so everything older is unreachable through it at any price — see
+ * src/feeds/youtube-library.ts for the once-per-feed gate this sits behind.
+ *
+ * **Cost: 1 unit per page of 50 — ceil(N/50) for a channel of N uploads.** Forty units for a
+ * 2,000-video channel, once, against a default daily grant of 10,000. Parts are free, so snippet,
+ * contentDetails and status all ride on the call each page was going to make anyway.
+ *
+ * **The uploads playlist, never the channel's own playlists**, and that isn't a preference: a
+ * channel's playlists can hold other creators' videos, where the uploads playlist holds nothing but
+ * its own. `fetchChannelPlaylists` answers a different question and must not be used for this.
+ *
+ * **Nothing here throws.** A failed page ends the walk with what it has and an `end` of 'error',
+ * which is what the caller reads to decide the library still hasn't been read. Swallowing it hides
+ * nothing — listPage has already reported the failure to the health tile — and it means a quota
+ * ceiling reached part-way through leaves the notes it did create rather than losing the pass.
+ *
+ * `isShort` is left undefined here: a playlist row carries no `/shorts/` URL to read it off. See
+ * fetchShortVideoIds, which is what answers it for these videos.
+ */
+export async function fetchUploadsPlaylistVideos(
+	apiKey: string,
+	uploadsPlaylistId: string,
+	options: { onProgress?: (found: number) => void } = {},
+): Promise<YouTubeUploadsWalk> {
+	const { items, end } = await listAllPages<ApiUploadsItem>(
+		apiKey,
+		'playlistItems',
+		['snippet', 'contentDetails', 'status'],
+		{ playlistId: uploadsPlaylistId },
+		{ tolerateFailure: true, onPage: (_page, total) => options.onProgress?.(total) },
+	);
+
+	const videos: YouTubeVideo[] = [];
+	for (const item of items) {
+		const videoId = item.contentDetails?.videoId;
+		const title = item.snippet?.title;
+		const publishedAt = parsePubDate(item.contentDetails?.videoPublishedAt);
+		// An upload taken private, or deleted, is still listed as a placeholder. Both tests are
+		// structural because the placeholder's *title* is localized — matching "Private video" would
+		// ingest every one of them for a non-English user and none for an English one.
+		if (!videoId || !title || !publishedAt) continue;
+		if (item.status?.privacyStatus === 'private') continue;
+
+		videos.push({
+			videoId,
+			title,
+			// The watch form, which resolves for a Short as much as for a long-form upload. The
+			// consequence is cosmetic and worth knowing: a back-catalogue Short's `video-url` is the
+			// watch URL where an Atom-ingested one's is the /shorts/ URL. Both open the same video.
+			videoUrl: `https://www.youtube.com/watch?v=${videoId}`,
+			thumbnailUrl: pickThumbnail(item.snippet?.thumbnails),
+			publishedAt,
+		});
+	}
+
+	return { videos, end };
+}
+
+/**
+ * The video ids in a channel's shorts playlist, for **marking** videos the uploads walk has already
+ * collected — never as a catalogue of its own.
+ *
+ * The Data API publishes no shorts field on any resource or part, so there is nothing to ask. What
+ * exists is a set of per-channel playlists YouTube derives from the channel id — "UUSH…" for shorts,
+ * "UULF…" for long-form — and `relatedPlaylists` returns none of them, so this id is **derived**,
+ * against the rule that says ask rather than guess.
+ *
+ * Two things earn the exception, and both have to stay true:
+ *
+ * 1. **It can only ever add a marking.** The catalogue comes from "UU…", which is asked for. Walking
+ *    the sub-playlists *instead* could lose videos outright — "UULF" + "UUSH" is not verified to
+ *    equal "UU", and there is a "UULV" for live streams besides — so this is additive and nothing
+ *    else.
+ * 2. **It degrades to an absent answer, never a wrong one.** `undefined` means nothing was learned and
+ *    no `is-short` key is written; an **empty set** is the stronger claim that this channel has no
+ *    shorts, and is only returned once the derivation has been shown to still work. That's the
+ *    `is-podcast` rule one level down: "not a short" and "YouTube didn't say" are different facts, and
+ *    a value that quietly reads as "no" is worse than a missing one.
+ *
+ * Cost: 1 unit per page of 50 shorts — a handful for most channels, and for a channel with none, one
+ * unit for the 404 plus one for the check that the 404 meant what it looked like.
+ */
+export async function fetchShortVideoIds(apiKey: string, channelId: string): Promise<Set<string> | undefined> {
+	// "UCxxxx" -> "UUSHxxxx". A channel id that isn't in that form can't produce one.
+	if (!channelId.startsWith('UC')) return undefined;
+	const suffix = channelId.slice(2);
+
+	const { items, end } = await listAllPages<ApiPlaylistEntry>(
+		apiKey,
+		'playlistItems',
+		['contentDetails'],
+		{ playlistId: `UUSH${suffix}` },
+		{ tolerateFailure: true },
+	);
+
+	if (end !== 'error') {
+		const ids = new Set<string>();
+		for (const item of items) {
+			if (item.contentDetails?.videoId) ids.add(item.contentDetails.videoId);
+		}
+		return ids;
+	}
+
+	// The shorts playlist didn't answer, and that has two very different meanings: this channel has
+	// posted no shorts, so YouTube never made the playlist (the same way there is no "UULV…" for a
+	// channel that has never gone live), or the derivation has stopped working. Answering "no shorts"
+	// for the second would write a wrong value onto every video in the channel.
+	//
+	// One page of the long-form playlist tells them apart for a single unit: if "UULF…" resolves then
+	// the scheme still works for this channel, so the shorts playlist's absence is a real absence and
+	// an empty set is the true answer. If it doesn't, nothing here knows anything, and undefined leaves
+	// every video without an `is-short` key rather than with a made-up one.
+	return (await playlistResolves(apiKey, `UULF${suffix}`)) ? new Set() : undefined;
+}
+
+/** Whether a playlist id resolves at all, for one unit — a single page, of a single item, discarded.
+ *  Used only to tell a genuinely empty derived playlist from a derivation that has stopped working. */
+async function playlistResolves(apiKey: string, playlistId: string): Promise<boolean> {
+	try {
+		await listPage<ApiPlaylistEntry>(apiKey, 'playlistItems', ['contentDetails'], {
+			playlistId,
+			maxResults: '1',
+		});
+		return true;
+	} catch {
+		// Already reported to the health tile by listPage; here it's only an answer to "does this exist".
+		return false;
+	}
+}
+
 /** The video IDs in a playlist, in playlist order. Paginated at 50 per call, 1 unit each. */
 export async function fetchPlaylistVideoIds(apiKey: string, playlistId: string): Promise<string[]> {
-	const items = await listAllPages<ApiPlaylistEntry>(apiKey, 'playlistItems', ['contentDetails'], {
+	const { items } = await listAllPages<ApiPlaylistEntry>(apiKey, 'playlistItems', ['contentDetails'], {
 		playlistId,
 	});
 
@@ -549,28 +749,57 @@ function listChannels(
 }
 
 /**
+ * Why a paginated walk stopped.
+ *
+ * A union rather than a boolean because the three answers are acted on differently and none of them
+ * may be assumed: `end` is the whole list, `limit` is PAGE_LIMIT reached (so the tail is missing but
+ * asking again would only cut off in the same place), and `error` is a page that failed — the one
+ * state where the caller has not seen the list and must come back for it. The same reasoning
+ * `PodcastChapterSource` follows: every reader has to narrow it.
+ */
+export type PageWalkEnd = 'end' | 'limit' | 'error';
+
+/**
  * Walks every page of a paginated list endpoint. Pages are capped at 50 items, and PAGE_LIMIT stops
  * a runaway loop from spending the whole daily quota if a nextPageToken ever fails to terminate —
  * 200 pages is 10,000 playlist entries, far past anything a real channel publishes.
+ *
+ * `tolerateFailure` decides whether a failed page throws or ends the walk with what it has. It is
+ * **off** by default, and every caller enumerating a playlist's membership leaves it off: a
+ * half-enumerated playlist would silently under-report a note's `videos` list, where a throw leaves
+ * the list that's already there standing. It is on only where a partial answer is additive.
  */
 async function listAllPages<T>(
 	apiKey: string,
 	resource: string,
 	parts: string[],
 	selector: Record<string, string>,
-): Promise<T[]> {
+	options: { onPage?: (items: T[], total: number) => void; tolerateFailure?: boolean } = {},
+): Promise<{ items: T[]; end: PageWalkEnd }> {
 	const all: T[] = [];
 	let pageToken: string | undefined;
 
 	for (let page = 0; page < PAGE_LIMIT; page++) {
 		const params = { ...selector, maxResults: String(VIDEO_BATCH_SIZE), ...(pageToken ? { pageToken } : {}) };
-		const { items, nextPageToken } = await listPage<T>(apiKey, resource, parts, params);
+
+		let items: T[];
+		let nextPageToken: string | undefined;
+		try {
+			({ items, nextPageToken } = await listPage<T>(apiKey, resource, parts, params));
+		} catch (error) {
+			if (!options.tolerateFailure) throw error;
+			// listPage has already reported this to the health tile, so it isn't being swallowed —
+			// only downgraded from an exception to an answer the caller can read.
+			return { items: all, end: 'error' };
+		}
+
 		all.push(...items);
-		if (!nextPageToken) break;
+		options.onPage?.(items, all.length);
+		if (!nextPageToken) return { items: all, end: 'end' };
 		pageToken = nextPageToken;
 	}
 
-	return all;
+	return { items: all, end: 'limit' };
 }
 
 async function listResource<T>(

@@ -48,6 +48,16 @@ means either a picker that silently differs between the two mediums, or a Season
 never do anything there — and both read as an oversight rather than as a decision. It's a small gap
 and it's the whole gap.
 
+**That weighing has changed, and this is now the next thing to build here.** "A channel with two
+thousand videos" was hypothetical when the paragraph above was written — the Atom feed's fifteen-entry
+window meant no channel folder ever held more than about fifteen notes. The uploads-playlist walk
+means every channel folder now holds the channel's whole library, which is verbatim the problem the
+Episode subfolders section exists to solve: *"a thousand sibling notes in one folder, where every
+episode is a peer of every other and there is nothing to scroll past."* The honest resolution is to
+offer YouTube `Year / None` and hide Season the way the network picker is hidden for a channel, rather
+than to keep waiting on a series field that may never ship. `years` already works for a video
+unchanged.
+
 **What unblocks it:** the YouTube series work above. Once a video in a series carries
 `season-number`, the same vocabulary covers both mediums and the pickers stop needing a medium
 check at all.
@@ -127,6 +137,84 @@ show's own `<language>`, which is right for the overwhelming majority of feeds a
 listener who wants the Spanish transcript of an English show. That's a setting, and it's waiting for
 someone to actually want it rather than for any technical reason — the selection rule already takes
 the language as a parameter.
+
+### Filtering shorts out of a channel's library
+
+`README.md` once advertised "choose to include shorts" and nothing implemented it. Half of it exists
+now: every video in a channel's library carries an accurate `is-short`, from the Atom feed's
+`/shorts/` URL inside the feed's window and from the derived `UUSH…` playlist for the back catalogue
+(see `fetchShortVideoIds`). What doesn't exist is a *choice* — a channel that is 40% shorts ingests
+all of them.
+
+**What it would be:** a per-feed setting with a vault default, absent meaning inherit, read through a
+one-line resolver — the arrangement `embedsSourceXml` documents. The walk already has the shorts set
+in hand before any note is created, so filtering costs nothing extra.
+
+**Why it isn't built yet, and the trap in it:** the filter has to decide what to do about a video whose
+`is-short` is **undefined**, which is the state a channel gets when the derivation stops resolving.
+Excluding those would silently drop a whole channel's back catalogue the day YouTube changes the
+scheme; including them would let shorts through for exactly the users who asked not to have them.
+"Include unknown" is the safer default of the two, and the decision belongs with whoever asks for the
+feature rather than being guessed at now. It also has to be **non-retroactive** like everything else
+here: switching it on cannot delete notes that already exist, so it files new notes only and a
+"Remove shorts" pass would be a separate, per-feed, explicitly-asked-for action of its own — the
+argument the Reorganize button already makes.
+
+### Correcting `is-short` on notes that already exist
+
+The library walk marks `is-short` from the derived `UUSH…` playlist as it creates each note, and that
+is the only pass that ever sees those videos: `mergeUploads` drops every already-tracked video before
+the item loop, which is what keeps a refresh from rewriting thousands of notes. So a video is marked
+once, and **bumping `LIBRARY_WALK_VERSION` cannot fix it** — a re-walk adds videos the vault is
+missing, it does not re-enrich the ones it has.
+
+That matters for one case in particular: a channel walked while the `UUSH…` derivation was failing gets
+no `is-short` on its whole back catalogue, permanently, even though the value is knowable later.
+
+**What would fix it:** moving the marking onto the `VIDEO_DETAILS_VERSION` path, which exists precisely
+to re-enrich tracked notes and already re-reads every video whose `detailsVersion` is behind. The
+awkwardness is that the shorts set is per-*channel* and arrives from a playlist walk, where everything
+else on that path arrives per-video from `videos.list` — so `withVideoDetails` would have to take the
+set as an argument, and the shorts walk would run on any refresh with a stale note rather than once per
+feed. At ceil(shorts/50) units that's cheap but no longer free, and it would break the current
+guarantee that a steady-state refresh costs exactly one unit.
+
+**Worth doing when:** either someone reports a channel with an empty `is-short`, or the shorts filter
+above gets built — that filter is the thing that makes an unmarked back catalogue actually cost the user
+something.
+
+### Channels above the library walk's ceiling
+
+`listAllPages` stops at `PAGE_LIMIT` (200 pages of 50), so a library walk reads at most **10,000
+uploads**. That guard is not about channel size — it's there so a `nextPageToken` that failed to
+terminate can't spend a whole day's quota — and 10,000 is far past anything but a news archive or a
+label's back catalogue.
+
+**What such a channel gets today:** its 10,000 most recent uploads, and the walk is recorded as
+finished. The uploads playlist is newest-first, so what's missing is the oldest tail rather than an
+arbitrary slice, and a `console.warn` plus the feed's own notice says so. Recording it as *unfinished*
+was considered and refused: it would re-walk 200 pages on every single refresh, forever, and arrive at
+exactly the same place — the bounded outcome is the only acceptable one.
+
+**If it ever needs doing properly:** `statistics.videoCount` is free and already in hand before the
+walk starts, so a channel that large is knowable in advance. That's the natural place for either a
+higher ceiling for the uploads playlist specifically, or a confirmation — though a confirmation
+reintroduces the decision this feature exists to remove, so it should not be the first reach.
+
+### Choosing which playlists to ingest
+
+Considered during the library-walk work and **deliberately not built.** Every playlist a channel
+publishes is ingested, and one created later appears on the next refresh with no user action, which is
+what Downlink has always done.
+
+**Why:** most channels publish few enough playlists that the notes are not the problem, and a picker's
+real cost is what it does to a playlist created *afterwards*. An allowlist silently ignores a new
+podcast — the Pushkin case, where a channel launches a new show as a new playlist — and tells nobody.
+A denylist keeps re-adding whatever the user said no to as soon as the channel makes another one. The
+third option, an allowlist plus a "3 new playlists not being ingested" count on the dashboard, is the
+only one that's both exact and visible, and it is a lot of surface for a problem nobody has reported.
+Note that the videos *inside* a playlist were never the concern: playlist notes link only videos
+already in the vault, so another creator's video in a channel's playlist has never produced a note.
 
 ### A YouTube channel's description in the note body
 

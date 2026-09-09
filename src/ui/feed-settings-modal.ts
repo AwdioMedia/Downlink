@@ -10,6 +10,12 @@ import { embedsTranscripts } from '../feeds/transcript-sync';
 import { embedsSourceXml } from '../feeds/xml-section';
 import { storedSubfolderStructure, subfolderStructureChoices, subfolderStructureFor } from '../feeds/subfolders';
 import { reorganizeSubfolders } from '../feeds/reorganize-subfolders';
+import {
+	applyPodcastLinkChoices,
+	trackedPodcastPlaylists,
+	withSuggestions,
+} from '../feeds/podcast-playlist-link';
+import { promptPodcastLinks } from './link-podcast-modal';
 import { UPDATE_KINDS, storedUpdateMode, updateModeChoices, updateModeFor } from '../feeds/update-mode';
 import { DownlinkFeed, DownlinkSubfolderStructure, DownlinkUpdateMode } from '../types';
 
@@ -93,9 +99,54 @@ export class FeedSettingsModal extends Modal {
 			this.addSubfolderStructureSetting(contentEl, feed);
 			this.addEmbedSourceXmlSetting(contentEl, feed);
 			this.addEmbedTranscriptsSetting(contentEl, feed);
+		} else {
+			this.addPodcastLinkSetting(contentEl, feed);
 		}
 
 		this.addUpdateModeSettings(contentEl, feed);
+	}
+
+	/**
+	 * Links this channel's podcast playlists to the podcasts they mirror — the same question the add-feed
+	 * flow asks, offered again because a link is a thing people change their minds about, and because the
+	 * podcast may not have been in the vault when the channel was added.
+	 *
+	 * Read off the notes rather than from a stored record, so what the picker shows is what the vault
+	 * actually says. Only the playlists **already tracked** as podcasts are offered: that's the vault's own
+	 * answer, needs no API call, and a modal that had to fetch before it could draw would open empty.
+	 */
+	private addPodcastLinkSetting(contentEl: HTMLElement, feed: DownlinkFeed): void {
+		const rows = trackedPodcastPlaylists(this.plugin, feed);
+
+		const setting = new Setting(contentEl)
+			.setName('Podcast playlists')
+			.setDesc(
+				'Playlists this channel has marked as podcasts on YouTube, and which podcast in your vault ' +
+					'each one belongs to.',
+			)
+			.addButton((button) =>
+				button
+					.setButtonText('Link')
+					.setCta()
+					.setDisabled(rows.length === 0)
+					.onClick(async () => {
+						this.close();
+						// Matched only now: the row count decided this button's state a moment ago, and matching
+						// may read episode bodies, which is not work to do while drawing a dialog nobody clicked.
+						const withGuesses = await withSuggestions(this.plugin, rows, feed);
+						const choices = await promptPodcastLinks(this.app, this.plugin, feed.title, withGuesses);
+						await applyPodcastLinkChoices(this.plugin, feed, choices);
+					}),
+			);
+
+		if (rows.length === 0) {
+			// The explanation lives here rather than on the button, because a disabled element fires no
+			// hover in Chromium and so can never show a tooltip.
+			setting.descEl.createDiv({
+				cls: 'downlink-setting-warning',
+				text: 'None of this channel’s playlists are marked as a podcast on YouTube.',
+			});
+		}
 	}
 
 	/**

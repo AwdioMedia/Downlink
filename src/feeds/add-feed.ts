@@ -10,7 +10,9 @@ import { parsePodcastFeed } from './podcast-rss-parser';
 import { parseYouTubeFeed } from './youtube-feed-parser';
 import { refreshFeed } from './refresh-feed';
 import { resolveYouTubeFeedUrl } from './resolve-youtube-feed-url';
-import { fetchYouTubeChannelMetadata, requireYouTubeApiKey } from './youtube-api';
+import { fetchChannelPlaylists, fetchPlaylistVideoIds, fetchYouTubeChannelMetadata, requireYouTubeApiKey } from './youtube-api';
+import { PodcastLinkChoices, PodcastPlaylistRow } from './podcast-playlist-link';
+import { suggestPodcastForVideos } from './podcast-playlist-match';
 import { ensureAlias, ensureFolderNoteCssClass, FOLDER_NOTE_BASENAME } from './folder-note';
 import { resolveNetworkFolder } from './podcast-network';
 import { feedPublishesSeasons } from './subfolders';
@@ -40,6 +42,15 @@ export interface AddFeedOptions {
 	 * back to filing the show flat, which is what `seasons` would have done for it anyway.
 	 */
 	resolveSeasonlessStructure?: (title: string) => Promise<DownlinkSubfolderStructure | undefined>;
+	/**
+	 * Asked for a YouTube channel that publishes playlists marked as podcasts in Studio — which podcast
+	 * in the vault each one is the video half of. See src/feeds/podcast-playlist-link.ts.
+	 *
+	 * A callback for the same reason `resolveSeasonlessStructure` is: this module reports the question and
+	 * acts on the answer without importing a dialog. Unlike that one it is **not** a gate — an empty map
+	 * means "link nothing", and the add carries on regardless, so a caller with no UI simply omits it.
+	 */
+	resolvePodcastLinks?: (title: string, rows: PodcastPlaylistRow[]) => Promise<PodcastLinkChoices>;
 }
 
 export async function addFeed(
@@ -70,8 +81,12 @@ export async function addFeed(
 	// of first appearing as a refresh error on an already-registered feed.
 	let parsed: ParsedPodcastFeed | undefined;
 	let title: string;
+	/** The channel's id, kept for the podcast-playlist question below. Only ever set for YouTube. */
+	let channelId = '';
 	if (youtubeApiKey) {
-		title = (await fetchYouTubeChannelMetadata(youtubeApiKey, parseYouTubeFeed(xml).channel)).title;
+		const channel = await fetchYouTubeChannelMetadata(youtubeApiKey, parseYouTubeFeed(xml).channel);
+		title = channel.title;
+		channelId = channel.channelId;
 	} else {
 		parsed = parsePodcastFeed(xml);
 		title = parsed.podcast.title;
@@ -82,6 +97,15 @@ export async function addFeed(
 	// entry behind for them to clean up. Only ever set for a podcast, since `parsed` is.
 	const subfolderStructure = parsed
 		? await resolveSubfolderStructure(plugin, options, title, parsed.episodes)
+		: undefined;
+
+	// Asked here, before anything is created, for the same reason the seasonless question is: it's a
+	// dialog, and a dialog in the middle of an add has to be answerable without leaving a half-made feed
+	// behind. Ahead of the refresh rather than after it, too — that refresh reads the channel's whole
+	// library and can run for minutes, and a question that surfaced at the end of it is one the user has
+	// walked away from.
+	const podcastLinks = youtubeApiKey
+		? await resolvePodcastLinks(plugin, options, youtubeApiKey, channelId, title)
 		: undefined;
 
 	const { vault } = plugin.app;
@@ -141,9 +165,57 @@ export async function addFeed(
 		message: `Added feed "${feed.title}"`,
 	});
 
-	await refreshFeed(plugin, feed.feedId);
+	// The choices travel into the refresh because it's the pass that writes the playlist notes — they
+	// don't exist yet, so there is nothing here to write them to.
+	await refreshFeed(plugin, feed.feedId, { podcastLinks });
 
 	return feed;
+}
+
+/**
+ * Asks which podcast each of the channel's podcast-marked playlists belongs to.
+ *
+ * Costs one `playlists.list` call, plus ceil(N/50) per *podcast* playlist to read the video ids a
+ * suggestion is made from. That's a few units for the one to three playlists a channel marks, and it is
+ * knowingly paid twice — the refresh a moment later enumerates the same playlists for their membership.
+ * Reusing this pass's ids would mean threading them through `syncPlaylists`' own change detection, which
+ * is a lot of coupling to save four units once per feed.
+ *
+ * Every failure here degrades to no question at all: the playlists are enrichment, and a channel that
+ * can't be asked about should still be added.
+ */
+async function resolvePodcastLinks(
+	plugin: DownlinkPlugin,
+	options: AddFeedOptions,
+	apiKey: string,
+	channelId: string,
+	title: string,
+): Promise<PodcastLinkChoices | undefined> {
+	if (!options.resolvePodcastLinks || !channelId) return undefined;
+
+	try {
+		// `isPodcast === true` specifically: undefined means YouTube didn't say, which is not a yes.
+		const podcastPlaylists = (await fetchChannelPlaylists(apiKey, channelId)).filter(
+			(playlist) => playlist.isPodcast === true,
+		);
+		if (podcastPlaylists.length === 0) return undefined;
+
+		const rows: PodcastPlaylistRow[] = [];
+		for (const playlist of podcastPlaylists) {
+			const videoIds = new Set(await fetchPlaylistVideoIds(apiKey, playlist.playlistId));
+			rows.push({
+				playlistId: playlist.playlistId,
+				title: playlist.title,
+				itemCount: playlist.itemCount,
+				suggestion: await suggestPodcastForVideos(plugin, videoIds),
+			});
+		}
+
+		return await options.resolvePodcastLinks(title, rows);
+	} catch (error) {
+		console.error(`[Downlink] Couldn't read "${title}"'s playlists to ask about podcast links.`, error);
+		return undefined;
+	}
 }
 
 /**

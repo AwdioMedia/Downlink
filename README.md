@@ -24,7 +24,10 @@ Downlink transforms RSS feeds (podcasts, YouTube, blogs, etc.) into a local know
 
 # YouTube
 - bring your own API key
-- choose to include shorts
+- the channel's whole library, not just the fifteen videos its RSS feed carries
+- shorts marked as shorts, which the Data API itself will not tell you
+- link a channel's YouTube podcasts to the RSS feeds they mirror — suggested for you where your
+  episodes already point at the videos
 
 # Open Podcasting
 Downlink is built for the open podcast ecosystem: an RSS URL is all it ever needs, no account is
@@ -163,7 +166,7 @@ Create databases
 > Yes. We parse: Alternate Enclosure, Chapters, Transcript, Funding, GUID, Podping, Podroll, Remote Item, Season, Person, and Location.
 
 **Why do I need to provide my own YouTube API key?**
-> A YouTube Data API v3 key is required to add or refresh any YouTube channel. YouTube's public RSS feed carries almost nothing — a title, a channel URL, and the 15 most recent videos — with no avatar, handle, description, country, or subscriber/video/view counts. Downlink reads all of that from the Data API, and keeps using the RSS feed as the cheap signal for when new videos appear.
+> A YouTube Data API v3 key is required to add or refresh any YouTube channel. YouTube's public RSS feed carries almost nothing — a title, a channel URL, and the 15 most recent videos — with no avatar, handle, description, country, or subscriber/video/view counts. Downlink reads all of that from the Data API, keeps using the RSS feed as the cheap signal for when new videos appear, and — once per channel, when you add it — reads the channel's whole uploads list, so your vault holds the back catalogue rather than just the last fortnight. That one-time read costs about 90 units of a 10,000-unit daily quota for a 2,000-video channel; every refresh afterwards costs 1.
 > Your key is stored in Obsidian's own encrypted keychain (**Settings → Keychain**), not by Downlink. Downlink's settings pane only links to it, so the key never lands in a plugin config file or syncs with your vault.
 > Refer to https://docs.downlink.io for setup help.
 
