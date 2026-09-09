@@ -1795,18 +1795,19 @@ button.downlink-preview-section-tab {
 .downlink-preview-transcript-follow {
 	position: sticky;
 	bottom: var(--size-4-2);
-	display: flex;
-	align-items: center;
-	gap: var(--size-4-1);
+	display: block;
 	width: fit-content;
 	margin: var(--size-4-2) auto 0;
 	font-size: var(--font-ui-smaller);
 }
 
-.downlink-preview-transcript-follow-icon {
-	display: inline-flex;
-	--icon-size: var(--icon-s);
-	--icon-stroke: var(--icon-s-stroke-width);
+/* The view shows and hides the pill by property, and the rule above gives it a `display` of its own
+ * — which beats the UA stylesheet's `[hidden] { display: none }` whatever the specificity, and
+ * Obsidian carries no [hidden] rule to inherit. The same trap as the player's fullscreen button and
+ * the review diff, and it cost this pill its first two builds: it was on screen before an episode
+ * had started, and pressing it hid nothing, because nothing could hide it. */
+.downlink-preview-transcript-follow[hidden] {
+	display: none;
 }
 
 /* The same images, in the note itself — the one rule in this file that isn't scoped to a Downlink

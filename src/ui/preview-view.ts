@@ -378,6 +378,8 @@ export class PreviewView extends ItemView {
 	private autoScrollTop?: number;
 	/** The "Jump to playhead" pill, shown only while following is off. */
 	private followPillEl?: HTMLElement;
+	/** The transcript's own pane, so a scroll of some other section isn't read as a decision about it. */
+	private transcriptPaneEl?: HTMLElement;
 	/**
 	 * Pins the panel to the note it's showing, so navigating the editor doesn't change it.
 	 *
@@ -478,7 +480,15 @@ export class PreviewView extends ItemView {
 		// flag: a scrollTop write that lands on the value already there fires no event, so a flag would
 		// never clear and would swallow the next real scroll. Listening for the scroll itself rather than
 		// for wheel/touch is what catches the keyboard and the scrollbar too.
+		//
+		// The catch is that Chromium reports its own clamping the same way: content that gets shorter —
+		// a pane switched out, the pill hidden, the region emptied for a new note — pulls scrollTop back
+		// to the new maximum and fires `scroll` for it a frame later, indistinguishable from a wheel
+		// tick. So every layout change this view makes claims the position it lands on (see
+		// claimScrollPosition), and a scroll while the transcript isn't the visible pane says nothing
+		// about the transcript at all.
 		this.registerDomEvent(scrollEl, 'scroll', () => {
+			if (!this.transcriptPaneEl || this.transcriptPaneEl.hidden) return;
 			if (this.autoScrollTop !== undefined && Math.abs(scrollEl.scrollTop - this.autoScrollTop) < 2) return;
 			this.setFollowingTranscript(false);
 		});
@@ -943,8 +953,21 @@ export class PreviewView extends ItemView {
 		const target = Math.max(0, offset - (scrollEl.clientHeight - rowEl.offsetHeight) / 2);
 		if (Math.abs(scrollEl.scrollTop - target) < 1) return;
 
-		this.autoScrollTop = target;
 		scrollEl.scrollTop = target;
+		// Read back rather than remembered: the last few paragraphs of a transcript can't be centred,
+		// because there isn't that much content below them, and the browser clamps the write to what
+		// it can do. The event it fires reports the clamped value, so that's what has to be claimed —
+		// remembering the target instead read every one of those scrolls as the user's.
+		this.claimScrollPosition();
+	}
+
+	/**
+	 * Marks wherever the scroll region is now as this view's doing, so the `scroll` event it fires
+	 * isn't taken for the reader's. Reading scrollTop forces layout, so calling this right after a
+	 * change to the region's content answers with the clamped position rather than the stale one.
+	 */
+	private claimScrollPosition(): void {
+		this.autoScrollTop = this.scrollEl.scrollTop;
 	}
 
 	/** Turns following on or off, and shows the pill exactly when it's off. */
@@ -954,6 +977,11 @@ export class PreviewView extends ItemView {
 		this.followTranscript = following;
 		if (this.followPillEl) this.followPillEl.hidden = following;
 		if (following) this.scrollToActiveParagraph();
+		// The pill is in flow (sticky, not absolute), so hiding it shortens the region — and near the
+		// end of a transcript that clamps the scroll, which read as the reader scrolling away at the
+		// very moment they asked to follow again. Claimed after the scroll above, which may have found
+		// nothing to do.
+		this.claimScrollPosition();
 	}
 
 	/**
@@ -1078,6 +1106,9 @@ export class PreviewView extends ItemView {
 			// After the visibility changes, never before: a pane that measures itself needs to have been
 			// laid out, and a hidden one reports zero for everything.
 			tabs[active]?.onShow?.();
+			// Swapping a long pane for a short one clamps the scroll, and the clamp arrives as a
+			// `scroll` event a frame later — see the listener in onOpen for why it has to be claimed.
+			this.claimScrollPosition();
 		};
 
 		for (const [index, tab] of tabs.entries()) tab.tabEl.addEventListener('click', () => select(index));
@@ -1207,6 +1238,7 @@ export class PreviewView extends ItemView {
 	 */
 	private renderTranscript(paneEl: HTMLElement, cues: TranscriptCue[]): void {
 		this.transcript = cues;
+		this.transcriptPaneEl = paneEl;
 
 		const timed = cues.some((cue) => cue.startSeconds !== undefined);
 		if (!timed) {
@@ -1291,6 +1323,9 @@ export class PreviewView extends ItemView {
 	 * Required rather than a nicety: without it, following is switched off by a scroll the reader may
 	 * not have thought of as a decision, and the tab quietly stops doing the one thing it advertises.
 	 * Sticky at the bottom of the pane so it's reachable from wherever they scrolled to.
+	 *
+	 * Text only. It carried a down arrow, which said "down" about a playhead that is as often above:
+	 * the reader may have scrolled ahead to see what's coming.
 	 */
 	private renderFollowPill(paneEl: HTMLElement): void {
 		const pill = paneEl.createEl('button', {
@@ -1298,7 +1333,6 @@ export class PreviewView extends ItemView {
 			text: 'Jump to playhead',
 			attr: { type: 'button' },
 		});
-		setIcon(pill.createSpan({ cls: 'downlink-preview-transcript-follow-icon' }), 'chevron-down');
 		pill.hidden = this.followTranscript;
 		pill.addEventListener('click', () => this.setFollowingTranscript(true));
 
@@ -1913,6 +1947,7 @@ export class PreviewView extends ItemView {
 		this.followTranscript = true;
 		this.autoScrollTop = undefined;
 		this.followPillEl = undefined;
+		this.transcriptPaneEl = undefined;
 
 		// `locked` deliberately survives this: resetView tears down the *contents* of the panel, and the
 		// lock is a mode the panel is in. (While locked nothing re-renders anyway — the sync that would
@@ -1924,6 +1959,11 @@ export class PreviewView extends ItemView {
 		this.metaEl.empty();
 		this.cardsEl.empty();
 		this.notesEl.empty();
+		// Emptying a scrolled region clamps it to zero, and the `scroll` event for that lands a frame
+		// later — after followTranscript was reset above and before the next note's pill exists to be
+		// hidden. Left unclaimed it switched following off for every note opened after a scrolled one,
+		// which is how the pill came to be showing before an episode had started.
+		this.claimScrollPosition();
 	}
 
 	private renderEmptyState(message = 'No episode loaded.'): void {
