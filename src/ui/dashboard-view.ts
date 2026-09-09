@@ -55,6 +55,10 @@ const YOUTUBE_ERROR_STATUS: Record<YouTubeApiErrorKind, string> = {
 	key: 'Key rejected',
 	access: 'Access refused',
 	network: 'Unreachable',
+	// Never actually reported: listPage keeps a notFound off the health record, because a playlist
+	// that doesn't exist says nothing about whether the API is working. Here because the map is
+	// exhaustive over the kind, and so a future caller that does report one isn't drawn as blank.
+	notFound: 'Not found',
 	unknown: 'Failing',
 };
 

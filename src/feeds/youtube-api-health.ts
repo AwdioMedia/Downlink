@@ -15,7 +15,17 @@
 import { debounce } from 'obsidian';
 
 /** How Google's error reason is classified, so the tile can say what to do about it. */
-export type YouTubeApiErrorKind = 'quota' | 'key' | 'access' | 'network' | 'unknown';
+/**
+ * How a request failed.
+ *
+ * `notFound` is the odd one out, and it is deliberately **not** a fact about the service: it means
+ * YouTube answered perfectly well and the thing asked for does not exist. A channel that has never
+ * uploaded has no uploads playlist; one that has never posted a Short has no `UUSH…`. That's the
+ * reading `fetchChapters` already gives a 4xx — an answer, not an outage — and it's why this kind
+ * never reaches the health record: a tile reading "Failing" because a channel hasn't published
+ * anything tells the user the opposite of the truth.
+ */
+export type YouTubeApiErrorKind = 'quota' | 'key' | 'access' | 'network' | 'notFound' | 'unknown';
 
 export interface YouTubeApiFailure {
 	at: string;

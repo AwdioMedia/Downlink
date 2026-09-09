@@ -584,7 +584,7 @@ export async function fetchShortVideoIds(apiKey: string, channelId: string): Pro
 		{ tolerateFailure: true },
 	);
 
-	if (end !== 'error') {
+	if (end === 'end' || end === 'limit') {
 		const ids = new Set<string>();
 		for (const item of items) {
 			if (item.contentDetails?.videoId) ids.add(item.contentDetails.videoId);
@@ -592,7 +592,12 @@ export async function fetchShortVideoIds(apiKey: string, channelId: string): Pro
 		return ids;
 	}
 
-	// The shorts playlist didn't answer, and that has two very different meanings: this channel has
+	// A page that failed for any other reason — no network, an exhausted quota, a rejected key — has
+	// told us nothing at all, and there is nothing a second request could add. Spending a unit to be
+	// refused twice is worse than admitting the lookup didn't happen.
+	if (end === 'error') return undefined;
+
+	// The shorts playlist doesn't exist, and that has two very different meanings: this channel has
 	// posted no shorts, so YouTube never made the playlist (the same way there is no "UULV…" for a
 	// channel that has never gone live), or the derivation has stopped working. Answering "no shorts"
 	// for the second would write a wrong value onto every video in the channel.
@@ -751,13 +756,19 @@ function listChannels(
 /**
  * Why a paginated walk stopped.
  *
- * A union rather than a boolean because the three answers are acted on differently and none of them
- * may be assumed: `end` is the whole list, `limit` is PAGE_LIMIT reached (so the tail is missing but
- * asking again would only cut off in the same place), and `error` is a page that failed — the one
- * state where the caller has not seen the list and must come back for it. The same reasoning
- * `PodcastChapterSource` follows: every reader has to narrow it.
+ * A union rather than a boolean because the answers are acted on differently and none of them may be
+ * assumed: `end` is the whole list, `limit` is PAGE_LIMIT reached (so the tail is missing but asking
+ * again would only cut off in the same place), `missing` is the playlist not existing at all, and
+ * `error` is a page that failed — the one state where the caller has not seen the list and must come
+ * back for it. The same reasoning `PodcastChapterSource` follows: every reader has to narrow it.
+ *
+ * **`missing` is a complete answer and `error` is not, which is the whole point of separating them.**
+ * YouTube does not create a playlist that would be empty: a channel with no uploads has no `UU…`, and
+ * one that has never posted a Short has no `UUSH…`. Collapsing that into `error` makes an empty
+ * channel permanently unfinished — it can never record its walk, so it re-asks on every refresh,
+ * forever, and each of those requests is one Google bills for.
  */
-export type PageWalkEnd = 'end' | 'limit' | 'error';
+export type PageWalkEnd = 'end' | 'limit' | 'missing' | 'error';
 
 /**
  * Walks every page of a paginated list endpoint. Pages are capped at 50 items, and PAGE_LIMIT stops
@@ -788,9 +799,12 @@ async function listAllPages<T>(
 			({ items, nextPageToken } = await listPage<T>(apiKey, resource, parts, params));
 		} catch (error) {
 			if (!options.tolerateFailure) throw error;
-			// listPage has already reported this to the health tile, so it isn't being swallowed —
-			// only downgraded from an exception to an answer the caller can read.
-			return { items: all, end: 'error' };
+			// A playlist that doesn't exist is an answer rather than a failure, and only on the first
+			// page: a walk that has already read pages and then loses one mid-way has genuinely failed,
+			// whatever the status says. listPage has already reported everything else to the health
+			// tile, so nothing is being swallowed here — only downgraded from an exception to an answer.
+			const missing = page === 0 && error instanceof YouTubeApiError && error.kind === 'notFound';
+			return { items: all, end: missing ? 'missing' : 'error' };
 		}
 
 		all.push(...items);
@@ -849,7 +863,11 @@ async function listPage<T>(
 
 	if (response.status < 200 || response.status >= 300) {
 		const { kind, message } = describeApiError(response.status, body);
-		reporter?.error(kind, message);
+		// A notFound is deliberately not reported: it says the resource asked for doesn't exist, which
+		// is a fact about that resource and not about the API. Reporting it would light the tile up
+		// with "Failing" every time a channel turns out to have no Shorts — and, because a success
+		// clears the record, it would flicker rather than persist, which is worse than either state.
+		if (kind !== 'notFound') reporter?.error(kind, message);
 		throw new YouTubeApiError(message, kind);
 	}
 
@@ -900,6 +918,14 @@ function describeApiError(
 					`YouTube refused the request (${detail}). Make sure the YouTube Data API v3 is enabled ` +
 					`for this key's Google Cloud project and that the key has no referrer/IP restrictions.`,
 			};
+		case 'playlistNotFound':
+		case 'channelNotFound':
+		case 'videoNotFound':
+			// An answer, not a failure — the resource genuinely isn't there. Kept distinct because two
+			// of Downlink's callers ask about playlists whose ids are *derived* ("UUSH…", "UULF…") or
+			// implied ("UU…" for a channel with no uploads), where "there is no such playlist" is
+			// exactly the fact being asked for. See YouTubeApiErrorKind and listAllPages' 'missing'.
+			return { kind: 'notFound', message: `YouTube has no such resource: ${detail}` };
 		default:
 			return { kind: 'unknown', message: `YouTube API request failed: ${detail}` };
 	}

@@ -201,6 +201,36 @@ walk starts, so a channel that large is knowable in advance. That's the natural 
 higher ceiling for the uploads playlist specifically, or a confirmation — though a confirmation
 reintroduces the decision this feature exists to remove, so it should not be the first reach.
 
+### The console's `Queries per day` is a request count, not the unit ledger
+
+Measured 2026-09-09, and worth keeping because the obvious reading of that row is wrong and would
+send the next person to audit the quota tile off a cliff.
+
+**The reconciliation, exact.** Downlink's tile read 176 units. Cloud console → Quotas →
+`Queries per day` read 83. Refreshing one already-walked channel — exactly two successful calls,
+`channels.list` + `playlists.list`, no failures — moved the console to **85**, so it counts those two
+at one apiece. Working the day backwards: 176 units − 100 for the day's single `search.list` (the
+`Search Queries per day` row independently reported exactly 1) = 76 successful ingestion calls. And
+76 + 1 search + 6 doomed 404s = **83**. Every request accounted for.
+
+**So the row is metering requests.** The decisive point is the search: Downlink charges it 100 units
+per Google's published pricing, and had `Queries per day` been denominated in units, that one call
+would have put the day over 100 on its own. It sat at 83. A search costs that row **1**, and what
+actually caps searches is the separate `Search Queries per day` row (value 100).
+
+**Two consequences.** The console row cannot be used to audit Downlink's unit tally — they are not in
+the same currency, and a tile reading roughly twice the console's number is the expected relationship
+for any vault that has run a search, not a bug. And the six 404s *are* in that 83, which is how we
+know they were served rather than rejected locally: see the `notFound` rule in CLAUDE.md for the bug
+that was generating them.
+
+**What is still unanswered, and is now nearly moot:** whether a served 404 costs a quota *unit* as
+well as a request. This row can't say, because it isn't counting units. Downlink continues to follow
+Google's **published** unit pricing rather than what this row implies — one console meter disagreeing
+with the documented model is not grounds for rewriting `SEARCH_UNITS` or the tile. The `notFound`
+rule removed the only failures Downlink was generating routinely, so what remains is exceptional and
+worth at most a sentence if it ever proves otherwise.
+
 ### Choosing which playlists to ingest
 
 Considered during the library-walk work and **deliberately not built.** Every playlist a channel

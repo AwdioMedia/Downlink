@@ -106,12 +106,26 @@ export async function walkChannelLibrary(
 		);
 	}
 
+	if (end === 'missing') {
+		// There is no uploads playlist, because YouTube doesn't create one for a channel that has never
+		// published — verified against @down-link, whose "UU…" answers "The playlist does not exist."
+		// That's a **complete** answer rather than a failure: the library is empty, and there is nothing
+		// a later walk could find that this one missed. Recording it is what stops a channel with no
+		// videos re-asking on every refresh for the rest of its life, three requests at a time. Its
+		// first upload arrives through the Atom feed like anyone else's — the polling signal doing
+		// exactly the job it's there for.
+		return { videos: [], walked: true, complete: true };
+	}
+
 	// Marked even when the uploads walk itself failed part-way, which is not a contradiction of
 	// fetchShortVideoIds' own all-or-nothing rule: that rule is about a partial *shorts* walk, and this
 	// is a partial *uploads* walk. The videos in hand are about to become notes and this is the only
 	// pass that will ever see them — a resume drops them as already-tracked, so a video left unmarked
 	// here stays unmarked for good.
-	const marked = withShorts(videos, await fetchShortVideoIds(apiKey, channel.channelId));
+	//
+	// Nothing walked means nothing to mark, and the shorts lookup is one request plus, where it has to
+	// disambiguate itself, a second — both spent to answer a question about videos that don't exist.
+	const marked = videos.length === 0 ? videos : withShorts(videos, await fetchShortVideoIds(apiKey, channel.channelId));
 	// A failed page means the library hasn't been read, so the version stays unset and this comes round
 	// again. The notes it did produce are still worth creating: the next walk skips them and picks up
 	// only the remainder.
