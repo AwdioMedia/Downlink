@@ -83,9 +83,12 @@
 	cursor: zoom-in;
 }
 
-/* A playlist's cover is one of its videos' thumbnails, so it's 16:9. Overriding the square only for
- * the primary image: at thumbnail size a 64x36 strip beside a 64px avatar reads as a mistake, and
- * cropping is the lesser evil there. */
+/* A playlist's cover is one of its videos' thumbnails, so it's 16:9 — by construction, not by nature:
+ * the URL the note holds is taken from YouTube's 16:9 sizes (WIDE_THUMBNAIL_PREFERENCE in
+ * youtube-api.ts). Its 4:3 sizes pad that frame with bars, and a square video fills their full
+ * height, so this `cover` crop cut the top and bottom off the art until the picker stopped choosing
+ * them. Overriding the square only for the primary image: at thumbnail size a 64x36 strip beside a
+ * 64px avatar reads as a mistake, and cropping is the lesser evil there. */
 .downlink-preview-art-primary.downlink-preview-art-wide {
 	aspect-ratio: 16 / 9;
 }
@@ -1452,7 +1455,8 @@ a.downlink-preview-card:hover {
 
 /* A playlist's cover is one of its videos' thumbnails, so squaring it would cut the sides off the
  * frame. Wider than the square rather than shorter at the same width: 72px of a 16:9 frame is 40px
- * tall, which reads as a strip beside two lines of text rather than as the image identifying it. */
+ * tall, which reads as a strip beside two lines of text rather than as the image identifying it.
+ * 16:9 for the reason .downlink-preview-art-wide gives: the stored URL is a 16:9 size. */
 .downlink-preview-card-art-wide {
 	width: 96px;
 	height: auto;

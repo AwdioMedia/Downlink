@@ -226,7 +226,8 @@ export function syncNoteToPreview(plugin: DownlinkPlugin, file: TFile): void {
 						label: 'Channel',
 						shape: 'round',
 					},
-					// A playlist's cover is one of its videos' thumbnails, so it's 16:9 — cropped square
+					// A playlist's cover is one of its videos' thumbnails, stored from YouTube's 16:9 sizes
+					// (WIDE_THUMBNAIL_PREFERENCE) so the panel's 16:9 crop takes nothing — cropped square
 					// like a podcast cover it would lose the sides of the frame.
 					{ url: fm['image-url'] as string | undefined, label: 'Cover', shape: 'wide' },
 				],

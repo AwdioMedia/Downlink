@@ -22,6 +22,25 @@ const API_BASE = 'https://www.googleapis.com/youtube/v3';
 const THUMBNAIL_PREFERENCE = ['high', 'medium', 'default'];
 
 /**
+ * Sizes for a playlist's cover, best first — and only the 16:9 ones.
+ *
+ * The same keys mean different shapes on a video than on a channel. `medium` (320×180) and
+ * `maxres` (1280×720) are the 16:9 frame YouTube composes for every video whatever shape it was
+ * uploaded in — a square video is pillarboxed inside it. `default` (120×90), `high` (480×360) and
+ * `standard` (640×480) are the legacy 4:3 sizes, and they are that frame *padded to 4:3*: a 16:9
+ * video gets black bars top and bottom, but a square one fills the full height. So cropping a 4:3
+ * size back to 16:9 — which is what the Preview panel does to a playlist cover — takes 12.5% off
+ * the top and bottom of exactly the videos that had no bars to lose. A podcast's audio-only
+ * playlist is the common case: its cover is the show's square art, `high` was the pick, and the
+ * title and the bottom of the art went with the crop.
+ *
+ * Taken from a 16:9 size, the panel's crop is exact by construction. Not every video has a
+ * `maxres`; `medium` is soft at the panel's 360px but never wrong. Nothing here falls through to
+ * a 4:3 size — a slightly soft cover beats a cropped one.
+ */
+const WIDE_THUMBNAIL_PREFERENCE = ['maxres', 'medium'];
+
+/**
  * Width appended to `bannerExternalUrl`. The API returns a bare googleusercontent base URL with no
  * size on it; the host serves a resized image only when a `=w<width>` suffix is present, so the
  * raw value is not directly usable as an <img> src. 2560 is the width YouTube itself asks for at
@@ -455,7 +474,10 @@ export async function fetchChannelPlaylists(apiKey: string, channelId: string): 
 			title: item.snippet.title,
 			description: item.snippet.description,
 			publishedAt: parsePubDate(item.snippet.publishedAt),
-			imageUrl: pickThumbnail(item.snippet.thumbnails),
+			// A cover the Preview panel crops to 16:9, so it has to come from a 16:9 size — see
+			// WIDE_THUMBNAIL_PREFERENCE. The note's `image-url` is rewritten on every playlist sync, so
+			// a note still holding a 4:3 pick takes this one on its next refresh.
+			imageUrl: pickThumbnail(item.snippet.thumbnails, WIDE_THUMBNAIL_PREFERENCE),
 			itemCount: item.contentDetails?.itemCount,
 			isPodcast: parsePodcastStatus(item.status?.podcastStatus),
 		});
@@ -539,6 +561,10 @@ export async function fetchUploadsPlaylistVideos(
 			// consequence is cosmetic and worth knowing: a back-catalogue Short's `video-url` is the
 			// watch URL where an Atom-ingested one's is the /shorts/ URL. Both open the same video.
 			videoUrl: `https://www.youtube.com/watch?v=${videoId}`,
+			// Deliberately the 4:3 `high`, not the 16:9 pick a playlist cover takes: the Atom feed hands
+			// every video in its window `hqdefault.jpg`, and a walked video's `thumbnail-url` should be the
+			// size the feed would have written, or one field means two things across one channel.
+			// Nothing crops a video's thumbnail — Preview shows the embed instead.
 			thumbnailUrl: pickThumbnail(item.snippet?.thumbnails),
 			publishedAt,
 		});
@@ -939,9 +965,12 @@ function parseJson(text: string): Record<string, unknown> | undefined {
 	}
 }
 
-function pickThumbnail(thumbnails: Record<string, { url?: string } | undefined> | undefined): string | undefined {
+function pickThumbnail(
+	thumbnails: Record<string, { url?: string } | undefined> | undefined,
+	preference: readonly string[] = THUMBNAIL_PREFERENCE,
+): string | undefined {
 	if (!thumbnails) return undefined;
-	for (const size of THUMBNAIL_PREFERENCE) {
+	for (const size of preference) {
 		const url = thumbnails[size]?.url;
 		if (url) return url;
 	}
