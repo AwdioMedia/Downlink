@@ -65,8 +65,35 @@ export class DownlinkManifestStore {
 		const entry = this.manifest[downlinkId];
 		if (!entry) return;
 		delete this.manifest[downlinkId];
-		this.pathIndex.delete(entry.path);
+		// Only while the index still names this record: a record shadowed by a newer one at the same
+		// path (see dropShadowedEntries) must not take the live record's index down with it.
+		if (this.pathIndex.get(entry.path) === downlinkId) this.pathIndex.delete(entry.path);
 		await this.touch();
+	}
+
+	/**
+	 * The tracked note matching `match` whose file still exists — dropping every match whose file
+	 * doesn't, first.
+	 *
+	 * The rule the item loop already follows (refresh-feed.ts's missing-note branch), offered to the
+	 * container notes that had been skipping it: a creation site that finds its record's note gone
+	 * and makes the note again without dropping the record ends up with two records for one file — or,
+	 * when the note's name has changed meanwhile, with the stale record found first on every refresh
+	 * and a `Title 2.md` made each time. Every stale match goes, not just the first, because that loop
+	 * can have left several.
+	 */
+	async claimLive(
+		feedUrl: string,
+		match: (entry: DownlinkManifestEntry) => boolean,
+	): Promise<DownlinkManifestEntry | undefined> {
+		const candidates = this.getByFeedUrl(feedUrl).filter(match);
+		const live = candidates.find((entry) => this.vault.getAbstractFileByPath(entry.path) instanceof TFile);
+		for (const entry of candidates) {
+			if (entry !== live && !(this.vault.getAbstractFileByPath(entry.path) instanceof TFile)) {
+				await this.unregister(entry.downlinkId);
+			}
+		}
+		return live;
 	}
 
 	/**
@@ -220,6 +247,60 @@ export class DownlinkManifestStore {
 
 		if (repaired.length > 0) await this.touch();
 		return { repaired, missing };
+	}
+
+	/**
+	 * Drops every record that shares its path with another — two records can't own one file.
+	 *
+	 * How a vault gets here: a feed is stop-monitored (which removes only the feed and its channel
+	 * note's record), its folder deleted, and the channel added again. The old records outlive their
+	 * notes on purpose — a folder restored from trash comes back to the same paths, and they are what
+	 * makes that seamless — but a creation site that then made the note again without dropping the old
+	 * record (fixed; see claimLive) left the two side by side, and every picker that walks the manifest
+	 * listed the playlist twice.
+	 *
+	 * Which one to keep, in order: a record in `pinned` — a feed's `channelNoteDownlinkId` is a durable
+	 * reference, and dropping it would orphan the feed; the record whose id the file's own `downlink-id`
+	 * names, since the note is the record; the path index's answer, which is the last registrant and so
+	 * the newer of the two. Records whose file is simply missing are deliberately not touched here — see
+	 * above.
+	 */
+	async dropShadowedEntries(pinned: ReadonlySet<string>): Promise<string[]> {
+		const byPath = new Map<string, DownlinkManifestEntry[]>();
+		for (const entry of Object.values(this.manifest)) {
+			const group = byPath.get(entry.path);
+			if (group) {
+				group.push(entry);
+			} else {
+				byPath.set(entry.path, [entry]);
+			}
+		}
+
+		const dropped: string[] = [];
+		for (const [path, group] of byPath) {
+			if (group.length < 2) continue;
+
+			const file = this.vault.getAbstractFileByPath(path);
+			const claimed: unknown =
+				file instanceof TFile ? this.metadataCache.getFileCache(file)?.frontmatter?.[DOWNLINK_ID_FRONTMATTER_KEY] : undefined;
+			const keeper =
+				group.find((entry) => pinned.has(entry.downlinkId)) ??
+				group.find((entry) => entry.downlinkId === claimed) ??
+				group.find((entry) => entry.downlinkId === this.pathIndex.get(path)) ??
+				group[group.length - 1];
+			if (!keeper) continue;
+
+			for (const entry of group) {
+				if (entry === keeper) continue;
+				// Directly rather than through unregister, so the index ends up naming the keeper.
+				delete this.manifest[entry.downlinkId];
+				dropped.push(entry.downlinkId);
+			}
+			this.pathIndex.set(path, keeper.downlinkId);
+		}
+
+		if (dropped.length > 0) await this.touch();
+		return dropped;
 	}
 
 	private findFileByDownlinkId(downlinkId: string): TFile | undefined {

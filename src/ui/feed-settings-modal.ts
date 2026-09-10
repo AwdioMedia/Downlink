@@ -11,11 +11,14 @@ import { embedsSourceXml } from '../feeds/xml-section';
 import { storedSubfolderStructure, subfolderStructureChoices, subfolderStructureFor } from '../feeds/subfolders';
 import { reorganizeSubfolders } from '../feeds/reorganize-subfolders';
 import {
+	applyPlaylistLinksForShow,
 	applyPodcastLinkChoices,
+	suggestPlaylistsForShow,
 	trackedPodcastPlaylists,
+	trackedPodcastPlaylistsInVault,
 	withSuggestions,
 } from '../feeds/podcast-playlist-link';
-import { promptPodcastLinks } from './link-podcast-modal';
+import { promptPlaylistLinks, promptPodcastLinks } from './link-podcast-modal';
 import { UPDATE_KINDS, storedUpdateMode, updateModeChoices, updateModeFor } from '../feeds/update-mode';
 import { DownlinkFeed, DownlinkSubfolderStructure, DownlinkUpdateMode } from '../types';
 
@@ -94,8 +97,10 @@ export class FeedSettingsModal extends Modal {
 		// Podcasts only, so a YouTube feed doesn't get a control that can't do anything: a video note
 		// is built from the Data API rather than from feed XML, and pendingXmlUpdates refuses YouTube
 		// feeds outright. The subfolder structure is podcast-only for its own reason — see
-		// DownlinkSubfolderStructure.
+		// DownlinkSubfolderStructure. The podcast link is the one row both branches draw, each from
+		// its own end, and it takes the same slot in both so the gesture is found in the same place.
 		if (feed.type === 'podcast') {
+			this.addPlaylistLinkSetting(contentEl, feed);
 			this.addSubfolderStructureSetting(contentEl, feed);
 			this.addEmbedSourceXmlSetting(contentEl, feed);
 			this.addEmbedTranscriptsSetting(contentEl, feed);
@@ -133,7 +138,7 @@ export class FeedSettingsModal extends Modal {
 						this.close();
 						// Matched only now: the row count decided this button's state a moment ago, and matching
 						// may read episode bodies, which is not work to do while drawing a dialog nobody clicked.
-						const withGuesses = await withSuggestions(this.plugin, rows, feed);
+						const withGuesses = await withSuggestions(this.plugin, rows);
 						const choices = await promptPodcastLinks(this.app, this.plugin, feed.title, withGuesses);
 						await applyPodcastLinkChoices(this.plugin, feed, choices);
 					}),
@@ -145,6 +150,57 @@ export class FeedSettingsModal extends Modal {
 			setting.descEl.createDiv({
 				cls: 'downlink-setting-warning',
 				text: 'None of this channel’s playlists are marked as a podcast on YouTube.',
+			});
+		}
+	}
+
+	/**
+	 * The other end of `addPodcastLinkSetting`: links this show to the YouTube playlists that carry its
+	 * video version, from the show's own settings rather than the channel's — because the channel may
+	 * have been added first, and a user standing here shouldn't have to go and find it.
+	 *
+	 * Lists every podcast playlist in the vault, across channels, as a checklist — a channel that splits
+	 * a show by season has one playlist per season. The record is still the playlist notes' `podcast`
+	 * key; the show note's `youtube-playlists` mirrors it and follows every change made here. The
+	 * "Linked to" line is read off the same rows, so it and the note agree. Rows are read synchronously,
+	 * so the button knows whether it's worth enabling before anything is awaited.
+	 */
+	private addPlaylistLinkSetting(contentEl: HTMLElement, feed: DownlinkFeed): void {
+		const rows = trackedPodcastPlaylistsInVault(this.plugin);
+		const linked = rows.filter((row) => row.currentFeedUrl === feed.feedUrl);
+
+		const setting = new Setting(contentEl)
+			.setName('YouTube playlists')
+			.setDesc(
+				'The playlists on YouTube that carry this show’s video version — ones a channel in your ' +
+					'vault has marked as a podcast. A channel that splits a show by season may have several.',
+			)
+			.addButton((button) =>
+				button
+					.setButtonText('Link')
+					.setCta()
+					.setDisabled(rows.length === 0)
+					.onClick(async () => {
+						this.close();
+						// Matched only now, for the reason the channel's picker matches only on its click.
+						const suggestions = await suggestPlaylistsForShow(this.plugin, feed, rows);
+						const checked = await promptPlaylistLinks(this.app, this.plugin, feed, rows, suggestions);
+						if (checked) await applyPlaylistLinksForShow(this.plugin, feed, checked);
+					}),
+			);
+
+		if (linked.length > 0) {
+			setting.descEl.createDiv({
+				text: `Linked to ${linked.map((row) => `${row.title} · ${row.channelTitle}`).join(', ')}.`,
+			});
+		}
+
+		if (rows.length === 0) {
+			// Here rather than on the button: a disabled element fires no hover in Chromium, so it could
+			// never show a tooltip.
+			setting.descEl.createDiv({
+				cls: 'downlink-setting-warning',
+				text: 'No YouTube channel in your vault has a playlist marked as a podcast.',
 			});
 		}
 	}

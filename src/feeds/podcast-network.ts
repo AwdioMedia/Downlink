@@ -111,6 +111,12 @@ export async function syncPodcastNetworkNote(
 	if (tracked instanceof TFile) {
 		file = tracked;
 	} else {
+		// A record left at this path by a note since deleted goes before the note is made again, or the
+		// new note's record sits beside it — the rule DownlinkManifestStore.claimLive applies at the
+		// by-feed sites. This one is found by path, so it's one line here.
+		const stale = plugin.manifestStore.getByPath(notePath);
+		if (stale?.contentType === 'podcast-network') await plugin.manifestStore.unregister(stale.downlinkId);
+
 		if (vault.getAbstractFileByPath(notePath)) return undefined;
 
 		file = await vault.create(notePath, '');

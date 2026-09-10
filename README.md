@@ -21,13 +21,14 @@ Downlink transforms RSS feeds (podcasts, YouTube, blogs, etc.) into a local know
 - podcasting 2.0
 - stream or download media
 - file a long-running show into subfolders — by season, by year, or not at all
+- link a show to the YouTube playlists that carry its video version, from the show's own settings
 
 # YouTube
 - bring your own API key
 - the channel's whole library, not just the fifteen videos its RSS feed carries
 - shorts marked as shorts and filed into a `Shorts` folder of their own — which the Data API itself will not tell you
-- link a channel's YouTube podcasts to the RSS feeds they mirror — suggested for you where your
-  episodes already point at the videos
+- link a channel's YouTube podcasts to the RSS feeds they mirror, from either end — suggested for you
+  where your episodes already point at the videos
 
 # Open Podcasting
 Downlink is built for the open podcast ecosystem: an RSS URL is all it ever needs, no account is

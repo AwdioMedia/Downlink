@@ -135,9 +135,9 @@ async function syncShortsFolderNote(
 	const { vault } = plugin.app;
 	const notePath = `${folderPath}/${FOLDER_NOTE_BASENAME}.md`;
 
-	const existing = plugin.manifestStore
-		.getByFeedUrl(feed.feedUrl)
-		.find((entry) => entry.contentType === 'youtube-shorts');
+	// claimLive rather than a bare find: a record whose note is gone is dropped before one is made
+	// again — see DownlinkManifestStore.claimLive.
+	const existing = await plugin.manifestStore.claimLive(feed.feedUrl, (entry) => entry.contentType === 'youtube-shorts');
 	const tracked = existing ? vault.getAbstractFileByPath(existing.path) : null;
 
 	let file: TFile;

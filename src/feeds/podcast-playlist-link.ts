@@ -10,18 +10,37 @@
 // it when the user asks and never re-derives it on a refresh, so a value they changed or cleared by hand
 // stays changed or cleared.
 //
-// No reciprocal key on the show note: it's a wikilink, so Obsidian's backlinks already give the reverse
-// direction — the same argument playlist membership makes for not writing a `playlists` key per video.
+// **Two doors, one writer.** The link is made from the channel's settings (one row per podcast playlist,
+// a show picked for each) or from the show's (one toggle per podcast playlist in the vault), and both go
+// through `writePodcastLinks`. It's many-to-many: several playlists can point at one show, and one show
+// can tick several playlists — Slate keeps *Slow Burn* as one playlist per season.
+//
+// **The show note carries a mirror, not a second record.** `youtube-playlists` lists the podcast
+// playlists whose `podcast` key points at the show. It exists because a property can be read in the
+// properties panel and in Bases where a backlink can't, and it's a list because the relationship is. It
+// is derived from the playlist notes on every podcast refresh — set-or-delete, the way a show's `network`
+// is derived from where its folder sits — so a hand edit of it is overwritten; the place to change a link
+// is the playlist note. It's also written the moment a link changes, from an overlay of what was just
+// written over what the metadata cache says, because the cache catches up asynchronously and a re-read
+// a moment after the write would see the old value. Both paths run one pure function over one ordering,
+// so a refresh after a link rewrites nothing.
 
 import { Notice, TFile } from 'obsidian';
 import DownlinkPlugin from '../main';
-import { DownlinkFeed } from '../types';
+import { DownlinkFeed, DownlinkManifestEntry } from '../types';
 import { getFolderNote } from './folder-note';
-import { aliasedWikilink } from '../utils/wikilinks';
-import { PodcastPlaylistSuggestion, suggestPodcastForVideos } from './podcast-playlist-match';
+import { aliasedWikilink, wikilinkTo } from '../utils/wikilinks';
+import {
+	PodcastPlaylistSuggestion,
+	countMatchesForShow,
+	suggestPodcastForVideos,
+} from './podcast-playlist-match';
 
 /** The frontmatter key holding a playlist note's link to its podcast. */
 export const PODCAST_LINK_KEY = 'podcast';
+
+/** The frontmatter key on a show note listing the podcast playlists that link to it — the mirror. */
+export const LINKED_PLAYLISTS_KEY = 'youtube-playlists';
 
 /**
  * What the user chose for each of a channel's podcast playlists: playlistId → the show's feed URL, or
@@ -46,6 +65,30 @@ export interface PodcastPlaylistRow {
 	currentFeedUrl?: string;
 	/** Evidence-backed guess, used only where there's no existing link to preserve. */
 	suggestion?: PodcastPlaylistSuggestion;
+}
+
+/**
+ * A podcast playlist read off a tracked note, which knows the channel it belongs to.
+ *
+ * The base row doesn't, and doesn't need to: `add-feed.ts` builds rows from the API before any note
+ * exists and hands the choices straight to `syncPlaylists`, which is already inside the channel. A
+ * picker that lists every channel's playlists at once — the one that opens from a show's settings —
+ * needs each row to say whose it is, both to label it and to find its note.
+ */
+export interface TrackedPodcastPlaylist extends PodcastPlaylistRow {
+	channelFeedUrl: string;
+	channelTitle: string;
+	/** Where the note is, so a writer needn't go back through the manifest to find what it just read. */
+	notePath: string;
+}
+
+/**
+ * One playlist note's answer, as the mirror is built from it: where the note is, and which show it
+ * points at — `''` for none.
+ */
+export interface PlaylistLinkState {
+	notePath: string;
+	feedUrl: string;
 }
 
 /**
@@ -91,7 +134,7 @@ export function podcastShowLink(plugin: DownlinkPlugin, feedUrl: string, sourceP
  * derivation `feedNetworkPath` uses for a show's network: it means a show folder the user moved is still
  * recognized, and a link pointing at something that is no longer a tracked show simply doesn't appear.
  */
-export function readPodcastLinks(plugin: DownlinkPlugin, feed: DownlinkFeed): PodcastLinkChoices {
+function readPodcastLinks(plugin: DownlinkPlugin, feed: DownlinkFeed): PodcastLinkChoices {
 	const links: PodcastLinkChoices = new Map();
 
 	for (const entry of plugin.manifestStore.getByFeedUrl(feed.feedUrl)) {
@@ -119,9 +162,9 @@ export function readPodcastLinks(plugin: DownlinkPlugin, feed: DownlinkFeed): Po
  *
  * Suggestions are deliberately not filled in here — see `withSuggestions`.
  */
-export function trackedPodcastPlaylists(plugin: DownlinkPlugin, feed: DownlinkFeed): PodcastPlaylistRow[] {
+export function trackedPodcastPlaylists(plugin: DownlinkPlugin, feed: DownlinkFeed): TrackedPodcastPlaylist[] {
 	const links = readPodcastLinks(plugin, feed);
-	const rows: PodcastPlaylistRow[] = [];
+	const rows: TrackedPodcastPlaylist[] = [];
 
 	for (const entry of plugin.manifestStore.getByFeedUrl(feed.feedUrl)) {
 		if (entry.contentType !== 'youtube-playlist') continue;
@@ -137,10 +180,28 @@ export function trackedPodcastPlaylists(plugin: DownlinkPlugin, feed: DownlinkFe
 			title: typeof fm.title === 'string' ? fm.title : file.basename,
 			itemCount: typeof fm['item-count'] === 'number' ? fm['item-count'] : undefined,
 			currentFeedUrl: links.get(entry.sourceId),
+			channelFeedUrl: feed.feedUrl,
+			channelTitle: feed.title,
+			notePath: file.path,
 		});
 	}
 
 	return rows.sort((a, b) => a.title.localeCompare(b.title));
+}
+
+/**
+ * Every podcast playlist in the vault, across every channel — the list a show's own picker chooses from.
+ *
+ * Grouped by channel and then by title, so two channels' playlists of the same name sit apart rather
+ * than interleaved. Synchronous for the reason `trackedPodcastPlaylists` is: the show's settings modal
+ * decides whether its button is worth enabling off this count, before anything is awaited.
+ */
+export function trackedPodcastPlaylistsInVault(plugin: DownlinkPlugin): TrackedPodcastPlaylist[] {
+	return plugin.feedRegistry
+		.unique()
+		.filter((feed) => feed.type === 'youtube')
+		.flatMap((feed) => trackedPodcastPlaylists(plugin, feed))
+		.sort((a, b) => a.channelTitle.localeCompare(b.channelTitle) || a.title.localeCompare(b.title));
 }
 
 /**
@@ -157,31 +218,66 @@ export function trackedPodcastPlaylists(plugin: DownlinkPlugin, feed: DownlinkFe
  */
 export async function withSuggestions(
 	plugin: DownlinkPlugin,
-	rows: PodcastPlaylistRow[],
-	feed: DownlinkFeed,
-): Promise<PodcastPlaylistRow[]> {
-	const filled: PodcastPlaylistRow[] = [];
+	rows: TrackedPodcastPlaylist[],
+): Promise<TrackedPodcastPlaylist[]> {
+	const filled: TrackedPodcastPlaylist[] = [];
 
 	for (const row of rows) {
 		if (row.currentFeedUrl) {
 			filled.push(row);
 			continue;
 		}
-		const videoIds = trackedVideoIds(plugin, feed, row.playlistId);
+		const videoIds = trackedVideoIds(plugin, row.channelFeedUrl, row.playlistId);
 		filled.push({ ...row, suggestion: await suggestPodcastForVideos(plugin, videoIds) });
 	}
 
 	return filled;
 }
 
+/**
+ * Which of the vault's podcast playlists this show's episodes name, and how many episodes name each —
+ * playlistId → matches, for the show's own picker to pre-tick.
+ *
+ * Every *unlinked* row is scored, even for a show that already has links: Season 1 being linked is no
+ * reason not to suggest Season 2. "An existing link beats a suggestion" reads as two rules from this
+ * end — a row already linked here is ticked because the note says so, not because anything was scored,
+ * and a row linked to some *other* show is never proposed, since moving it is the user's call and the
+ * dialog says what a move would do.
+ */
+export async function suggestPlaylistsForShow(
+	plugin: DownlinkPlugin,
+	show: DownlinkFeed,
+	rows: TrackedPodcastPlaylist[],
+): Promise<Map<string, number>> {
+	const suggestions = new Map<string, number>();
+
+	for (const row of rows) {
+		if (row.currentFeedUrl) continue;
+		const videoIds = trackedVideoIds(plugin, row.channelFeedUrl, row.playlistId);
+		const matches = await countMatchesForShow(plugin, show, videoIds);
+		if (matches > 0) suggestions.set(row.playlistId, matches);
+	}
+
+	return suggestions;
+}
+
+/** The manifest entry of one playlist note, found through the channel it belongs to. */
+function playlistEntry(
+	plugin: DownlinkPlugin,
+	channelFeedUrl: string,
+	playlistId: string,
+): DownlinkManifestEntry | undefined {
+	return plugin.manifestStore
+		.getByFeedUrl(channelFeedUrl)
+		.find((entry) => entry.contentType === 'youtube-playlist' && entry.sourceId === playlistId);
+}
+
 /** The video ids a playlist note's `videos` list names, resolved through the manifest. */
-function trackedVideoIds(plugin: DownlinkPlugin, feed: DownlinkFeed, playlistId: string): Set<string> {
+function trackedVideoIds(plugin: DownlinkPlugin, channelFeedUrl: string, playlistId: string): Set<string> {
 	const ids = new Set<string>();
 
-	const playlistEntry = plugin.manifestStore
-		.getByFeedUrl(feed.feedUrl)
-		.find((entry) => entry.contentType === 'youtube-playlist' && entry.sourceId === playlistId);
-	const file = playlistEntry ? plugin.app.vault.getAbstractFileByPath(playlistEntry.path) : undefined;
+	const entry = playlistEntry(plugin, channelFeedUrl, playlistId);
+	const file = entry ? plugin.app.vault.getAbstractFileByPath(entry.path) : undefined;
 	if (!(file instanceof TFile)) return ids;
 
 	const videos: unknown = plugin.app.metadataCache.getFileCache(file)?.frontmatter?.videos;
@@ -190,19 +286,191 @@ function trackedVideoIds(plugin: DownlinkPlugin, feed: DownlinkFeed, playlistId:
 	for (const raw of videos) {
 		if (typeof raw !== 'string') continue;
 		const target = resolveLink(plugin, raw, file.path);
-		const entry = target ? plugin.manifestStore.getByPath(target.path) : undefined;
-		if (entry?.contentType === 'youtube-video') ids.add(entry.sourceId);
+		const video = target ? plugin.manifestStore.getByPath(target.path) : undefined;
+		if (video?.contentType === 'youtube-video') ids.add(video.sourceId);
 	}
 
 	return ids;
 }
 
 /**
- * Writes the user's choices onto the playlist notes that already exist.
+ * Every podcast playlist's answer, as the mirror is built from it: where its note is and which show it
+ * points at.
+ *
+ * Read off the cache through `trackedPodcastPlaylistsInVault`, so only playlists tracked with
+ * `is-podcast: true` count — a `podcast` link hand-written onto some other playlist note shows in
+ * backlinks and nowhere else. `overrides` is what a writer has just put on the notes, laid over the cache
+ * because the cache catches up asynchronously: a re-read a moment after a write still sees the old value,
+ * and a note created in the same pass isn't in it at all.
+ */
+export function playlistLinkStates(
+	plugin: DownlinkPlugin,
+	overrides?: Map<string, PlaylistLinkState>,
+): PlaylistLinkState[] {
+	const states = new Map<string, PlaylistLinkState>();
+
+	for (const row of trackedPodcastPlaylistsInVault(plugin)) {
+		states.set(row.playlistId, { notePath: row.notePath, feedUrl: row.currentFeedUrl ?? '' });
+	}
+	for (const [playlistId, state] of overrides ?? []) states.set(playlistId, state);
+
+	return [...states.values()];
+}
+
+/**
+ * Whether every playlist note's answer can be read yet — false while any tracked playlist note is
+ * still unindexed by the metadata cache.
+ *
+ * Only the refresh-time derivation asks. It reads the cache alone, and a startup refresh can run
+ * before the cache has caught up with the vault; reading "not indexed yet" as "not linked" would
+ * clear every show's mirror for one cycle and put it back on the next. Leaving the key alone is the
+ * safe direction, and it's the direction this errs in: a playlist note whose cache never resolves
+ * holds the derivation still rather than having it write something it can't stand behind. The
+ * immediate writers don't ask — a click has a warm cache, and add time covers its new notes with
+ * overrides.
+ */
+export function playlistCacheReady(plugin: DownlinkPlugin): boolean {
+	for (const entry of Object.values(plugin.manifestStore.toJSON())) {
+		if (entry.contentType !== 'youtube-playlist') continue;
+		const file = plugin.app.vault.getAbstractFileByPath(entry.path);
+		if (file instanceof TFile && !plugin.app.metadataCache.getFileCache(file)) return false;
+	}
+	return true;
+}
+
+/**
+ * The note paths of the playlists linking to a show, in the order they're written.
+ *
+ * Pure, and shared by the refresh and the immediate writers so the two produce the same bytes: a mirror
+ * the refresh disagreed with would be rewritten on every refresh, which on a synced vault is churn.
+ * Sorted with a bare `.sort()` — code-unit order — because `localeCompare` is ICU-dependent, and two
+ * machines sharing a vault could otherwise order the same list two ways.
+ */
+export function linkedPlaylistPaths(states: PlaylistLinkState[], showFeedUrl: string): string[] {
+	return states
+		.filter((state) => state.feedUrl === showFeedUrl)
+		.map((state) => state.notePath)
+		.sort();
+}
+
+/**
+ * Writes (or clears) a show note's mirror, in place on a frontmatter object.
+ *
+ * Plain wikilinks rather than aliased ones — the call the hub's `playlists` list makes — because a
+ * playlist note is named for its playlist, so the bare link already reads. A target that no longer exists
+ * is dropped rather than written as a dead link, and an empty list deletes the key rather than writing
+ * `[]`: set-or-delete, as `network` is.
+ */
+export function applyLinkedPlaylists(
+	plugin: DownlinkPlugin,
+	fm: Record<string, unknown>,
+	showNotePath: string,
+	playlistPaths: string[],
+): void {
+	const links = playlistPaths
+		.map((path) => wikilinkTo(plugin, path, showNotePath))
+		.filter((link): link is string => link !== undefined);
+	if (links.length > 0) {
+		fm[LINKED_PLAYLISTS_KEY] = links;
+	} else {
+		delete fm[LINKED_PLAYLISTS_KEY];
+	}
+}
+
+/**
+ * Redoes the mirror on each named show, after its playlist links moved.
+ *
+ * Reads the vault once, then one frontmatter pass per show. Silent about a URL that names no tracked
+ * podcast, or one with no folder note: there's nothing to mirror onto, and the caller has already
+ * written the record.
+ */
+export async function syncLinkedPlaylistsOnShows(
+	plugin: DownlinkPlugin,
+	showFeedUrls: Iterable<string>,
+	overrides: Map<string, PlaylistLinkState>,
+): Promise<void> {
+	const states = playlistLinkStates(plugin, overrides);
+
+	for (const feedUrl of new Set(showFeedUrls)) {
+		if (!feedUrl) continue;
+		const show = plugin.feedRegistry.getByFeedUrl(feedUrl);
+		if (!show || show.type !== 'podcast') continue;
+		const file = getFolderNote(plugin, show);
+		if (!file) continue;
+
+		const paths = linkedPlaylistPaths(states, feedUrl);
+		await plugin.app.fileManager.processFrontMatter(file, (fm: Record<string, unknown>) => {
+			applyLinkedPlaylists(plugin, fm, file.path, paths);
+		});
+	}
+}
+
+/**
+ * Writes choices onto the playlist notes that already exist — the one writer both doors go through.
  *
  * The counterpart to handing the same choices to `syncPlaylists` at add time, when the notes don't. One
  * frontmatter pass per changed playlist, and nothing is written for a row whose answer didn't move — a
- * refresh that rewrote every playlist note to change nothing is churn a synced vault pays for.
+ * refresh that rewrote every playlist note to change nothing is churn a synced vault pays for. The rows
+ * are what was read off the notes a moment ago, so "didn't move" is judged against the note rather than
+ * against whatever a dialog was seeded with.
+ *
+ * Then the mirror: every show a row with a choice pointed at before, or points at now — whether or
+ * not the answer moved — gets its `youtube-playlists` redone from what was just written laid over the
+ * cache (see `playlistLinkStates` for why the cache alone won't do). Redoing it for the unmoved rows
+ * too is what makes Link the repair for a show note whose link predates the mirror. `alsoMirror` is
+ * for a show the caller wants redone regardless of rows: the show's own door names itself.
+ *
+ * Always reports, even when nothing changed: from the show's side, nothing ticked with nothing linked is
+ * a click that deserves an answer. The channel's side wants Skip to stay silent, and gets that from its
+ * own wrapper rather than from a guard here.
+ */
+async function writePodcastLinks(
+	plugin: DownlinkPlugin,
+	rows: TrackedPodcastPlaylist[],
+	choices: PodcastLinkChoices,
+	alsoMirror: Iterable<string> = [],
+): Promise<void> {
+	let changed = 0;
+	const overrides = new Map<string, PlaylistLinkState>();
+	const affected = new Set<string>(alsoMirror);
+
+	for (const row of rows) {
+		const chosen = choices.get(row.playlistId);
+		if (chosen === undefined) continue;
+		// Before the "didn't move" test, on purpose: the mirror is redone for the unmoved rows' shows
+		// too, which is what lets Link repair a show note that has none.
+		if (row.currentFeedUrl) affected.add(row.currentFeedUrl);
+		if (chosen) affected.add(chosen);
+		if (chosen === (row.currentFeedUrl ?? '')) continue;
+
+		const file = plugin.app.vault.getAbstractFileByPath(row.notePath);
+		if (!(file instanceof TFile)) continue;
+
+		await plugin.app.fileManager.processFrontMatter(file, (fm: Record<string, unknown>) => {
+			applyPodcastLink(plugin, fm, file.path, chosen);
+		});
+		changed++;
+
+		overrides.set(row.playlistId, { notePath: file.path, feedUrl: chosen });
+	}
+
+	await syncLinkedPlaylistsOnShows(plugin, affected, overrides);
+
+	new Notice(
+		changed === 0
+			? 'Downlink: no podcast links changed.'
+			: `Downlink: updated ${changed} podcast link${changed === 1 ? '' : 's'}.`,
+	);
+}
+
+/**
+ * The channel's door: applies what its picker resolved, onto this channel's own playlist notes.
+ *
+ * An empty map is Skip, and Skip is silent — it's the same "nothing was asked about" the add-time path
+ * hands to `syncPlaylists`. Only the playlists tracked as podcasts are considered, which is every row
+ * the picker could have asked about; one that stopped being a podcast between the dialog opening and
+ * Link is left alone. Rows are re-read here rather than carried over from the dialog, so a note edited
+ * meanwhile is compared against what it says now.
  */
 export async function applyPodcastLinkChoices(
 	plugin: DownlinkPlugin,
@@ -210,29 +478,36 @@ export async function applyPodcastLinkChoices(
 	choices: PodcastLinkChoices,
 ): Promise<void> {
 	if (choices.size === 0) return;
+	await writePodcastLinks(plugin, trackedPodcastPlaylists(plugin, feed), choices);
+}
 
-	const current = readPodcastLinks(plugin, feed);
-	let changed = 0;
+/**
+ * The show's door: links every ticked playlist to this show and clears every unticked one that was
+ * linked here.
+ *
+ * Ticked means linked here, moving the playlist off another show if that's where it was — the dialog
+ * warned. Unticked and linked here means cleared: the picker offered it and the user said no. Unticked
+ * and anywhere else is left alone, because the show's picker was never asked about a link that isn't its
+ * own. An empty set with nothing linked here writes no playlist note, and the Notice says as much —
+ * but the show's own mirror is still redone, so the note agrees with the rows either way.
+ */
+export async function applyPlaylistLinksForShow(
+	plugin: DownlinkPlugin,
+	show: DownlinkFeed,
+	checked: Set<string>,
+): Promise<void> {
+	const rows = trackedPodcastPlaylistsInVault(plugin);
+	const choices: PodcastLinkChoices = new Map();
 
-	for (const entry of plugin.manifestStore.getByFeedUrl(feed.feedUrl)) {
-		if (entry.contentType !== 'youtube-playlist') continue;
-		const chosen = choices.get(entry.sourceId);
-		if (chosen === undefined || chosen === (current.get(entry.sourceId) ?? '')) continue;
-
-		const file = plugin.app.vault.getAbstractFileByPath(entry.path);
-		if (!(file instanceof TFile)) continue;
-
-		await plugin.app.fileManager.processFrontMatter(file, (fm: Record<string, unknown>) => {
-			applyPodcastLink(plugin, fm, file.path, chosen);
-		});
-		changed++;
+	for (const row of rows) {
+		if (checked.has(row.playlistId)) {
+			choices.set(row.playlistId, show.feedUrl);
+		} else if (row.currentFeedUrl === show.feedUrl) {
+			choices.set(row.playlistId, '');
+		}
 	}
 
-	new Notice(
-		changed === 0
-			? 'Downlink: no podcast links changed.'
-			: `Downlink: updated ${changed} podcast link${changed === 1 ? '' : 's'}.`,
-	);
+	await writePodcastLinks(plugin, rows, choices, [show.feedUrl]);
 }
 
 /** The file a `[[…|alias]]` in frontmatter points at, if it resolves. */

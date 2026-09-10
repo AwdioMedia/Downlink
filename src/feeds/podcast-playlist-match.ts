@@ -63,6 +63,28 @@ export async function suggestPodcastForVideos(
 }
 
 /**
+ * How many of `show`'s episodes name one of `videoIds` — the same question asked from the other end.
+ *
+ * `suggestPodcastForVideos` ranks every show against one playlist; this scores one show against one
+ * playlist, for the picker that opens from the show's own settings and has to choose *among playlists*.
+ * Same two tiers, same bound: the body scan runs only when the frontmatter pass found nothing for this
+ * show. Called once per unlinked podcast playlist in the vault, and tier two reads the same ten episode
+ * files for every one of them, so `cachedRead` pays for the disk once.
+ */
+export async function countMatchesForShow(
+	plugin: DownlinkPlugin,
+	show: DownlinkFeed,
+	videoIds: Set<string>,
+): Promise<number> {
+	if (videoIds.size === 0) return 0;
+
+	const fromFrontmatter = countByFrontmatter(plugin, [show], videoIds).get(show.feedUrl) ?? 0;
+	if (fromFrontmatter > 0) return fromFrontmatter;
+
+	return (await countByBody(plugin, [show], videoIds)).get(show.feedUrl) ?? 0;
+}
+
+/**
  * Tier one, free: every tracked episode's `link` frontmatter, out of the metadata cache.
  *
  * This is the case the feature was asked for — a publisher whose `<link>` is the YouTube URL — and it

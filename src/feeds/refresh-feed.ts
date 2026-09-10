@@ -63,7 +63,16 @@ import { ensureFolder, sanitizeFileName, uniqueNotePath } from '../utils/vault-p
 import { LIBRARY_WALK_VERSION, LibraryWalkResult, mergeUploads, walkChannelLibrary } from './youtube-library';
 import { syncShorts } from './youtube-shorts';
 import { ProgressNotice } from '../ui/progress-notice';
-import { PodcastLinkChoices, applyPodcastLink } from './podcast-playlist-link';
+import {
+	PlaylistLinkState,
+	PodcastLinkChoices,
+	applyLinkedPlaylists,
+	applyPodcastLink,
+	linkedPlaylistPaths,
+	playlistCacheReady,
+	playlistLinkStates,
+	syncLinkedPlaylistsOnShows,
+} from './podcast-playlist-link';
 
 /**
  * How many newly created notes between manifest checkpoints while saves are suspended.
@@ -101,6 +110,15 @@ export async function refreshFeed(
 	// Draws nothing unless something asks it to, so an ordinary refresh is as silent as it ever was.
 	const progress = new ProgressNotice();
 	try {
+		// A feed whose channel note is gone is one the delete guard has asked about and not been
+		// answered on, or one that predates the guard. Refreshing it anyway would rebuild its folder
+		// without the note — and a folder later restored from trash would collide with that. So it
+		// refuses, as the feed's own error, which is what the stop-monitoring prompt already says will
+		// happen; "Repair note tracking" finds exactly these feeds.
+		if (!getFolderNote(plugin, feed)) {
+			throw new Error('Channel note is missing — restore it, or stop monitoring this feed.');
+		}
+
 		const xml = await fetchFeedXml(feed.feedUrl);
 
 		const trackedEntries = plugin.manifestStore
@@ -319,6 +337,15 @@ async function updateChannelNote(
 		await syncXml(plugin, feed, channelFile, channelEntry, podcast.sourceXml, !wroteDescription);
 	}
 
+	// Read off the cache alone: this refresh wrote nothing to any playlist note, so there is nothing
+	// newer than the cache to lay over it. Computed out here so the callback stays a row of assignments.
+	// Undefined — leave the key exactly as it is — while a playlist note is still unindexed: a startup
+	// refresh can run before the metadata cache has caught up, and reading "not indexed yet" as "not
+	// linked" would clear every show's mirror for one cycle and put it back on the next.
+	const linkedPlaylists = playlistCacheReady(plugin)
+		? linkedPlaylistPaths(playlistLinkStates(plugin), feed.feedUrl)
+		: undefined;
+
 	await plugin.app.fileManager.processFrontMatter(channelFile, (fm: Record<string, unknown>) => {
 		// Re-asserted on every refresh, not just at creation, so notes that predate the folder-note
 		// layout (and any note a user stripped the class off by accident) pick it up.
@@ -341,6 +368,13 @@ async function updateChannelNote(
 			'network',
 			networkNote ? aliasedWikilink(plugin, networkNote, channelFile.path, networkName(feedNetworkPath(feed))) : undefined,
 		);
+		// The playlists on YouTube whose `podcast` key points at this show — derived from those notes
+		// the way `network` is derived from the folder, and set-or-delete for the same reason. The
+		// playlist note is the record, so a hand edit of this key is overwritten on the next refresh and
+		// the place to change a link is the playlist note, or either feed's settings. See
+		// `linkedPlaylistPaths` for why this has to come out byte-identical to what a link just made
+		// wrote here a moment ago.
+		if (linkedPlaylists) applyLinkedPlaylists(plugin, fm, channelFile.path, linkedPlaylists);
 		if (podcast.namespaces.length > 0) fm.namespaces = podcast.namespaces;
 		if (podcast.atomLink) fm['atom-link'] = podcast.atomLink;
 		if (podcast.itunesTitle) fm['itunes-title'] = podcast.itunesTitle;
@@ -535,11 +569,17 @@ async function syncPlaylists(
 
 		/** Where each playlist's note ended up, for the hub note's own list of them. */
 		const playlistPaths: string[] = [];
+		/** What each podcast playlist was just told to link to, for the show notes' mirrors below. */
+		const linkOverrides = new Map<string, PlaylistLinkState>();
 
 		for (const playlist of playlists) {
-			const existing = plugin.manifestStore
-				.getByFeedUrl(feed.feedUrl)
-				.find((entry) => entry.contentType === 'youtube-playlist' && entry.sourceId === playlist.playlistId);
+			// claimLive rather than a bare find: a record whose note is gone is dropped here, before the
+			// note is made again, or the new note's record sits beside the old one for good — and a
+			// playlist renamed meanwhile would get a fresh `Title 2.md` on every refresh.
+			const existing = await plugin.manifestStore.claimLive(
+				feed.feedUrl,
+				(entry) => entry.contentType === 'youtube-playlist' && entry.sourceId === playlist.playlistId,
+			);
 
 			const tracked = existing ? plugin.app.vault.getAbstractFileByPath(existing.path) : null;
 			let file: TFile;
@@ -617,9 +657,29 @@ async function syncPlaylists(
 
 			// Same stamp an item note gets, after the frontmatter for the same reason.
 			await stampModifiedTime(plugin, file, playlist.publishedAt);
+
+			// Recorded for the mirror only where YouTube says the playlist is a podcast — the fact the
+			// refresh-time derivation filters on — so the list written now and the list a later refresh
+			// would write agree.
+			const linkedPodcast = podcastLinks?.get(playlist.playlistId);
+			if (linkedPodcast !== undefined && playlist.isPodcast === true) {
+				linkOverrides.set(playlist.playlistId, { notePath: file.path, feedUrl: linkedPodcast });
+			}
 		}
 
 		await syncPlaylistsFolderNote(plugin, feed, folderPath, playlistPaths);
+
+		// The shows just linked get their `youtube-playlists` now rather than on their own next refresh.
+		// Laid over the cache because these notes were written moments ago and the cache hasn't caught
+		// up — see playlistLinkStates. Its own catch, so a failure here isn't reported as the playlists
+		// failing after every one of them was written.
+		if (podcastLinks && podcastLinks.size > 0) {
+			try {
+				await syncLinkedPlaylistsOnShows(plugin, podcastLinks.values(), linkOverrides);
+			} catch (error) {
+				console.error('[Downlink] Failed to mirror podcast links onto show notes:', error);
+			}
+		}
 	} catch (error) {
 		console.error('[Downlink] Failed to sync playlists:', error);
 	}
@@ -671,9 +731,8 @@ async function syncPlaylistsFolderNote(
 	const { vault } = plugin.app;
 	const notePath = `${folderPath}/${FOLDER_NOTE_BASENAME}.md`;
 
-	const existing = plugin.manifestStore
-		.getByFeedUrl(feed.feedUrl)
-		.find((entry) => entry.contentType === 'youtube-playlists');
+	// claimLive for the reason syncPlaylists uses it: a stale record is dropped before a note is made.
+	const existing = await plugin.manifestStore.claimLive(feed.feedUrl, (entry) => entry.contentType === 'youtube-playlists');
 	const tracked = existing ? vault.getAbstractFileByPath(existing.path) : null;
 
 	let file: TFile;

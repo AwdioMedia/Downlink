@@ -174,6 +174,9 @@ export default class DownlinkPlugin extends Plugin {
 		this.app.workspace.onLayoutReady(() => {
 			void (async () => {
 				await this.manifestStore.reconcile();
+				// Two records can't own one file. Before the refresh, and before any picker draws off the
+				// manifest; the pinned ids are the feeds' own channel notes, which no dedupe may drop.
+				await this.manifestStore.dropShadowedEntries(this.pinnedManifestIds());
 				if (data.legacyChannelNotesFolder) {
 					await migrateChannelNotesIntoFeedFolders(this, data.legacyChannelNotesFolder);
 				}
@@ -351,8 +354,14 @@ export default class DownlinkPlugin extends Plugin {
 		await this.savePluginData();
 	}
 
+	/** The manifest ids no repair may drop: each feed's own channel note, which the feed holds by id. */
+	private pinnedManifestIds(): ReadonlySet<string> {
+		return new Set(Object.values(this.feedRegistry.toJSON()).map((feed) => feed.channelNoteDownlinkId));
+	}
+
 	private async repairManifest(): Promise<void> {
 		const { repaired, missing } = await this.manifestStore.reconcile();
+		const dropped = await this.manifestStore.dropShadowedEntries(this.pinnedManifestIds());
 
 		// A missing channel note whose feed is still registered predates the delete guard (or
 		// was deleted while Obsidian was closed, so no 'delete' event ever fired for it) — route
@@ -378,13 +387,14 @@ export default class DownlinkPlugin extends Plugin {
 			orphanedFeedCount++;
 		}
 
-		if (repaired.length === 0 && missing.length === 0 && orphanedFeedCount === 0) {
+		if (repaired.length === 0 && missing.length === 0 && orphanedFeedCount === 0 && dropped.length === 0) {
 			new Notice('Downlink: all tracked notes are where expected.');
 			return;
 		}
 		new Notice(
 			`Downlink: repaired ${repaired.length} moved note(s), ${missing.length} could not be found` +
 				(orphanedFeedCount > 0 ? `, ${orphanedFeedCount} orphaned feed(s) found` : '') +
+				(dropped.length > 0 ? `, ${dropped.length} duplicate record(s) dropped` : '') +
 				'.',
 		);
 	}
