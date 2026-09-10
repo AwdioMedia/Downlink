@@ -62,10 +62,20 @@ unchanged.
 `season-number`, the same vocabulary covers both mediums and the pickers stop needing a medium
 check at all.
 
-**What's already in place:** `episodeSubfolder` takes the item, not the feed type, and
-`createItemNote` computes the subfolder for podcasts only by an explicit `isEpisode` test — the
-placement rules themselves are medium-agnostic. `DownlinkSubfolderStructure` lives on the feed, not
-on a podcast-specific record.
+**What's already in place:** `createItemNote`'s subfolder slot now has a branch on each side — a
+podcast's structure, and `videoSubfolder` for a channel — so a Year structure has a place to go rather
+than a `''` to replace. `DownlinkSubfolderStructure` lives on the feed, not on a podcast-specific
+record, and `yearFolderName` already accepts a `Date` or an ISO string, so a `YouTubeVideo.publishedAt`
+needs nothing new.
+
+**One thing to settle first, which didn't exist when this was written:** how a year composes with
+`Shorts/`. The two are different axes — one is "when", the other is "what kind" — so there are three
+candidate answers: shorts bypass the year entirely (`Shorts/`), shorts get years of their own
+(`Shorts/2024/`), or years hold shorts (`2024/Shorts/`). The second is the only one that keeps both
+promises, but it puts a channel's shorts two levels down and makes `Shorts/` a folder of folders,
+which is a different thing from the tab it currently stands for. Whichever it is, `videoSubfolder`
+becomes the composition point and the shorts sweep's containment test has to widen with it — it
+matches the channel folder exactly today.
 
 ### `<podcast:publisher>`
 
@@ -160,6 +170,15 @@ here: switching it on cannot delete notes that already exist, so it files new no
 "Remove shorts" pass would be a separate, per-feed, explicitly-asked-for action of its own — the
 argument the Reorganize button already makes.
 
+**Some of the pressure came off it.** Shorts now get a `Shorts/` folder of their own inside the
+channel's (see the Shorts section of `CLAUDE.md`), so a channel that is 40% shorts no longer
+interleaves them with its episodes in one wall of siblings — which was most of what made "ingest all
+of them" grate. What a filter would still buy is the disk and the API cost of ingesting them at all,
+which is a real thing to want and a smaller one. That placement also **settled the `undefined`
+question in the same direction from the other end**: `videoSubfolder` files an unknown at the channel
+root rather than in `Shorts/`, so a filter reading "include unknown" would agree with where the note
+already sits.
+
 ### Correcting `is-short` on notes that already exist
 
 The library walk marks `is-short` from the derived `UUSH…` playlist as it creates each note, and that
@@ -179,9 +198,15 @@ set as an argument, and the shorts walk would run on any refresh with a stale no
 feed. At ceil(shorts/50) units that's cheap but no longer free, and it would break the current
 guarantee that a steady-state refresh costs exactly one unit.
 
-**Worth doing when:** either someone reports a channel with an empty `is-short`, or the shorts filter
-above gets built — that filter is the thing that makes an unmarked back catalogue actually cost the user
-something.
+**This got more consequential, and it is now the strongest case in this section.** `is-short` used to be
+a checkbox nothing read; it is now what decides where a video note is *filed*. So a channel walked while
+the derivation was failing doesn't just carry an empty property — its shorts sit in the channel folder
+forever, mixed in with its episodes, and nothing will ever move them. `syncShorts` reads the note's own
+frontmatter, so the day the value is corrected the sweep files the note on the next refresh with no
+further work: fixing the marking fixes the filing for free.
+
+**Worth doing when:** someone reports a channel whose shorts aren't being filed, or the shorts filter
+above gets built.
 
 ### Channels above the library walk's ceiling
 

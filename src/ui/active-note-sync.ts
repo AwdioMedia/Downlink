@@ -191,6 +191,27 @@ export function syncNoteToPreview(plugin: DownlinkPlugin, file: TFile): void {
 			});
 			break;
 		}
+		case 'youtube-shorts': {
+			// The playlists hub's arrangement exactly, and for the same reason: this note has no identity
+			// of its own beyond a count, so the card it shows is the channel's.
+			//
+			// **No card grid, and that's the difference.** A playlist is a container note, so gridding a
+			// channel's playlists is previewing a set of things this note stands over; a short is an
+			// item-level note and a channel has hundreds, which is the one thing a card grid is never
+			// for. Browsing them is a Bases view over the folder.
+			const feed = plugin.feedRegistry.getByFeedUrl(entry.feedUrl);
+			const channelFm = feed ? getChannelFrontmatter(plugin, feed) : undefined;
+			const card = channelFm
+				? youTubeChannelCard(channelFm, file)
+				: { title: String(fm.title ?? file.basename) };
+			view.showInfoCard({
+				...card,
+				// After the spread: the borrowed card is the channel's, and this note is not a channel.
+				kind,
+				rows: [...shortsHubRows(fm), ...(card.rows ?? [])],
+			});
+			break;
+		}
 		case 'youtube-playlist': {
 			const feed = plugin.feedRegistry.getByFeedUrl(entry.feedUrl);
 			view.showInfoCard({
@@ -394,6 +415,13 @@ function resolveLinkedNotes(plugin: DownlinkPlugin, value: unknown, file: TFile)
 function playlistsHubRows(fm: Record<string, unknown>): PreviewMetaRow[] {
 	const rows: PreviewMetaRow[] = [];
 	pushRow(rows, 'Playlists', formatCount(fm['playlist-count']));
+	return rows;
+}
+
+/** The same, for the shorts folder note: how many of the channel's videos are shorts. */
+function shortsHubRows(fm: Record<string, unknown>): PreviewMetaRow[] {
+	const rows: PreviewMetaRow[] = [];
+	pushRow(rows, 'Shorts', formatCount(fm['shorts-count']));
 	return rows;
 }
 

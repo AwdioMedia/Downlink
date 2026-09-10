@@ -25,7 +25,7 @@ Downlink transforms RSS feeds (podcasts, YouTube, blogs, etc.) into a local know
 # YouTube
 - bring your own API key
 - the channel's whole library, not just the fifteen videos its RSS feed carries
-- shorts marked as shorts, which the Data API itself will not tell you
+- shorts marked as shorts and filed into a `Shorts` folder of their own — which the Data API itself will not tell you
 - link a channel's YouTube podcasts to the RSS feeds they mirror — suggested for you where your
   episodes already point at the videos
 

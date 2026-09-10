@@ -29,4 +29,8 @@ export const CONTENT_KINDS: Record<DownlinkContentType, ContentKind> = {
 	// the hub stands for the whole set, the way YouTube's Playlists tab does.
 	'youtube-playlists': { label: 'Playlists', icon: 'list-video' },
 	'youtube-playlist': { label: 'Playlist', icon: 'list-video' },
+	// A phone held upright, for the same reason the explorer badges one: a short is vertical video, and
+	// the shape says it where a word would have to. There's no singular entry beside this one — a short
+	// is a `youtube-video` that happens to be filed in that folder, and its kind line should say so.
+	'youtube-shorts': { label: 'Shorts', icon: 'smartphone' },
 };

@@ -8,6 +8,9 @@
 //     Playlists/
 //       index.md                   <- the channel's playlists, as a set
 //       Obsidian.md                <- one playlist: an ordinary note, not a folder note
+//     Shorts/
+//       index.md                   <- the channel's shorts, as a set
+//       Vault tour in 60s.md       <- one short: an ordinary video note, not a folder note
 //     <video notes>
 //
 // `folderNoteEntry` is the single answer to "what note stands for this folder", and every behavior
@@ -17,8 +20,9 @@
 
 import { TFile } from 'obsidian';
 import DownlinkPlugin from '../main';
-import { DownlinkContentType, DownlinkManifestEntry } from '../types';
+import { DownlinkContentType, DownlinkFeed, DownlinkManifestEntry } from '../types';
 import { ensureListEntry } from '../utils/frontmatter';
+import { aliasedWikilink } from '../utils/wikilinks';
 
 /** Basename every folder note is created with — the web's own name for "the page this directory is". */
 export const FOLDER_NOTE_BASENAME = 'index';
@@ -33,15 +37,17 @@ export const FOLDER_NOTE_CSS_CLASS = 'folder-note';
 /**
  * Content types that stand for a whole folder rather than one thing inside it.
  *
- * `youtube-playlists` (plural) is the `Playlists` folder's note. A single `youtube-playlist` is
- * deliberately **not** here: a playlist is an ordinary note in that folder, like an episode is in a
- * feed's.
+ * `youtube-playlists` (plural) is the `Playlists` folder's note, and `youtube-shorts` the `Shorts`
+ * folder's. A single `youtube-playlist` is deliberately **not** here: a playlist is an ordinary note in
+ * that folder, like an episode is in a feed's — and a short is the same, which is why the shorts entry
+ * has no singular counterpart to leave out.
  */
 const CONTAINER_TYPES: readonly DownlinkContentType[] = [
 	'podcast-show',
 	'podcast-network',
 	'youtube-channel',
 	'youtube-playlists',
+	'youtube-shorts',
 ];
 
 /**
@@ -139,6 +145,35 @@ export function getFolderNote(plugin: DownlinkPlugin, feed: { channelNoteDownlin
 	const entry = plugin.manifestStore.get(feed.channelNoteDownlinkId);
 	const file = entry ? plugin.app.vault.getAbstractFileByPath(entry.path) : undefined;
 	return file instanceof TFile ? file : undefined;
+}
+
+/**
+ * Builds the wikilink an item note stores to point back at its channel-level note. Folders alone
+ * can't carry that relationship — a user can move an episode/video note anywhere in the vault —
+ * so it lives in the item's own frontmatter, where Obsidian also keeps it correct across renames
+ * of the channel note.
+ *
+ * `fileToLinktext` picks the shortest form that still resolves: the bare basename when it's unique
+ * in the vault, the full path when another note shares that name. Returns undefined when the
+ * channel note can't be resolved (deleted, or its manifest entry is gone), so a refresh leaves any
+ * existing link alone rather than replacing it with a broken one.
+ *
+ * Aliased to the feed's title — see aliasedWikilink for why every link to a folder note has to be.
+ *
+ * Here rather than in refresh-feed.ts, which is where it was written and where all but one of its
+ * callers still live: youtube-shorts.ts needs it too, and importing it from there would have made a
+ * cycle out of two modules that only ever call each other's functions at runtime. This module already
+ * owns `getFolderNote`, which is the half of the answer that does the work.
+ */
+export function channelNoteLink(
+	plugin: DownlinkPlugin,
+	feed: Pick<DownlinkFeed, 'channelNoteDownlinkId' | 'title'>,
+	itemNotePath: string,
+): string | undefined {
+	const channelFile = getFolderNote(plugin, feed);
+	if (!channelFile) return undefined;
+
+	return aliasedWikilink(plugin, channelFile, itemNotePath, feed.title);
 }
 
 /** Claims Downlink's entry in the note's `cssclasses`, leaving anything else in there alone. */

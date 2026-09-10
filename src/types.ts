@@ -324,7 +324,12 @@ export type DownlinkContentType =
 	| 'youtube-playlist'
 	/** Plural, and a different thing: the `Playlists` folder's own note, one per channel, standing
 	 *  for the whole set the way YouTube's Playlists tab does. */
-	| 'youtube-playlists';
+	| 'youtube-playlists'
+	/** The `Shorts` folder's own note, one per channel, standing for the channel's shorts the way
+	 *  YouTube's Shorts tab does. Plural like `youtube-playlists` and for the same reason — but with
+	 *  no singular counterpart, because a short is an ordinary `youtube-video` note that happens to
+	 *  be filed in that folder, not a kind of its own. */
+	| 'youtube-shorts';
 
 export interface DownlinkManifestEntry {
 	/** UUID written into the note's `downlink-id` frontmatter field; the entry's key in DownlinkManifest. */

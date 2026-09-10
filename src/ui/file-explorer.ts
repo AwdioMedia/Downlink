@@ -32,10 +32,11 @@ export const FEED_ICONS: Record<DownlinkFeedType, string> = {
 };
 
 /**
- * What a folder is, drawn from the note that stands for it: a feed's folder shows its feed type, and
- * a channel's `Playlists` folder gets `list-video`. Individual playlist notes are deliberately
- * absent — they're ordinary notes in that folder, and badging each one would repeat what the folder
- * they're in already says.
+ * What a folder is, drawn from the note that stands for it: a feed's folder shows its feed type, a
+ * channel's `Playlists` folder gets `list-video` and its `Shorts` folder a phone. Individual playlist
+ * notes are deliberately absent — they're ordinary notes in that folder, and badging each one would
+ * repeat what the folder they're in already says. Video notes inside `Shorts` are absent for the same
+ * reason, which is also why there is no singular shorts type to leave out.
  */
 const CONTAINER_ICONS: Partial<Record<DownlinkContentType, string>> = {
 	'podcast-show': FEED_ICONS.podcast,
@@ -44,6 +45,11 @@ const CONTAINER_ICONS: Partial<Record<DownlinkContentType, string>> = {
 	'podcast-network': 'network',
 	'youtube-channel': FEED_ICONS.youtube,
 	'youtube-playlists': 'list-video',
+	// A phone held upright is what a short *is* — vertical video — and it reads at badge size where
+	// anything trying to say "short" in the abstract would not. Checked against the bundled Lucide set
+	// before use, with the usual care: a single-word icon id is an unquoted key in obsidian.asar's
+	// minified icon map, so grepping for `"smartphone":[` finds nothing and reads as missing.
+	'youtube-shorts': 'smartphone',
 };
 
 const BADGE_CLASS = 'downlink-folder-badge';

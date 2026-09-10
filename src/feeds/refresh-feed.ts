@@ -47,9 +47,10 @@ import { seedChapterHashes, syncChapters } from './chapter-sync';
 import { embedsTranscripts, seedTranscriptHashes, syncTranscript } from './transcript-sync';
 import { TranscriptFetched, fetchTranscript, selectTranscript, transcriptSection } from './transcripts';
 import { embedsSourceXml, seedXmlHashes, syncXml, xmlSection } from './xml-section';
-import { episodeSubfolder, subfolderStructureFor } from './subfolders';
+import { episodeSubfolder, subfolderStructureFor, videoSubfolder } from './subfolders';
 import { flattenHtmlToText } from '../utils/html-text';
 import {
+	channelNoteLink,
 	ensureAlias,
 	ensureFolderNoteCssClass,
 	FOLDER_NOTE_BASENAME,
@@ -60,6 +61,7 @@ import { feedNetworkPath, networkName, syncPodcastNetworkNote } from './podcast-
 import { aliasedWikilink, wikilinkTo } from '../utils/wikilinks';
 import { ensureFolder, sanitizeFileName, uniqueNotePath } from '../utils/vault-paths';
 import { LIBRARY_WALK_VERSION, LibraryWalkResult, mergeUploads, walkChannelLibrary } from './youtube-library';
+import { syncShorts } from './youtube-shorts';
 import { ProgressNotice } from '../ui/progress-notice';
 import { PodcastLinkChoices, applyPodcastLink } from './podcast-playlist-link';
 
@@ -224,6 +226,12 @@ export async function refreshFeed(
 			// and duplicated on the next refresh.
 			await plugin.manifestStore.resumeSaves();
 		}
+
+		// After the loop, and before the playlist sync: a playlist note writes a `videos` list of
+		// wikilinks to video notes, so a short filed after that would make `renameFile` rewrite the note
+		// it had just finished writing. New shorts were already created in the right folder by
+		// createItemNote — this is what reaches the ones a vault already had.
+		if (!isEpisode) await syncShorts(plugin, feed);
 
 		// After the loop: playlist notes link to video notes, and the ones created this cycle only
 		// exist as of now.
@@ -873,15 +881,20 @@ async function createItemNote(
 	const sourceId = isEpisode ? (item as PodcastEpisode).guid : (item as YouTubeVideo).videoId;
 
 	// Which subfolder of the feed's own folder this note belongs in — '' for the folder itself, which
-	// is what a flat feed, an unseasoned episode, or a YouTube video all resolve to. `episodeFolderPath`
-	// stays the feed root: the playlists folder, the folder note, the network the show sits in and the
-	// folder-note migration all key off it, and it is not this note's parent to redefine.
+	// is what a flat feed, an unseasoned episode, or a full-length video all resolve to.
+	// `episodeFolderPath` stays the feed root: the playlists folder, the folder note, the network the
+	// show sits in and the folder-note migration all key off it, and it is not this note's parent to
+	// redefine.
+	//
+	// The two mediums ask different questions of the same slot. A podcast's is a structure the user
+	// picked; a channel's is not a choice at all — a short goes in `Shorts` and everything else stays
+	// put. See src/feeds/subfolders.ts.
 	const subfolder = isEpisode
 		? episodeSubfolder(
 				subfolderStructureFor(feed, plugin.settings.subfolderStructure),
 				item as PodcastEpisode,
 			)
-		: '';
+		: videoSubfolder(item as YouTubeVideo);
 	const folderPath = subfolder ? `${feed.episodeFolderPath}/${subfolder}` : feed.episodeFolderPath;
 
 	// The episode folder can go missing the same way a channel note can (user deletes it, moves
@@ -1101,26 +1114,6 @@ async function resolveEpisodeTranscript(
 	// came back with, and seeding those is what lets the *next* refresh ask a conditional question
 	// instead of downloading every transcript in the window a second time.
 	return fetched.status === 'fetched' ? { fetched, transcript } : undefined;
-}
-
-/**
- * Builds the wikilink an item note stores to point back at its channel-level note. Folders alone
- * can't carry that relationship — a user can move an episode/video note anywhere in the vault —
- * so it lives in the item's own frontmatter, where Obsidian also keeps it correct across renames
- * of the channel note.
- *
- * `fileToLinktext` picks the shortest form that still resolves: the bare basename when it's unique
- * in the vault, the full path when another note shares that name. Returns undefined when the
- * channel note can't be resolved (deleted, or its manifest entry is gone), so a refresh leaves any
- * existing link alone rather than replacing it with a broken one.
- *
- * Aliased to the feed's title — see aliasedWikilink for why every link to a folder note has to be.
- */
-function channelNoteLink(plugin: DownlinkPlugin, feed: DownlinkFeed, itemNotePath: string): string | undefined {
-	const channelFile = getFolderNote(plugin, feed);
-	if (!channelFile) return undefined;
-
-	return aliasedWikilink(plugin, channelFile, itemNotePath, feed.title);
 }
 
 function applyItemFrontmatter(

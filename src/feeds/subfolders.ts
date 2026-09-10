@@ -1,20 +1,25 @@
-// Where an episode note is filed inside its show's folder.
+// Where an item note is filed inside its feed's folder.
 //
 // A feed owns one folder; until now every episode note in it was a sibling of every other, which
 // works until a show has a few hundred of them and the file explorer becomes a wall. The note-dates
 // pass (src/feeds/note-dates.ts) already puts that wall in release order — this is the other half,
-// breaking it into folders small enough to read.
+// breaking it into folders small enough to read. A YouTube channel has had the same wall since the
+// uploads-playlist walk started landing whole libraries, and `Shorts` is the first cut through it.
 //
 // Three structures and no more. Volumes ("Episodes 101-200") was specified and dropped: it needs a
 // rank per episode, and the only honest sources for one are `<itunes:episode>`, which a great many
 // feeds don't publish, and position within the feed's window, which slides. A folder boundary that
 // moves depending on how much of a feed the publisher happens to be serving is worse than no folder.
 //
+// The two mediums part company on whether there is a question to ask at all. A podcast episode's
+// folder is a choice with three defensible answers, so it gets an option list, a vault default and a
+// per-feed override; a video's is not, so `videoSubfolder` takes no structure and reads no setting.
+//
 // This module owns the option list the way refresh-scheduler.ts owns REFRESH_INTERVAL_OPTIONS and
 // media-player.ts owns SKIP_INTERVAL_OPTIONS: the settings tab, the add-feed picker and the feed
 // settings modal all read it, so none of them can drift from the others.
 
-import { DownlinkFeed, DownlinkSubfolderStructure, PodcastEpisode } from '../types';
+import { DownlinkFeed, DownlinkSubfolderStructure, PodcastEpisode, YouTubeVideo } from '../types';
 
 export const SUBFOLDER_STRUCTURE_OPTIONS: { value: DownlinkSubfolderStructure; label: string }[] = [
 	{ value: 'seasons', label: 'Season' },
@@ -129,11 +134,54 @@ export function noteSubfolder(
 }
 
 /**
+ * The folder inside a channel's own folder that holds its Shorts.
+ *
+ * A name rather than a structure, because there is nothing to choose: a short is a short. Podcast
+ * episodes get a picker because "by season" and "by year" are two defensible answers to one question;
+ * here there is one answer, so no setting on the feed, no vault default and no dropdown.
+ */
+export const SHORTS_FOLDER_NAME = 'Shorts';
+
+/**
+ * The folder this video belongs in, relative to its channel's own folder — `'Shorts'` or `''`.
+ *
+ * YouTube gives shorts a tab of their own beside a channel's videos and playlists, and they are the
+ * one part of a library that reads as a different kind of thing; the folder is that tab. Everything
+ * else stays at the channel root, which is what `''` means here exactly as it does for an episode with
+ * no season.
+ *
+ * `=== true`, never truthiness. `isShort` is undefined for a back-catalogue video whose shorts lookup
+ * couldn't answer (see `fetchShortVideoIds`), and "didn't find out" has to file at the channel root
+ * rather than read as "not a short" — the same distinction `applyItemFrontmatter` makes when it
+ * declines to write the key at all rather than writing a `false` it can't stand behind.
+ */
+export function videoSubfolder(video: Pick<YouTubeVideo, 'isShort'>): string {
+	return video.isShort === true ? SHORTS_FOLDER_NAME : '';
+}
+
+/**
+ * The same question asked of a note rather than of a feed item — what the shorts sweep reads.
+ *
+ * Off the note's own frontmatter for the reason `noteSubfolder` is: the note is the record. It matters
+ * more here than it does for a season, because a walked video's `isShort` is only ever seen on the
+ * pass that created its note — the Atom window can never re-reach it, so the note is the only place
+ * that value still exists.
+ */
+export function noteVideoSubfolder(frontmatter: Record<string, unknown> | undefined): string {
+	return frontmatter?.['is-short'] === true ? SHORTS_FOLDER_NAME : '';
+}
+
+/**
  * Every folder name a structure can produce, as a test — what the reorganize pass uses to tell a
  * folder it made from one the user made.
  *
  * Deliberately covers all three structures at once rather than only the active one: switching from
  * Season to Year has to be able to empty the season folders it's leaving behind.
+ *
+ * `Shorts` is deliberately **not** here, and neither is `Playlists`. This is the test `pruneEmptyFolders`
+ * trashes an empty folder on, so every name it accepts is a name Downlink claims the right to delete —
+ * and a show whose author happens to keep a `Shorts` folder of their own inside it is not Downlink's to
+ * tidy away. The shorts sweep carries its own containment test for the same reason.
  */
 export function isStructureFolderName(name: string): boolean {
 	return /^Season \d+$/.test(name) || /^\d{4}$/.test(name);
