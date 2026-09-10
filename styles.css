@@ -47,7 +47,8 @@
  *
  * Artwork is the only part of the panel that gives up space — it's sized off the pane's height
  * (see .downlink-preview-art-primary), shrinking toward a floor so the transport controls above
- * and details below are never clipped. It is never hidden, however short the pane gets. */
+ * and details below are never clipped. It is never hidden, however short the pane gets — except a
+ * channel's banner strip, the one level that identifies nothing (see its rule below). */
 .downlink-preview-art {
 	display: flex;
 	flex-direction: column;
@@ -87,6 +88,71 @@
  * cropping is the lesser evil there. */
 .downlink-preview-art-primary.downlink-preview-art-wide {
 	aspect-ratio: 16 / 9;
+}
+
+/* A YouTube channel's banner: a strip across the top of the block with the avatar centred beneath it,
+ * the arrangement of youtube.com's own channel header. It was withheld from the panel on the argument
+ * that a wide header reads as a strip in a sidebar — but a strip is what a banner *is*, and the avatar
+ * under it still does the identifying.
+ *
+ * The crop is one number both the strip and the avatar's reserve below read, so the two can't drift.
+ * What `bannerExternalUrl` returns is the whole 16:9 upload (YouTube also serves it to TVs), and the
+ * band YouTube shows out of it depends on the device: 1546 / 423 is its minimum safe area — the region
+ * it guarantees visible everywhere — which is what a narrow pane shows, so nothing the channel could
+ * count on being seen is cut. The container query below widens it to the desktop crop. */
+.downlink-preview-art {
+	--downlink-banner-ratio: calc(1546 / 423);
+}
+
+/* `cover` against the crop, the way the viewer's own banner rule does it (.downlink-lightbox-banner).
+ * Capped at 720px like the stage (--downlink-stage-width), so a popped-out window doesn't get a
+ * wall-to-wall banner over a 360px avatar. Its lightbox pane is the *uncropped* upload — the reason
+ * it's a pane of its own there rather than riding in the avatar's. */
+.downlink-preview-art-banner {
+	width: min(100%, 720px);
+	aspect-ratio: var(--downlink-banner-ratio);
+	object-fit: cover;
+	object-position: center;
+	background: var(--background-secondary);
+	border-radius: var(--radius-m);
+	cursor: zoom-in;
+}
+
+/* With a banner above it, the avatar's reserve grows by what the strip costs the column: its height
+ * at this pane's width (the strip's own width formula, over the crop) plus the block's gap. The 200px
+ * is the same everything-else reserve as the plain rule; only the strip's share is added. */
+.downlink-preview-art.has-banner .downlink-preview-art-primary {
+	width: min(
+		100%,
+		360px,
+		max(150px, calc(100cqh - 200px - (min(100cqw, 720px) / var(--downlink-banner-ratio) + var(--size-4-2))))
+	);
+}
+
+/* Wide enough for youtube.com's desktop crop (2560 / 423). Switching the one number switches the crop
+ * and the reserve together. The strip gets *shorter* crossing this line — that's the crop changing,
+ * not a bug. */
+@container downlink-preview (min-width: 700px) {
+	.downlink-preview-art {
+		--downlink-banner-ratio: calc(2560 / 423);
+	}
+}
+
+/* The one piece of artwork the short-pane rules do hide (see the note below the thumbnail rules).
+ * Every other level identifies the thing on screen and stays put however short the pane gets; the
+ * banner identifies nothing — the avatar under it does — and at this height it's what pushes the
+ * details off the bottom: 100cqh - 200px is 220px here, and the strip's share takes the avatar to
+ * its floor. Same threshold as the volume slider's. The reserve goes back with it, or the avatar
+ * would shrink for a strip that isn't there. Hidden by a rule rather than the `hidden` property, so
+ * the [hidden] gotcha never comes into it. */
+@container downlink-preview (max-height: 420px) {
+	.downlink-preview-art-banner {
+		display: none;
+	}
+
+	.downlink-preview-art.has-banner .downlink-preview-art-primary {
+		width: min(100%, 360px, max(150px, calc(100cqh - 200px)));
+	}
 }
 
 /* The details band: artwork thumbnails in a narrow left column, the title and detail rows filling
@@ -181,7 +247,8 @@ img.downlink-preview-art-round {
 /* Note: artwork is deliberately never hidden at small pane sizes. It shrinks toward its floor,
  * and once even that no longer fits, the panel scrolls (.downlink-preview-view's overflow-y)
  * rather than dropping the art — showing the artwork always takes priority over avoiding a
- * scrollbar. */
+ * scrollbar. The banner strip above a channel's avatar is the one exception, for the reason its
+ * short-pane rule gives: it's the level that identifies nothing. */
 
 /* The Preview artwork viewer mirrors the DOM and class names of Obsidian's own fullscreen image
  * viewer (1.13.4+), so core's `.lightbox` rules do the real styling and this inherits its theming —

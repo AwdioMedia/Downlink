@@ -228,7 +228,8 @@ export function syncNoteToPreview(plugin: DownlinkPlugin, file: TFile): void {
 }
 
 /**
- * The card for a YouTube channel note's own frontmatter — avatar, @handle, description and counts.
+ * The card for a YouTube channel note's own frontmatter — banner, avatar, @handle, description and
+ * counts.
  *
  * Takes the frontmatter rather than reading it, because the playlists hub renders this same card
  * from a *different* note's frontmatter: the channel's. `file` is only the fallback for a title, so
@@ -238,10 +239,9 @@ function youTubeChannelCard(fm: Record<string, unknown>, file: TFile): PreviewCa
 	return {
 		title: text(fm.title) ?? file.basename,
 		artwork: [
-			// The banner is reachable in the fullscreen viewer but never drawn in the panel. It's a
-			// wide header image — a strip in a sidebar, where the avatar is what identifies the
-			// channel — and full width is what it was always waiting for.
-			{ url: fm['banner-url'] as string | undefined, label: 'Banner', viewerOnly: true },
+			// The banner frames the avatar from above, the way youtube.com's own channel header reads.
+			// It's already sized (`=w2560`) at write time in refresh-feed.ts, so it goes in as stored.
+			{ url: fm['banner-url'] as string | undefined, label: 'Banner', banner: true },
 			{ url: fm['image-url'] as string | undefined, label: 'Avatar', shape: 'round' },
 		],
 		subtitle: fm.handle as string | undefined,

@@ -368,11 +368,11 @@ second tile rather than a second surface.
 
 ### Per-feed channel dashboard
 
-A full-width view for one channel or show. The channel banner (`banner-url`) is **already ingested
-for this**, and is still not drawn in the Preview panel itself — a wide header image reads as a strip
-in a narrow sidebar. It is now reachable from Preview's fullscreen viewer, as a `viewerOnly` artwork
-level on the channel card, which is the first surface with the width to show it properly. A banner
-across the top of a dedicated channel view is still the placement this is waiting for.
+A full-width view for one channel or show. The channel banner (`banner-url`) is **already ingested**,
+and Preview now draws it as a header strip above the avatar on the channel card, with the crop
+following the pane's width and the uncropped upload one keypress away in the artwork viewer (see
+CLAUDE.md, YouTube ingestion). A dedicated view would carry the same strip at the desktop crop across
+its top, over the listing of videos the panel refuses to show — the width this image was made for.
 
 ### Playlists view
 

@@ -64,12 +64,15 @@ export interface ArtworkCandidate {
 	 */
 	shape?: 'round' | 'wide';
 	/**
-	 * Reachable in the fullscreen viewer, but never drawn in the panel — not as the primary image,
-	 * not as a thumbnail. For levels whose shape only works at full width: a YouTube channel banner
-	 * is a wide header image that reads as a strip in a sidebar, where the avatar is what identifies
-	 * the channel. It rides along with the level that *is* drawn rather than needing its own surface.
+	 * Drawn as a full-width strip across the top of the artwork block, above the primary image, and
+	 * first in the fullscreen viewer. A YouTube channel banner is the case: a wide header image that
+	 * frames the avatar the way youtube.com's own header does. It never competes to *be* the primary
+	 * and never becomes a thumbnail — 64px of a 6:1 strip beside a round avatar is the mistake this
+	 * flag exists to prevent. Its viewer pane is the whole uncropped upload, which is why it stays a
+	 * pane of its own rather than riding in the avatar's (LightboxImage.bannerUrl is the feed-search
+	 * arrangement, where an arrow press has to stay one step per result).
 	 */
-	viewerOnly?: boolean;
+	banner?: boolean;
 }
 
 /** A candidate that survived renderArtwork's "does it actually have a URL" pass. */
@@ -158,7 +161,9 @@ export interface PreviewCardDisplay {
 	kind?: PreviewKind;
 	/** Broadest → most specific, exactly as loadEpisode's levels: the most specific one with a URL
 	 *  becomes the large image and the rest become labelled thumbnails (see renderArtwork). A
-	 *  playlist uses both levels — its cover, over the avatar of the channel that owns it. */
+	 *  playlist uses both levels — its cover, over the avatar of the channel that owns it. A level
+	 *  flagged `banner` is the exception: drawn as a strip above the primary image rather than
+	 *  competing to be it (a channel's banner over its avatar). */
 	artwork?: ArtworkCandidate[];
 	/** Rendered directly under the title, above the description (YouTube's @handle). */
 	subtitle?: string;
@@ -1738,7 +1743,13 @@ export class PreviewView extends ItemView {
 	 * thumbnails to show.
 	 *
 	 * Clicking any of them opens the whole stack rather than that one image, so the lightbox's arrow
-	 * keys move between the levels — which is also what gives a `viewerOnly` level somewhere to be.
+	 * keys move between the levels, in the order they're drawn — a banner first, since it's on top.
+	 *
+	 * A `banner` level is drawn only when this block hosts the primary image — neither option below
+	 * is set. It's a header strip that frames the image under it, and on the other two paths the
+	 * subject is inside the player and this block sits *below* it, where a strip would read as a
+	 * header under a video. Dropped from the viewer too on those paths: a level nothing on screen
+	 * points at has no place in it. No caller passes one there today, so this is one condition.
 	 *
 	 * `thumbnailsOnly` drops the promotion and stacks every level in the thumbnail column instead, for
 	 * when something above is already showing the picture (a playing video — see renderEpisodeArtwork).
@@ -1765,24 +1776,32 @@ export class PreviewView extends ItemView {
 			artwork.unshift({ ...candidate, url });
 		}
 
-		// Leaves `drawn` holding just the broader levels to render as thumbnails — or every level, when
-		// there's no primary image to be broader *than*.
-		const drawn = artwork.filter((art) => !art.viewerOnly);
+		// A banner frames the primary image from above, so it only exists where this block is hosting
+		// that image (see the doc comment). Banners never compete to be the primary or become a
+		// thumbnail; `drawn` holds the rest — the levels to promote from and render as thumbnails.
+		const hostsBlock = !options?.thumbnailsOnly && !options?.primary;
+		const banners = hostsBlock ? artwork.filter((art) => art.banner) : [];
+		const drawn = artwork.filter((art) => !art.banner);
 		const primary = options?.thumbnailsOnly ? undefined : drawn.pop();
 
 		// Thumbnails run most specific → broadest, the reverse of the order the candidates arrive in,
 		// so they read as a zoom out from the primary image: with a chapter image playing large, the
 		// episode's own art sits nearest it and the show cover furthest.
 		const thumbnails = drawn.reverse();
-		if (!primary && thumbnails.length === 0) return;
+		if (banners.length === 0 && !primary && thumbnails.length === 0) return;
 
-		// The viewer's order is the panel's reading order — primary first, then the thumbnails as
-		// they sit beside it — with the undrawn levels last, since nothing on screen points at them.
-		const images: LightboxImage[] = [
-			...(primary ? [primary] : []),
-			...thumbnails,
-			...artwork.filter((art) => art.viewerOnly),
-		].map((art) => ({ url: art.url, label: art.label, alt: `${art.label}: ${alt}` }));
+		// The viewer's order is the panel's reading order, top to bottom: the banner strip, the primary
+		// image under it, then the thumbnails as they sit beside the details.
+		const images: LightboxImage[] = [...banners, ...(primary ? [primary] : []), ...thumbnails].map(
+			(art) => ({ url: art.url, label: art.label, alt: `${art.label}: ${alt}` }),
+		);
+
+		// Before the primary, so DOM order is reading order. The class is what lets the avatar's height
+		// reserve grow by the strip above it (styles.css); resetView() clears it along with the block.
+		if (banners.length > 0) this.artEl.addClass('has-banner');
+		for (const banner of banners) {
+			this.createArtImage(this.artEl, banner, alt, images, 'downlink-preview-art-banner');
+		}
 
 		if (primary) {
 			const host = options?.primary;
@@ -1954,6 +1973,10 @@ export class PreviewView extends ItemView {
 		// have called this is exactly what the lock stops.)
 		this.mediaHostEl.empty();
 		this.artEl.empty();
+		// The class describes what the block holds, and this is what clears it. Here rather than toggled
+		// in renderArtwork, because the empty state and a YouTube video never call renderArtwork and
+		// would otherwise inherit it from the last channel card.
+		this.artEl.removeClass('has-banner');
 		this.trackSwitchHostEl.empty();
 		this.thumbsHostEl.empty();
 		this.metaEl.empty();
