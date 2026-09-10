@@ -16,7 +16,7 @@ import { suggestPodcastForVideos } from './podcast-playlist-match';
 import { ensureAlias, ensureFolderNoteCssClass, FOLDER_NOTE_BASENAME } from './folder-note';
 import { resolveNetworkFolder } from './podcast-network';
 import { feedPublishesSeasons } from './subfolders';
-import { createUniqueFolder, ensureFolder, sanitizeFileName } from '../utils/vault-paths';
+import { createUniqueFolder, ensureFolder, qualifiedFileName, sanitizeFileName } from '../utils/vault-paths';
 
 export interface AddFeedOptions {
 	/**
@@ -83,10 +83,13 @@ export async function addFeed(
 	let title: string;
 	/** The channel's id, kept for the podcast-playlist question below. Only ever set for YouTube. */
 	let channelId = '';
+	/** The channel's `@handle`, kept for the folder name below. Only ever set for YouTube, and only when the API gave one. */
+	let handle: string | undefined;
 	if (youtubeApiKey) {
 		const channel = await fetchYouTubeChannelMetadata(youtubeApiKey, parseYouTubeFeed(xml).channel);
 		title = channel.title;
 		channelId = channel.channelId;
+		handle = channel.handle;
 	} else {
 		parsed = parsePodcastFeed(xml);
 		title = parsed.podcast.title;
@@ -118,10 +121,20 @@ export async function addFeed(
 
 	// The folder comes first, because the channel note now lives in it: the feed's folder *is* the
 	// channel, and its note is the hub the folder opens (see src/feeds/folder-note.ts).
-	const folderName = sanitizeFileName(title);
+	//
+	// Its name is the title, and only when that's already taken — a podcast and its YouTube simulcast
+	// share a title by design — does it say what kind of feed this is: `Title (@handle)` for a channel,
+	// `Title (RSS)` for a show, with ` 2` left as the last resort for a name the user already holds.
+	// Collision-only so nothing changes for the vault that never collides, and so the pair sorts
+	// together in the explorer (a bare `@handle` sorts above every letter, far from its twin). `RSS`
+	// rather than `Podcast` because it's shorter and names the source. The handle is read once, here:
+	// a channel that later changes it keeps its folder, the same rule a renamed title follows.
+	const qualifier = type === 'youtube' ? (handle?.trim() || 'YouTube') : 'RSS';
+	const parent = networkFolder ? `${networkFolder}/` : '';
 	const episodeFolderPath = await createUniqueFolder(
 		vault,
-		networkFolder ? `${networkFolder}/${folderName}` : folderName,
+		`${parent}${sanitizeFileName(title)}`,
+		`${parent}${qualifiedFileName(title, qualifier)}`,
 	);
 
 	const channelNoteFile = await vault.create(`${episodeFolderPath}/${FOLDER_NOTE_BASENAME}.md`, '');

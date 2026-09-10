@@ -87,7 +87,11 @@ function escapeReservedName(value: string): string {
 	return dot === -1 ? `${value}_` : `${stem}_${value.slice(dot)}`;
 }
 
-export function sanitizeFileName(name: string): string {
+/**
+ * A title made safe as one path component on all three platforms. `maxBytes` exists for
+ * qualifiedFileName below, which has to leave room for a suffix; every other caller takes the cap.
+ */
+export function sanitizeFileName(name: string, maxBytes = MAX_NAME_BYTES): string {
 	// Obsidian normalizes vault paths to NFC before they reach disk, so measure the same form it
 	// will write — otherwise a decomposed "é" is counted as two codepoints and budgeted as three
 	// bytes more than it costs.
@@ -103,9 +107,29 @@ export function sanitizeFileName(name: string): string {
 	// double dash the publisher actually typed is left as they wrote it.
 	cleaned = trimEdges(cleaned.replace(ILLEGAL_CHARS, '-'));
 
-	cleaned = escapeReservedName(trimEdges(truncateToBytes(cleaned, MAX_NAME_BYTES)));
+	cleaned = escapeReservedName(trimEdges(truncateToBytes(cleaned, maxBytes)));
 
 	return cleaned.length > 0 ? cleaned : 'Untitled';
+}
+
+/**
+ * `Title (qualifier)` — a feed folder's name when the bare title is already taken, e.g.
+ * `Everybody Knows But Me (@everybodyknowspodcast)` beside the podcast of the same name. See
+ * createUniqueFolder for where it's tried and src/feeds/add-feed.ts for how the qualifier is chosen.
+ *
+ * The suffix's bytes are reserved out of the *title's* budget rather than sanitizing the composed
+ * string, because truncateToBytes cuts from the end and prefers a word boundary: a title long enough
+ * to hit the cap (a CJK one gets there at ~60 characters) would lose the handle — the one part that
+ * tells the two folders apart — and keep the part it shares with its neighbour. A handle is at most
+ * 30 characters of `[A-Za-z0-9._-]` plus its `@`, so the reservation is 33 bytes at most, and the
+ * whole name stays inside the same 180-byte cap the dedupe headroom is budgeted against.
+ *
+ * The qualifier is sanitized too. That's a no-op for every qualifier add-feed passes today, and it's
+ * what keeps this safe to hand something else later.
+ */
+export function qualifiedFileName(title: string, qualifier: string): string {
+	const suffix = ` (${sanitizeFileName(qualifier)})`;
+	return `${sanitizeFileName(title, MAX_NAME_BYTES - encoder.encode(suffix).length)}${suffix}`;
 }
 
 /**
@@ -134,13 +158,25 @@ export async function ensureFolder(vault: Vault, path: string): Promise<void> {
 	}
 }
 
-/** Creates `basePath`, or `basePath 2`, `basePath 3`, ... if it's already taken. Returns the created path. */
-export async function createUniqueFolder(vault: Vault, basePath: string): Promise<string> {
+/**
+ * Creates `basePath` if it's free; otherwise `qualifiedPath`, when given; otherwise the first free
+ * `<stem> 2`, `<stem> 3`, ... where the stem is `qualifiedPath` if given and `basePath` if not.
+ * Returns the created path.
+ *
+ * The qualified name is tried before the number because a number says nothing about which of two
+ * same-titled feeds this is, where `Title (@handle)` or `Title (RSS)` does — see qualifiedFileName.
+ * The number stays as the last resort, since the user can already hold a folder by either name.
+ */
+export async function createUniqueFolder(vault: Vault, basePath: string, qualifiedPath?: string): Promise<string> {
 	let candidate = basePath;
-	let suffix = 2;
-	while (pathIsTaken(vault, candidate)) {
-		candidate = `${basePath} ${suffix}`;
-		suffix++;
+	if (pathIsTaken(vault, candidate)) {
+		const stem = qualifiedPath ?? basePath;
+		candidate = stem;
+		let suffix = 2;
+		while (pathIsTaken(vault, candidate)) {
+			candidate = `${stem} ${suffix}`;
+			suffix++;
+		}
 	}
 	await vault.createFolder(candidate);
 	return candidate;
