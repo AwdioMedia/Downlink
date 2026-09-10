@@ -27,6 +27,7 @@ import { fetchFeedXml } from './fetch-feed';
 import { hasHeading, readSection, replaceSection } from './note-sections';
 import { finishCollection, noUpdates, updateTitle, type UpdateCollection } from './pending-updates';
 import { parsePodcastFeed } from './podcast-rss-parser';
+import { youtubeHashtagUrl } from './resolve-youtube-feed-url';
 import { reviewsUpdates } from './update-mode';
 import { parseYouTubeFeed } from './youtube-feed-parser';
 
@@ -47,28 +48,93 @@ export function entryHeading(contentType: DownlinkContentType): string {
 }
 
 /**
- * Neutralizes a leading `#` on any line of a YouTube description.
+ * Escapes a `#` that would open an ATX heading in a YouTube description.
  *
- * YouTube descriptions are plain text, so Obsidian reads them as Markdown, and a `#` at the start of
- * a line means something there that it didn't mean at the source. Two concrete problems, not just
- * cosmetic ones:
+ * YouTube descriptions are plain text, so Obsidian reads them as Markdown, and `# ` at the start of a
+ * line means something there that it didn't mean at the source: it opens an H1. Both the Preview
+ * panel and replaceSection slice a section from its heading to the next H1, so a heading inside the
+ * text would silently truncate the description it's part of.
  *
- * - `# ` opens an H1, which would split the description section in two. Both the player and the
- *   section replacement below slice from a heading to the next H1, so a heading inside the text
- *   would silently truncate the description it's part of.
- * - `#hashtag`, which creators put in descriptions constantly, becomes a real Obsidian tag. Those
- *   land in the vault's global tag namespace, so a few hundred ingested videos would bury the user's
- *   own tags under `#shorts`, `#ad` and whatever else the channel writes.
+ * **Only the heading case.** `#hashtag` is not a heading — ATX requires the space after the `#` — and
+ * it's a different problem with a different answer, handled by linkYouTubeHashtags below. One regex
+ * doing both jobs is exactly what left 25 of an episode's 26 hashtags as live tags while mangling the
+ * first one with a backslash.
  *
- * Only the leading `#` is escaped. `*`, `_` and `[` can technically be read as Markdown too, but
- * those degrade to slightly-off emphasis rather than a broken section or a polluted tag pane, and
- * escaping them would litter the user's body text with backslashes for a much smaller gain.
+ * `[ \t]*` rather than `\s*`: under the `m` flag `\s` matches newlines too, so the leading run could
+ * swallow blank lines and shift the match off the line it was meant for.
  */
-export function escapeYouTubeDescription(description: string): string {
+export function escapeYouTubeHeadings(description: string): string {
+	return description.replace(/^([ \t]*)#(?=#{0,5}(?:\s|$))/gm, '$1\\#');
+}
+
+/**
+ * A hashtag as *Obsidian* would read one — its own tag regex, read out of `obsidian.asar`.
+ *
+ * Copied rather than approximated, because the target is exactly the set of tokens Obsidian would
+ * otherwise make a tag of. The obvious hand-written version — letters, numbers, `_` and `-` — reads
+ * like the same thing and isn't: Obsidian's is a *negated* class, so it accepts emoji and a long tail
+ * of symbols that a positive class silently leaves behind as live tags.
+ *
+ * `/` is the one deliberate departure. Obsidian accepts it for nested tags, but a YouTube hashtag
+ * stops there, so linking `#a/b` whole would point at a page that does not exist. Excluded, it
+ * links `#a` and leaves `/b` as text — which still leaves no tag behind, because the `#` has been
+ * consumed into the link and `/b` cannot start one on its own.
+ */
+const HASHTAG = /(^|\s)#([^\u2000-\u206F\u2E00-\u2E7F'!"#$%&()*+,.:;<=>?@^`{|}~[\]\\\s/]+)/gu;
+/** Obsidian's `/^#\d+$/`: a purely numeric token isn't a tag, and in prose it means "number one". */
+const NUMERIC_ONLY = /^\d+$/;
+
+/**
+ * Turns a publisher's hashtags into links to YouTube's own hashtag pages.
+ *
+ * **A `#` on YouTube and a `#` in Obsidian are homographs, not the same character doing the same
+ * job.** On YouTube `#podcasts` is a link into *YouTube's* namespace; in a note it's a link into the
+ * *user's vault-wide* one. So passing it through untouched isn't fidelity — it silently re-points the
+ * publisher's link at a namespace they never wrote in, and buries the user's own tags under `#tgif`
+ * and `#blossom` from every channel ingested. See CLAUDE.md's Tags section. Linking it out is the
+ * reading that keeps both halves: it renders as `#podcasts`, it clicks through to where the publisher
+ * aimed it, and it is not a tag.
+ *
+ * **The output is safe for the same reason the input match is**, and that is the assumption the whole
+ * approach rests on: the word boundary above is Obsidian's own, so the `#` in `[#podcasts](…)` —
+ * preceded by `[` — can never be read as a tag either. Verified against the tag regex in
+ * `obsidian.asar` rather than assumed; if that ever stops holding, the fallback is `[&#35;…](…)`,
+ * which renders identically and leaves no literal `#` behind to match.
+ *
+ * The charset's own reasoning lives on HASHTAG above. A purely numeric token is left alone, which is
+ * both what Obsidian does and what the prose means.
+ */
+export function linkYouTubeHashtags(description: string): string {
+	return description.replace(HASHTAG, (match: string, lead: string, tag: string) =>
+		NUMERIC_ONLY.test(tag) ? match : `${lead}[#${tag}](${youtubeHashtagUrl(tag)})`,
+	);
+}
+
+/**
+ * A YouTube description as it should sit in a note body.
+ *
+ * Headings first, then hashtags, and that order is safe rather than arbitrary: the heading pass only
+ * ever writes `\#`, and a `#` preceded by a backslash fails the hashtag pass's word-boundary test.
+ */
+export function renderYouTubeDescription(description: string): string {
+	return linkYouTubeHashtags(escapeYouTubeHeadings(description));
+}
+
+/**
+ * How Downlink used to render a YouTube description, kept only so it can recognize its own past work.
+ *
+ * Both description hashes are taken over the *rendered* body, so changing the rendering moves
+ * `sourceDescriptionHash` for every note still inside a feed's window. The pending update that
+ * produces is wanted — it's the migration path, and its diff shows the hashtags becoming links, which
+ * is a real change to a real note. The change *date* it would record is not: the publisher edited
+ * nothing. trackDescriptionDrift uses this to tell those two apart. Deletable once vaults have moved
+ * past it, exactly as pruneKeywordsFromTags is.
+ */
+export function legacyYouTubeDescription(description: string): string {
 	return description.replace(/^(\s*)#/gm, '$1\\#');
 }
 
-/** The description as it should appear in a note body — HTML passes through, plain text is escaped. */
+/** The description as it should appear in a note body — HTML passes through, plain text is rendered. */
 export function descriptionBody(
 	item: PodcastEpisode | YouTubeVideo | undefined,
 	isEpisode: boolean,
@@ -78,7 +144,22 @@ export function descriptionBody(
 	// embedded HTML natively, so it needs no escaping. A YouTube description does — see above.
 	const description = isEpisode ? (item as PodcastEpisode).description : (item as YouTubeVideo).description;
 	if (!description) return undefined;
-	return isEpisode ? description : escapeYouTubeDescription(description);
+	return isEpisode ? description : renderYouTubeDescription(description);
+}
+
+/**
+ * The same description under the previous renderer, or nothing where the renderer never changed.
+ *
+ * A podcast's body is the publisher's HTML verbatim and always has been, so there is no older form of
+ * it to recognize. See legacyYouTubeDescription for what this is for.
+ */
+export function legacyDescriptionBody(
+	item: PodcastEpisode | YouTubeVideo | undefined,
+	isEpisode: boolean,
+): string | undefined {
+	if (!item || isEpisode) return undefined;
+	const description = (item as YouTubeVideo).description;
+	return description ? legacyYouTubeDescription(description) : undefined;
 }
 
 /**
@@ -220,14 +301,14 @@ export async function syncDescription(
 	entry: DownlinkManifestEntry,
 	body: string | undefined,
 	heading: string,
-	options: { backfill?: boolean; canWriteBody?: boolean } = {},
+	options: { backfill?: boolean; canWriteBody?: boolean; legacyBody?: string } = {},
 ): Promise<{ changes: string[]; wrote: boolean }> {
-	const { backfill = true, canWriteBody = true } = options;
+	const { backfill = true, canWriteBody = true, legacyBody } = options;
 
 	// Nothing published. trackDescriptionDrift leaves both hashes alone for this, which is what keeps a
 	// source that has dropped its description from blanking the note's copy of it — the same refusal
 	// collectDescriptionUpdates makes when it settles one instead of applying it.
-	if (body === undefined) return { changes: trackDescriptionDrift(entry, body), wrote: false };
+	if (body === undefined) return { changes: trackDescriptionDrift(entry, body, legacyBody), wrote: false };
 
 	const incoming = hashText(body);
 	let wrote = false;
@@ -241,7 +322,7 @@ export async function syncDescription(
 		wrote = true;
 	}
 
-	const changes = trackDescriptionDrift(entry, body);
+	const changes = trackDescriptionDrift(entry, body, legacyBody);
 
 	// Already what the note holds — either it always was, or the append above has just made it so.
 	if (entry.descriptionHash === incoming) return { changes, wrote };
@@ -286,9 +367,17 @@ async function appendDescription(plugin: DownlinkPlugin, file: TFile, heading: s
  * Takes the body text rather than the item it came from, so a show note — whose description arrives
  * with the channel metadata rather than out of the item loop — tracks through the same two hashes.
  *
+ * `legacyBody` is the same description under Downlink's previous renderer, where there is one. It
+ * is what keeps a change to that renderer from being recorded as a change the *publisher* made —
+ * see legacyYouTubeDescription.
+ *
  * Returns the full list of change dates, newest last.
  */
-export function trackDescriptionDrift(entry: DownlinkManifestEntry, body: string | undefined): string[] {
+export function trackDescriptionDrift(
+	entry: DownlinkManifestEntry,
+	body: string | undefined,
+	legacyBody?: string,
+): string[] {
 	if (body === undefined) return entry.descriptionChanges ?? [];
 
 	const incoming = hashText(body);
@@ -303,8 +392,15 @@ export function trackDescriptionDrift(entry: DownlinkManifestEntry, body: string
 	}
 
 	if (entry.sourceDescriptionHash !== incoming) {
+		// Downlink's own renderer moved rather than the publisher's text: the stored hash is what this
+		// exact description used to render to. The divergence from `descriptionHash` is left standing,
+		// because that pending update *is* the migration and its diff shows the hashtags becoming links.
+		// A change date would not be — it would be Downlink inventing an edit that nobody made.
+		const rerendered = legacyBody !== undefined && entry.sourceDescriptionHash === hashText(legacyBody);
 		entry.sourceDescriptionHash = incoming;
-		entry.descriptionChanges = [...(entry.descriptionChanges ?? []), new Date().toISOString().slice(0, 10)];
+		if (!rerendered) {
+			entry.descriptionChanges = [...(entry.descriptionChanges ?? []), new Date().toISOString().slice(0, 10)];
+		}
 	}
 
 	return entry.descriptionChanges ?? [];

@@ -80,6 +80,16 @@ export function youtubeFeedUrl(channelId: string): string {
 	return `https://www.youtube.com/feeds/videos.xml?channel_id=${channelId}`;
 }
 
+/**
+ * A hashtag's own page on youtube.com — where a `#podcasts` in a description points at the source.
+ *
+ * Lowercased because YouTube canonicalizes its hashtag pages that way; the link *text* keeps the
+ * publisher's own casing. Encoded because a hashtag is as often non-Latin as a channel name is.
+ */
+export function youtubeHashtagUrl(tag: string): string {
+	return `https://www.youtube.com/hashtag/${encodeURIComponent(tag.toLowerCase())}`;
+}
+
 export async function resolveYouTubeFeedUrl(rawInput: string, apiKey: string): Promise<string> {
 	const rawUrl = rawInput.trim();
 

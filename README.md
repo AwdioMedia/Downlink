@@ -143,6 +143,7 @@ Create databases
 
 **Does Downlink use tags?**
 > No. Obsidian users hold strong opinions on how best to implement tags in their vaults and we don't want to muddy up your systems. We use folders out of necessity, but won't complicate your vaults much more than that.
+> Publisher hashtags are the one thing that could sneak past that. A YouTube description often ends in twenty or more of them, and a `#podcasts` sitting in a note body is an Obsidian tag — in *your* vault-wide namespace, not YouTube's. So Downlink writes them as links to YouTube's own hashtag pages instead: they read as `#podcasts`, they click through to where the creator pointed them, and your tag pane stays yours.
 
 **Are media files going to eat up all my disc space?**
 > We default to streaming to save you disc space. You can choose to download media files by default in advanced settings.

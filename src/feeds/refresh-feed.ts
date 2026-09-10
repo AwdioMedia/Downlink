@@ -34,9 +34,10 @@ import {
 	descriptionBody,
 	descriptionSection,
 	entryHeading,
-	escapeYouTubeDescription,
 	headedSection,
 	joinSections,
+	legacyDescriptionBody,
+	renderYouTubeDescription,
 	syncDescription,
 	syncShowDescription,
 	trackDescriptionDrift,
@@ -543,7 +544,7 @@ async function syncPlaylists(
 					notePath,
 					headedSection(
 						DESCRIPTION_HEADING,
-						playlist.description ? escapeYouTubeDescription(playlist.description) : undefined,
+						playlist.description ? renderYouTubeDescription(playlist.description) : undefined,
 					),
 					// Same reasoning as an item note's, one level up: a channel's playlists sort by when
 					// they were made rather than by when Downlink first happened to see them.
@@ -998,6 +999,9 @@ async function updateItemNoteFrontmatter(
 		entry,
 		descriptionBody(item, isEpisode),
 		entryHeading(isEpisode ? 'podcast-episode' : 'youtube-video'),
+		// See legacyYouTubeDescription: this is what tells a change to Downlink's own renderer apart
+		// from a change the creator made, so only the second one is recorded as one.
+		{ legacyBody: legacyDescriptionBody(item, isEpisode) },
 	);
 
 	// The same call syncTranscript makes below, and safe to make twice: selectTranscript is a pure

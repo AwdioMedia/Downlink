@@ -262,6 +262,32 @@ tracking to it means an extra `channels.list` call on every apply, and `trackedT
 `description-sync.ts` would need the channel type only once that call exists. Revisit once the show
 note's arrangement has proven itself across a few feeds.
 
+### Hashtags in the three places that still leak them
+
+A publisher's `#hashtag` in a YouTube description is now a link to YouTube's own hashtag page rather
+than a tag in the user's vault — see CLAUDE.md's Tags section for why those two things are not the
+same character doing the same job. Three other paths can still put a bare `#token` into a note body,
+and each was left alone deliberately rather than missed:
+
+**A plain-text podcast `<description>`.** `descriptionBody` escapes nothing for podcasts, on the
+reasoning that a `<description>` is HTML by convention and Obsidian renders embedded HTML natively.
+Many are plain text, and a hashtag in one becomes a tag. **Linking out is the wrong fix here**: it is
+not a YouTube hashtag, and there is no directory it points at that Downlink could name without
+inventing one — so the answer is escaping, which reopens the question of whether a backslash reads
+acceptably in the body. Worth doing when someone reports it; the volume is nothing like YouTube's,
+where hashtags arrive twenty at a time.
+
+**Transcript speech.** `escapeSpeech`'s `LINE_START_MARKER` matches `#{1,6}\s`, so it catches a
+heading and not `#hashtag`, and a mid-speech `#` was never in scope — the one-line invariant makes
+markdown *blocks* impossible, not inline tags. Rare in practice: a speaker says "hashtag blessed",
+they don't pronounce the glyph, so this only bites on a transcript whose author typed one in.
+
+**Chapter titles.** `escapeCell` escapes `|` and nothing else. A chapter titled `#sponsored` would be
+a tag. Rarer still, and the fix is the same open question as the podcast description's.
+
+All three share one unresolved question, which is why they are one item and not three: **what a
+neutralized hashtag should look like when there is no link to turn it into.** Settle that once.
+
 ### Source XML for YouTube notes
 
 Podcast notes now carry the publisher's own markup in a `# XML` section — the feed header on the
