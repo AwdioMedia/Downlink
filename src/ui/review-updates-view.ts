@@ -171,10 +171,11 @@ export class ReviewUpdatesView extends ItemView {
 		if (collection.updates.length === 0) {
 			// Collecting can empty the set by settling entries that were counted but unresolvable, so say
 			// which happened rather than reporting a flat "nothing to update" over real work.
-			const settled = collection.settled.gone + collection.settled.matched;
+			const { gone, matched, edited } = collection.settled;
+			const settled = gone + matched + edited;
 			new Notice(
 				settled > 0
-					? `Downlink: nothing to review — ${settled} ${settled === 1 ? 'item was' : 'items were'} already up to date or no longer in the feed.`
+					? `Downlink: nothing to review — ${settled} ${settled === 1 ? 'item was' : 'items were'} already up to date, no longer in the feed, or edited by you.`
 					: action.nothing,
 			);
 			this.load(undefined);
@@ -335,7 +336,7 @@ export class ReviewUpdatesView extends ItemView {
 			});
 		}
 
-		const { gone, matched } = collection.settled;
+		const { gone, matched, edited } = collection.settled;
 		const { unavailable } = collection;
 
 		// Said out loud so a count that dropped between the dashboard and this screen reads as an answer
@@ -351,6 +352,17 @@ export class ReviewUpdatesView extends ItemView {
 		if (matched > 0) {
 			status.createDiv({
 				text: `${matched} already ${plural(matched, 'matches', 'match')} the source, and ${plural(matched, 'was', 'were')} left alone.`,
+			});
+		}
+
+		if (edited > 0) {
+			// Only ever the re-render case: these were pending because Downlink would write the section
+			// differently today, and the note no longer holds what Downlink wrote. Said plainly, because
+			// "we left your edits alone" is the reassurance, not an apology for a missing row.
+			status.createDiv({
+				text:
+					`${edited} ${plural(edited, 'note has', 'notes have')} been edited since Downlink wrote ${plural(edited, 'it', 'them')}, ` +
+					`so ${plural(edited, 'it was', 'they were')} left alone.`,
 			});
 		}
 

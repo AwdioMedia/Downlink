@@ -68,6 +68,15 @@ export interface SettledUpdates {
 	matched: number;
 	/** The source no longer carries this item at all — see collectionFor's note on windows. */
 	gone: number;
+	/**
+	 * The note's section is no longer what Downlink wrote, and the only reason it was pending is that
+	 * Downlink's own renderer moved on. That makes the difference the user's own work, and a re-render
+	 * has no business proposing to replace it — so the version is claimed and nothing is offered.
+	 *
+	 * A note whose *source* has genuinely drifted is never settled this way: it is offered with the
+	 * user's own text on the left, which is the whole point of the review.
+	 */
+	edited: number;
 }
 
 export interface UpdateCollection {
@@ -102,7 +111,7 @@ export function updateTitle(plugin: DownlinkPlugin, file: TFile): string {
 
 /** An empty result — the collectors' early returns, and the accumulator each of them fills. */
 export function noUpdates(kind: DownlinkUpdateKind, feed: DownlinkFeed, error?: string): UpdateCollection {
-	return { kind, feed, updates: [], settled: { matched: 0, gone: 0 }, unavailable: 0, error };
+	return { kind, feed, updates: [], settled: { matched: 0, gone: 0, edited: 0 }, unavailable: 0, error };
 }
 
 /**
@@ -115,7 +124,8 @@ export function noUpdates(kind: DownlinkUpdateKind, feed: DownlinkFeed, error?: 
  * them false again.
  */
 export async function finishCollection(plugin: DownlinkPlugin, collection: UpdateCollection): Promise<UpdateCollection> {
-	if (collection.settled.matched + collection.settled.gone > 0) await plugin.manifestStore.save();
+	const { matched, gone, edited } = collection.settled;
+	if (matched + gone + edited > 0) await plugin.manifestStore.save();
 	return collection;
 }
 

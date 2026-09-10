@@ -29,7 +29,7 @@ import { finishCollection, noUpdates, updateTitle, type UpdateCollection } from 
 import { parsePodcastFeed } from './podcast-rss-parser';
 import { youtubeHashtagUrl } from './resolve-youtube-feed-url';
 import { reviewsUpdates } from './update-mode';
-import { parseYouTubeFeed } from './youtube-feed-parser';
+import { fetchYouTubeVideoDetails, requireYouTubeApiKey } from './youtube-api';
 
 /** The H1 each medium's description lives under, in its own vocabulary. */
 export const SHOW_NOTES_HEADING = 'Show Notes';
@@ -132,6 +132,39 @@ export function renderYouTubeDescription(description: string): string {
  */
 export function legacyYouTubeDescription(description: string): string {
 	return description.replace(/^(\s*)#/gm, '$1\\#');
+}
+
+/**
+ * Which generation of the YouTube description renderer wrote a note's body.
+ *
+ * 1 — hashtags as links to YouTube's hashtag pages; a `#` escaped only where it would open a
+ *     heading. Everything before that escaped the first `#` of a line and nothing else.
+ *
+ * **Bumping this offers every tracked YouTube video note a re-render in Downlink Review**, which is
+ * not free: one `videos.list` call per 50 notes when the review is opened, and a diff row for every
+ * note whose description actually renders differently. Bump it only when the *rendering* changes —
+ * the two hashes above already cover the source changing.
+ */
+export const DESCRIPTION_RENDER_VERSION = 1;
+
+/** Whether this note's body was written by a renderer older than the current one. */
+function renderIsStale(entry: DownlinkManifestEntry): boolean {
+	return entry.contentType === 'youtube-video' && (entry.descriptionRenderVersion ?? 0) < DESCRIPTION_RENDER_VERSION;
+}
+
+/**
+ * Records that this note's body is what the current renderer would write.
+ *
+ * Called wherever `descriptionHash` moves — the body having just been written is exactly what makes
+ * the claim true — and wherever an entry is settled, which is the other way of saying "there is
+ * nothing left for a re-render to offer here".
+ *
+ * YouTube videos only: a podcast description is the publisher's HTML verbatim, so there is no
+ * rendering of it to version, and writing the key for 1,400 episode entries would be noise in
+ * data.json.
+ */
+function claimRenderVersion(entry: DownlinkManifestEntry): void {
+	if (entry.contentType === 'youtube-video') entry.descriptionRenderVersion = DESCRIPTION_RENDER_VERSION;
 }
 
 /** The description as it should appear in a note body — HTML passes through, plain text is rendered. */
@@ -319,6 +352,7 @@ export async function syncDescription(
 	if (backfill && canWriteBody && entry.descriptionHash === undefined && !hasHeading(plugin, file, heading)) {
 		await appendDescription(plugin, file, heading, body);
 		entry.descriptionHash = incoming;
+		claimRenderVersion(entry);
 		wrote = true;
 	}
 
@@ -338,6 +372,7 @@ export async function syncDescription(
 
 	await replaceSection(plugin, file, heading, body);
 	entry.descriptionHash = incoming;
+	claimRenderVersion(entry);
 	return { changes, wrote: true };
 }
 
@@ -387,7 +422,13 @@ export function trackDescriptionDrift(
 		// changes that happened before now, so both sides are seeded to the current text — a note
 		// ingested before this existed is assumed to match rather than reported as drifted.
 		entry.sourceDescriptionHash = incoming;
-		entry.descriptionHash ??= incoming;
+		if (entry.descriptionHash === undefined) {
+			// Written by the current renderer a moment ago, at note creation, which is what makes the
+			// version claim true. A note that already has a hash got its body from some earlier build, so
+			// it keeps whatever version it had and the review offers it a re-render.
+			entry.descriptionHash = incoming;
+			claimRenderVersion(entry);
+		}
 		return entry.descriptionChanges ?? [];
 	}
 
@@ -407,6 +448,28 @@ export function trackDescriptionDrift(
 }
 
 /**
+ * Settles an entry on `body`: what the note holds, what the source publishes, and which renderer wrote it.
+ *
+ * Everything the collector below resolves goes through here — a note that already matched, one the user
+ * has made their own, and one whose update has just been applied — because all three have to come out
+ * with the two hashes agreeing, or the entry stays counted. The source side goes through
+ * trackDescriptionDrift rather than being assigned, so a publisher edit the collector is the first to
+ * see is dated by the same rule a refresh dates one, and a re-render is not.
+ *
+ * **The source side is the half that was missing.** The first build of the collector moved
+ * `descriptionHash` alone, which was enough for as long as a refresh had always moved
+ * `sourceDescriptionHash` to the same text first — true of a podcast, where the refresh and the collector
+ * read one feed. A YouTube video outside the Atom window is walked by no refresh at all, so its source
+ * hash still held the *previous* renderer's output, and every note whose re-render the user accepted
+ * came out divergent: counted on the dashboard, and settled as "already up to date" on every click
+ * without ever leaving the count.
+ */
+function settleOn(entry: DownlinkManifestEntry, body: string, legacyBody: string | undefined): void {
+	trackDescriptionDrift(entry, body, legacyBody);
+	entry.descriptionHash = hashText(body);
+	claimRenderVersion(entry);
+}
+/**
  * The content types a feed keeps a tracked description section for.
  *
  * A podcast show's own note is in here alongside its episodes: its <description> is body copy like
@@ -419,7 +482,13 @@ function trackedTypes(feed: DownlinkFeed): DownlinkContentType[] {
 }
 
 /**
- * Entries whose source description has moved on from what their note body holds.
+ * Entries with something for the review to offer — for either of two reasons.
+ *
+ * **The source moved**, which is the two hashes diverging and the whole of what this used to mean.
+ * Or **Downlink's own renderer moved**, which is `renderIsStale`: the note's body is what the
+ * source said, written the way an older build wrote it. The second is a migration rather than
+ * drift, and it is deliberately routed through the same review — the change is to body copy the
+ * user may have made their own, so it is theirs to look at and accept per note.
  *
  * Nothing at all when this feed accepts description updates rather than reviewing them: there is no
  * question left to put to the user, because the refresh that found the drift has already applied it.
@@ -435,8 +504,8 @@ export function pendingDescriptionUpdates(plugin: DownlinkPlugin, feed: Downlink
 		.filter(
 			(entry) =>
 				types.includes(entry.contentType) &&
-				entry.sourceDescriptionHash !== undefined &&
-				entry.descriptionHash !== entry.sourceDescriptionHash,
+				((entry.sourceDescriptionHash !== undefined && entry.descriptionHash !== entry.sourceDescriptionHash) ||
+					renderIsStale(entry)),
 		);
 }
 
@@ -445,10 +514,16 @@ export function pendingDescriptionUpdates(plugin: DownlinkPlugin, feed: Downlink
  * writing any of it. The review modal turns this into a diff; applyUpdates writes whichever rows the
  * user accepted.
  *
- * The feed is re-fetched rather than the text being cached in data.json: descriptions run to
- * kilobytes, and data.json is read on every startup. The consequence is that only items still in the
- * feed's window can be updated — the same window drift is detected in, so nothing is lost. The
- * show's own description has no window to age out of; it's at the top of the feed every time.
+ * The source is re-read rather than the text being cached in data.json: descriptions run to
+ * kilobytes, and data.json is read on every startup.
+ *
+ * **What that costs differs by medium, and only one of them has a window.** A podcast is re-fetched
+ * from its feed, so only episodes still inside it can be updated — the same window drift is
+ * detected in, so nothing is lost, and the show's own description is at the top of every fetch. A
+ * YouTube video is read from `videos.list` by id instead of from the fifteen-entry Atom feed, so a
+ * channel's whole back catalogue is reachable. That asymmetry is real rather than an inconsistency:
+ * an `<item>` that scrolled out of a feed is genuinely gone, where a video is still there to ask
+ * about.
  *
  * **An item the feed no longer carries is settled here**, the way XML and chapters settle theirs. It
  * used to be skipped silently, which left the entry divergent forever: the dashboard kept counting an
@@ -464,25 +539,44 @@ export async function collectDescriptionUpdates(
 
 	const isEpisode = feed.type === 'podcast';
 
-	let items: (PodcastEpisode | YouTubeVideo)[];
+	/** What each pending note's description section should say now, by sourceId. */
+	const bodyBySourceId = new Map<string, string>();
+	/** What the *previous* renderer would have written for it. YouTube only — see legacyYouTubeDescription. */
+	const legacyBySourceId = new Map<string, string>();
 	/** The channel-level description, for the feed's own `podcast-show` note. */
 	let showBody: string | undefined;
+
 	try {
-		const xml = await fetchFeedXml(feed.feedUrl);
 		if (isEpisode) {
-			const parsed = parsePodcastFeed(xml);
-			items = parsed.episodes;
+			const parsed = parsePodcastFeed(await fetchFeedXml(feed.feedUrl));
 			showBody = showDescriptionBody(parsed.podcast);
+			for (const episode of parsed.episodes) {
+				const body = descriptionBody(episode, true);
+				if (body !== undefined) bodyBySourceId.set(episode.guid, body);
+			}
 		} else {
-			items = parseYouTubeFeed(xml).videos;
+			// The Data API rather than the Atom feed, and this is the whole reason a channel's back
+			// catalogue is reachable at all. `videos.xml` carries about fifteen entries, so everything the
+			// library walk ingested was permanently out of reach of this review — a note Downlink wrote
+			// but could never offer to correct. `videos.list` answers for any video the channel has ever
+			// published, at 1 unit per 50 ids, and the ids are already in the manifest.
+			//
+			// This is the one place a podcast's window limit does *not* transfer: a `<item>` that scrolled
+			// out of a feed is genuinely gone, where a video's description is still there to be asked for.
+			const apiKey = requireYouTubeApiKey(plugin.app, plugin.settings.youtubeApiKeySecretId);
+			const details = await fetchYouTubeVideoDetails(
+				apiKey,
+				pending.map((entry) => entry.sourceId),
+			);
+			for (const [videoId, video] of details) {
+				if (!video.description) continue;
+				bodyBySourceId.set(videoId, renderYouTubeDescription(video.description));
+				legacyBySourceId.set(videoId, legacyYouTubeDescription(video.description));
+			}
 		}
 	} catch (error) {
 		return noUpdates('description', feed, error instanceof Error ? error.message : String(error));
 	}
-
-	const itemBySourceId = new Map(
-		items.map((item) => [isEpisode ? (item as PodcastEpisode).guid : (item as YouTubeVideo).videoId, item]),
-	);
 
 	const collection = noUpdates('description', feed);
 
@@ -490,24 +584,44 @@ export async function collectDescriptionUpdates(
 		const file = plugin.app.vault.getAbstractFileByPath(entry.path);
 		if (!(file instanceof TFile)) continue;
 
-		const body =
-			entry.contentType === 'podcast-show' ? showBody : descriptionBody(itemBySourceId.get(entry.sourceId), isEpisode);
+		const body = entry.contentType === 'podcast-show' ? showBody : bodyBySourceId.get(entry.sourceId);
 		if (body === undefined) {
-			// Gone from the feed, or publishing no description any more. Settled rather than skipped —
-			// see the note above. `descriptionHash` is what the body holds and nothing has been written
-			// to it, so the source side is the one that moves back into agreement.
-			entry.descriptionHash = entry.sourceDescriptionHash;
+			// Gone from the source, or publishing no description any more. Settled rather than skipped —
+			// see the note above. `descriptionHash` is what the body holds and nothing has been written to it,
+			// so it takes the source's value and the two agree again. Guarded: an entry pending only for its
+			// render version may never have had a source hash at all, and `undefined` would claim the body
+			// holds nothing.
+			if (entry.sourceDescriptionHash !== undefined) entry.descriptionHash = entry.sourceDescriptionHash;
+			claimRenderVersion(entry);
 			collection.settled.gone++;
 			continue;
 		}
 
 		const heading = entryHeading(entry.contentType);
 		const current = await readSection(plugin, file, heading);
+		const legacy = legacyBySourceId.get(entry.sourceId);
 		if (current?.trim() === body.trim()) {
 			// The note already says what the source says. No diff to show, so nothing to ask about, and
 			// claiming the hash is provably true: descriptionHash means "what this body holds".
-			entry.descriptionHash = hashText(body);
+			settleOn(entry, body, legacy);
 			collection.settled.matched++;
+			continue;
+		}
+
+		// Here only because the renderer moved, and the section is no longer the text Downlink wrote. The
+		// proof of both halves at once is `descriptionHash` still being the hash of the *previous* renderer's
+		// output for this exact source text: the body was written from it, and the source hasn't moved since.
+		// So the difference is the user's, and nothing is offered. See SettledUpdates.edited.
+		//
+		// Not "the two hashes agree", which was the first test here and is wrong for a video still inside
+		// the Atom window: the refresh has already moved `sourceDescriptionHash` on to the current renderer's
+		// output (the re-render rule in trackDescriptionDrift), so there the two disagree for a note whose
+		// source never moved, and every edited in-window note was offered as a diff.
+		if (legacy !== undefined && entry.descriptionHash === hashText(legacy) && current?.trim() !== legacy.trim()) {
+			// `descriptionHash` can't be true of a body the user rewrote; settling it on the source's text is
+			// what withdraws the offer, and the next thing to move the two apart is a genuine source edit.
+			settleOn(entry, body, legacy);
+			collection.settled.edited++;
 			continue;
 		}
 
@@ -518,9 +632,7 @@ export async function collectDescriptionUpdates(
 			heading,
 			current,
 			incoming: body,
-			commit: () => {
-				entry.descriptionHash = hashText(body);
-			},
+			commit: () => settleOn(entry, body, legacy),
 		});
 	}
 

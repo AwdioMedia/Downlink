@@ -354,6 +354,17 @@ export interface DownlinkManifestEntry {
 	/** `YYYY-MM-DD` for every observed change, oldest first. The note's frontmatter surfaces only the
 	 *  count and the latest; the full cadence lives here. */
 	descriptionChanges?: string[];
+	/**
+	 * Which generation of the description *renderer* wrote this note's body — see
+	 * DESCRIPTION_RENDER_VERSION. YouTube videos only: a podcast description goes into the body as
+	 * the publisher's own HTML, so there is no rendering of it to version.
+	 *
+	 * Absent means a renderer older than the current one, which is the state every note ingested
+	 * before hashtags became links is in. Unlike the two hashes above it says nothing about what the
+	 * *source* published — only that Downlink would write this same description differently today,
+	 * which is what puts the note in front of the user in Downlink Review.
+	 */
+	descriptionRenderVersion?: number;
 	// Chapter drift tracking — the same two-hash mechanism as the descriptions above, and for the same
 	// reason. A Podcasting 2.0 chapters file is a *separate* file from the audio, which is the whole
 	// point of the format: a publisher can add chapters the day after release, or fix a typo in one,
