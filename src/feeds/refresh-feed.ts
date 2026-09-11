@@ -15,9 +15,10 @@ import {
 	YouTubeChannelMetadata,
 	YouTubeVideo,
 } from '../types';
-import { fetchFeedXml } from './fetch-feed';
+import { FeedFetchError, fetchFeedXml } from './fetch-feed';
 import { parsePodcastFeed } from './podcast-rss-parser';
 import { parseYouTubeFeed } from './youtube-feed-parser';
+import { channelIdFromFeedUrl, youtubeChannelRecord } from './resolve-youtube-feed-url';
 import {
 	fetchChannelPlaylists,
 	fetchPlaylistVideoIds,
@@ -60,7 +61,13 @@ import {
 import { feedNetworkPath, networkName, syncPodcastNetworkNote } from './podcast-network';
 import { aliasedWikilink, wikilinkTo } from '../utils/wikilinks';
 import { ensureFolder, sanitizeFileName, uniqueNotePath } from '../utils/vault-paths';
-import { LIBRARY_WALK_VERSION, LibraryWalkResult, mergeUploads, walkChannelLibrary } from './youtube-library';
+import {
+	LIBRARY_WALK_VERSION,
+	LibraryWalkResult,
+	fetchRecentUploads,
+	mergeUploads,
+	walkChannelLibrary,
+} from './youtube-library';
 import { syncShorts } from './youtube-shorts';
 import { syncEpisodeLinks } from './episode-video-link';
 import { ProgressNotice } from '../ui/progress-notice';
@@ -145,7 +152,23 @@ export async function refreshFeed(
 			throw new Error('Channel note is missing — restore it, or stop monitoring this feed.');
 		}
 
-		const xml = await fetchFeedXml(feed.feedUrl);
+		// A podcast's feed is its only source. A channel's is only the polling signal, and when YouTube's
+		// feed server answers an error — verified doing so for every channel at once, for minutes — the
+		// Data API has a better one on hand: see fetchRecentUploads. Only a server *answer* falls through
+		// (no response at all is the user's own network, and the API is on the same one), and only for a
+		// URL carrying a channel id, which is everything resolveYouTubeFeedUrl produces.
+		let source: { xml: string } | { outage: FeedFetchError; channelId: string };
+		try {
+			source = { xml: await fetchFeedXml(feed.feedUrl) };
+		} catch (error) {
+			const channelId =
+				feed.type === 'youtube' && error instanceof FeedFetchError && error.status !== undefined
+					? channelIdFromFeedUrl(feed.feedUrl)
+					: undefined;
+			if (!channelId || !(error instanceof FeedFetchError)) throw error;
+			console.warn(`[Downlink] ${error.message} Reading "${feed.title}" through the Data API instead.`);
+			source = { outage: error, channelId };
+		}
 
 		const trackedEntries = plugin.manifestStore
 			.getByFeedUrl(feed.feedUrl)
@@ -183,7 +206,9 @@ export async function refreshFeed(
 		 */
 		let channelLanguage: string | undefined;
 		if (feed.type === 'podcast') {
-			const parsed = parsePodcastFeed(xml);
+			// Never taken — the catch above rethrows for a podcast — so this is the narrowing, not a branch.
+			if ('outage' in source) throw source.outage;
+			const parsed = parsePodcastFeed(source.xml);
 			items = parsed.episodes;
 			channelLanguage = parsed.podcast.language;
 			// Keeps the dashboard on the show's current name — see the YouTube branch below. Set before
@@ -201,11 +226,20 @@ export async function refreshFeed(
 			// 15-entry window puts a channel's back catalogue out of reach at any price. See
 			// src/feeds/youtube-library.ts and src/feeds/youtube-api.ts.
 			const apiKey = requireYouTubeApiKey(plugin.app, plugin.settings.youtubeApiKeySecretId);
-			const parsed = parseYouTubeFeed(xml);
+			// With the feed in hand, the channel record and the window come out of it. Without it, the record
+			// is built from the id the feed URL carries and the window is read from the uploads playlist
+			// further down — after channels.list, which is what supplies that playlist's id.
+			let base: YouTubeChannelMetadata;
+			let feedVideos: YouTubeVideo[] | undefined;
+			if ('xml' in source) {
+				({ channel: base, videos: feedVideos } = parseYouTubeFeed(source.xml));
+			} else {
+				base = youtubeChannelRecord(source.channelId, feed.feedUrl, feed.title);
+			}
 			// The channel first, ahead of the videos: the uploads playlist id rides on this call, a
 			// channel note carrying current counts is worth having on screen before a pass that can run
 			// for minutes, and a channel that can't be found now fails before any video detail is paid for.
-			const channel = await fetchYouTubeChannelMetadata(apiKey, parsed.channel);
+			const channel = await fetchYouTubeChannelMetadata(apiKey, base);
 			await updateYouTubeChannelNote(plugin, feed, channel);
 			// Downlink's own bookkeeping, not the user's content, so it tracks the rename: the
 			// dashboard, notices and activity log should say what the channel is called now. The
@@ -213,12 +247,16 @@ export async function refreshFeed(
 			// user's to organize, and renaming files under them isn't Downlink's call.
 			feed.title = channel.title;
 			library = await walkChannelLibrary(feed, apiKey, channel, entryBySourceId, progress);
+			// The stand-in polling signal, now that the channel call has supplied the uploads playlist id. A
+			// walk that just finished read this page along with every other, so nothing is spent there.
+			feedVideos ??=
+				library.walked && library.complete ? [] : await fetchRecentUploads(feed, apiKey, channel, entryBySourceId);
 			// withVideoDetails after the merge, so the back catalogue gets its durations, categories and
 			// descriptions in the same batched videos.list pass the window's new videos get.
 			items = await withVideoDetails(
 				plugin,
 				apiKey,
-				mergeUploads(parsed.videos, library.videos, entryBySourceId),
+				mergeUploads(feedVideos, library.videos, entryBySourceId),
 				entryBySourceId,
 			);
 			// Deferred until after the item loop below, so newly created video notes exist to be
@@ -319,7 +357,12 @@ export async function refreshFeed(
 
 		// An interrupted walk says so, rather than reading as a channel that only had 15 videos.
 		const incomplete = library.walked && !library.complete ? ' Some of its library is still to come.' : '';
-		new Notice(`Downlink: "${feed.title}" refreshed — added ${newItemCount} new item(s).${incomplete}`);
+		// Said out loud, because it spent about three units the refresh wouldn't otherwise have.
+		const viaApi =
+			'outage' in source
+				? ` YouTube's feed server answered HTTP ${source.outage.status}, so the channel was read through the Data API instead.`
+				: '';
+		new Notice(`Downlink: "${feed.title}" refreshed — added ${newItemCount} new item(s).${incomplete}${viaApi}`);
 	} catch (error) {
 		feed.lastRefreshError = error instanceof Error ? error.message : String(error);
 		await plugin.feedRegistry.update(feed);

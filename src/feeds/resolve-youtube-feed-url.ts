@@ -10,6 +10,7 @@
 // YouTube reshuffles its markup or serves a consent interstitial.
 
 import { requestUrl } from 'obsidian';
+import { YouTubeChannelMetadata } from '../types';
 import { lookupChannelId } from './youtube-api';
 
 const BARE_CHANNEL_ID_PATTERN = /^(UC[\w-]{22})$/;
@@ -81,6 +82,32 @@ export function youtubeFeedUrl(channelId: string): string {
 }
 
 /**
+ * The channel id a feed URL carries — youtubeFeedUrl's inverse, and undefined for the shapes it doesn't
+ * produce (a pasted `?user=` or `?playlist_id=` feed URL, which FEED_URL_PATTERN also accepts).
+ */
+export function channelIdFromFeedUrl(feedUrl: string): string | undefined {
+	try {
+		const channelId = new URL(feedUrl).searchParams.get('channel_id') ?? '';
+		return BARE_CHANNEL_ID_PATTERN.test(channelId) ? channelId : undefined;
+	} catch {
+		return undefined;
+	}
+}
+
+/**
+ * The channel record the Atom feed would have supplied, built from the id alone.
+ *
+ * What fetchYouTubeChannelMetadata merges its answer over when there is no feed to parse: adding a
+ * channel, which needs no feed for a URL that already names the channel, and a refresh while YouTube's
+ * feed server is down. Everything the feed's record supplied that reaches a note, the API supplies too —
+ * the title, the creation date (`snippet.publishedAt`) and the `/channel/UC…` URL the feed's alternate
+ * link is — so a note written from this comes out identical. `title` is a placeholder the API replaces.
+ */
+export function youtubeChannelRecord(channelId: string, feedUrl: string, title?: string): YouTubeChannelMetadata {
+	return { channelId, title: title ?? channelId, channelUrl: youtubeChannelUrl(channelId), feedUrl };
+}
+
+/**
  * A hashtag's own page on youtube.com — where a `#podcasts` in a description points at the source.
  *
  * Lowercased because YouTube canonicalizes its hashtag pages that way; the link *text* keeps the
@@ -88,6 +115,34 @@ export function youtubeFeedUrl(channelId: string): string {
  */
 export function youtubeHashtagUrl(tag: string): string {
 	return `https://www.youtube.com/hashtag/${encodeURIComponent(tag.toLowerCase())}`;
+}
+
+/** Video ids, from any of the shapes a YouTube URL is written in. */
+const VIDEO_ID_PATTERNS = [
+	/youtube\.com\/watch\?(?:[^\s"'<>]*&)?v=([A-Za-z0-9_-]{11})/g,
+	/youtube\.com\/(?:shorts|embed|live|v)\/([A-Za-z0-9_-]{11})/g,
+	/youtu\.be\/([A-Za-z0-9_-]{11})/g,
+];
+
+/**
+ * Every YouTube video id in a string, in any of the URL shapes a publisher writes.
+ *
+ * Here rather than beside its first caller because this module is where Downlink keeps what it knows
+ * about YouTube URL shapes (see youtubeChannelUrl and youtubeHashtagUrl), and two features now read
+ * it: the playlist-level suggestion in podcast-playlist-match.ts, and the item-level pass in
+ * episode-video-link.ts, which asks the same question of one episode rather than of a whole show.
+ */
+export function videoIdsIn(text: string): string[] {
+	const ids: string[] = [];
+	for (const pattern of VIDEO_ID_PATTERNS) {
+		// Each pattern is a module-level global regex, so its lastIndex has to be reset per use.
+		pattern.lastIndex = 0;
+		let match: RegExpExecArray | null;
+		while ((match = pattern.exec(text)) !== null) {
+			if (match[1]) ids.push(match[1]);
+		}
+	}
+	return ids;
 }
 
 export async function resolveYouTubeFeedUrl(rawInput: string, apiKey: string): Promise<string> {

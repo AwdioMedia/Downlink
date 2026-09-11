@@ -533,14 +533,14 @@ export interface YouTubeUploadsWalk {
 export async function fetchUploadsPlaylistVideos(
 	apiKey: string,
 	uploadsPlaylistId: string,
-	options: { onProgress?: (found: number) => void } = {},
+	options: { onProgress?: (found: number) => void; maxPages?: number } = {},
 ): Promise<YouTubeUploadsWalk> {
 	const { items, end } = await listAllPages<ApiUploadsItem>(
 		apiKey,
 		'playlistItems',
 		['snippet', 'contentDetails', 'status'],
 		{ playlistId: uploadsPlaylistId },
-		{ tolerateFailure: true, onPage: (_page, total) => options.onProgress?.(total) },
+		{ tolerateFailure: true, maxPages: options.maxPages, onPage: (_page, total) => options.onProgress?.(total) },
 	);
 
 	const videos: YouTubeVideo[] = [];
@@ -596,8 +596,14 @@ export async function fetchUploadsPlaylistVideos(
  *
  * Cost: 1 unit per page of 50 shorts — a handful for most channels, and for a channel with none, one
  * unit for the 404 plus one for the check that the 404 meant what it looked like.
+ *
+ * `maxPages` is fetchRecentUploads' — one page is enough to mark the newest 50 uploads, see there.
  */
-export async function fetchShortVideoIds(apiKey: string, channelId: string): Promise<Set<string> | undefined> {
+export async function fetchShortVideoIds(
+	apiKey: string,
+	channelId: string,
+	options: { maxPages?: number } = {},
+): Promise<Set<string> | undefined> {
 	// "UCxxxx" -> "UUSHxxxx". A channel id that isn't in that form can't produce one.
 	if (!channelId.startsWith('UC')) return undefined;
 	const suffix = channelId.slice(2);
@@ -607,7 +613,7 @@ export async function fetchShortVideoIds(apiKey: string, channelId: string): Pro
 		'playlistItems',
 		['contentDetails'],
 		{ playlistId: `UUSH${suffix}` },
-		{ tolerateFailure: true },
+		{ tolerateFailure: true, maxPages: options.maxPages },
 	);
 
 	if (end === 'end' || end === 'limit') {
@@ -811,12 +817,15 @@ async function listAllPages<T>(
 	resource: string,
 	parts: string[],
 	selector: Record<string, string>,
-	options: { onPage?: (items: T[], total: number) => void; tolerateFailure?: boolean } = {},
+	options: { onPage?: (items: T[], total: number) => void; tolerateFailure?: boolean; maxPages?: number } = {},
 ): Promise<{ items: T[]; end: PageWalkEnd }> {
 	const all: T[] = [];
 	let pageToken: string | undefined;
 
-	for (let page = 0; page < PAGE_LIMIT; page++) {
+	// Fewer pages than the runaway guard allows, for a caller that wants the newest page rather than the
+	// list (fetchRecentUploads); stopping on it ends in 'limit', the answer the guard itself gives.
+	const pageLimit = Math.min(PAGE_LIMIT, options.maxPages ?? PAGE_LIMIT);
+	for (let page = 0; page < pageLimit; page++) {
 		const params = { ...selector, maxResults: String(VIDEO_BATCH_SIZE), ...(pageToken ? { pageToken } : {}) };
 
 		let items: T[];

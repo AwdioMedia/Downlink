@@ -9,7 +9,7 @@ import { fetchFeedXml } from './fetch-feed';
 import { parsePodcastFeed } from './podcast-rss-parser';
 import { parseYouTubeFeed } from './youtube-feed-parser';
 import { refreshFeed } from './refresh-feed';
-import { resolveYouTubeFeedUrl } from './resolve-youtube-feed-url';
+import { channelIdFromFeedUrl, resolveYouTubeFeedUrl, youtubeChannelRecord } from './resolve-youtube-feed-url';
 import { fetchChannelPlaylists, fetchPlaylistVideoIds, fetchYouTubeChannelMetadata, requireYouTubeApiKey } from './youtube-api';
 import { PodcastLinkChoices, PodcastPlaylistRow } from './podcast-playlist-link';
 import { suggestPodcastForVideos } from './podcast-playlist-match';
@@ -71,14 +71,16 @@ export async function addFeed(
 		throw new Error(`Already subscribed to "${existing.title}".`);
 	}
 
-	const xml = await fetchFeedXml(feedUrl);
-
 	// A podcast's parsed feed is kept rather than read once for its title: its episodes are what say
 	// whether the show publishes seasons, which is what the subfolder structure below turns on.
 	//
-	// The YouTube branch calls the API for the title rather than trusting the feed's <title>, so a bad
-	// or unauthorized key surfaces now — while this is still a cancellable "add feed" action — instead
-	// of first appearing as a refresh error on an already-registered feed.
+	// A channel's Atom feed isn't fetched at all when the resolved URL names the channel, which is
+	// everything resolveYouTubeFeedUrl produces: channels.list answers whether the channel exists, and a
+	// bad or unauthorized key surfaces now, while this is still a cancellable "add feed" action, rather
+	// than as a refresh error on an already-registered feed. The refresh below is where the feed is
+	// first polled, and it reads the Data API instead when YouTube's feed server is down — the failure
+	// that answered 500 to the add this was written after. Only a pasted feed URL of another shape
+	// (?user=, ?playlist_id=) still has to be read for the channel it names.
 	let parsed: ParsedPodcastFeed | undefined;
 	let title: string;
 	/** The channel's id, kept for the podcast-playlist question below. Only ever set for YouTube. */
@@ -86,12 +88,14 @@ export async function addFeed(
 	/** The channel's `@handle`, kept for the folder name below. Only ever set for YouTube, and only when the API gave one. */
 	let handle: string | undefined;
 	if (youtubeApiKey) {
-		const channel = await fetchYouTubeChannelMetadata(youtubeApiKey, parseYouTubeFeed(xml).channel);
+		const named = channelIdFromFeedUrl(feedUrl);
+		const base = named ? youtubeChannelRecord(named, feedUrl) : parseYouTubeFeed(await fetchFeedXml(feedUrl)).channel;
+		const channel = await fetchYouTubeChannelMetadata(youtubeApiKey, base);
 		title = channel.title;
 		channelId = channel.channelId;
 		handle = channel.handle;
 	} else {
-		parsed = parsePodcastFeed(xml);
+		parsed = parsePodcastFeed(await fetchFeedXml(feedUrl));
 		title = parsed.podcast.title;
 	}
 

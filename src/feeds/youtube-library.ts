@@ -133,6 +133,53 @@ export async function walkChannelLibrary(
 }
 
 /**
+ * The channel's newest uploads, for a refresh whose Atom feed couldn't be fetched.
+ *
+ * The feed is only the polling signal — see refreshFeed — and when YouTube's feed server is down the
+ * uploads playlist's first page is a better one: the 50 newest uploads where the feed carries 15, for
+ * one unit, through the call the walk already makes. One page of the shorts playlist marks them, and one
+ * is enough: a short among the 50 newest uploads has at most 49 uploads newer than it, so at most 49
+ * shorts, so it is on that page. Same degrade rules as the walk — `undefined` from the shorts lookup
+ * writes no `is-short` at all.
+ *
+ * Only videos the vault hasn't got come back, exactly as walked videos do. A playlist row must never
+ * reach `updateItemNoteFrontmatter` for a tracked short: its `video-url` is the `/shorts/` form only
+ * an Atom entry knows, and the row's watch URL would overwrite it.
+ *
+ * Cost: 1 unit for the page and 1 for the shorts page (plus 1 for the `UULF…` probe on a channel with
+ * no shorts) — about 3 extra units on a refresh that would otherwise cost 2, and only during an outage.
+ */
+export async function fetchRecentUploads(
+	feed: DownlinkFeed,
+	apiKey: string,
+	channel: YouTubeChannelMetadata,
+	entryBySourceId: Map<string, DownlinkManifestEntry>,
+): Promise<YouTubeVideo[]> {
+	const { uploadsPlaylistId } = channel;
+	if (!uploadsPlaylistId) {
+		console.warn(
+			`[Downlink] YouTube returned no uploads playlist for "${feed.title}", so its newest videos can't be read.`,
+		);
+		return [];
+	}
+
+	const { videos, end } = await fetchUploadsPlaylistVideos(apiKey, uploadsPlaylistId, { maxPages: 1 });
+	// A channel that has never published has no uploads playlist — an answer, and an empty one.
+	if (end === 'missing') return [];
+	// listPage has already reported the failure to the health tile; this is the refresh having no signal.
+	if (end === 'error') {
+		throw new Error(
+			`YouTube's feed server is down, and the uploads playlist for "${feed.title}" couldn't be read either. ` +
+				`Try again in a moment.`,
+		);
+	}
+
+	const marked =
+		videos.length === 0 ? videos : withShorts(videos, await fetchShortVideoIds(apiKey, channel.channelId, { maxPages: 1 }));
+	return untracked(marked, entryBySourceId);
+}
+
+/**
  * The feed's own entries, plus the walked videos the vault hasn't got — keyed by videoId.
  *
  * **The Atom entry wins on overlap, whole row rather than field by field.** The only two things that
