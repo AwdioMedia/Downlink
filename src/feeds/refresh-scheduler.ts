@@ -1,7 +1,12 @@
 // The two whole-registry refresh passes: the scheduler's automatic due-feed poll, and the manual
 // "refresh all" behind the dashboard button and the command. Both run sequentially, which spreads
 // load on the source servers and keeps the activity log readable, and both take the same in-flight
-// guard, so a timer tick can't land in the middle of a user-triggered pass and refresh a feed twice.
+// guard, so a timer tick can't land in the middle of a user-triggered pass and run a second pass.
+//
+// That guard stops two *passes*. Two refreshes of one *feed* — a tick landing inside an add-time library
+// walk, or a row's refresh button pressed during one — are stopped by refreshFeed's own per-feed guard,
+// which is the one that actually prevents duplicate notes; the pass below skips in-flight feeds so that
+// guard's Notice is only ever reached by a direct gesture.
 //
 // A feed is "due" once its effective interval (its own override, falling back to the global default
 // in DownlinkSettings) has elapsed since lastRefreshedAt; a feed that's never been refreshed is
@@ -11,7 +16,7 @@ import { Notice } from 'obsidian';
 import DownlinkPlugin from '../main';
 import { DownlinkFeed } from '../types';
 import { needsLibraryWalk } from './youtube-library';
-import { refreshFeed } from './refresh-feed';
+import { isFeedRefreshing, refreshFeed } from './refresh-feed';
 
 export const REFRESH_INTERVAL_OPTIONS: { value: number; label: string }[] = [
 	{ value: 15, label: 'Every 15 minutes' },
@@ -80,6 +85,9 @@ async function refreshEach(plugin: DownlinkPlugin, feeds: DownlinkFeed[]): Promi
 	try {
 		announceLibraryWalks(feeds);
 		for (const feed of feeds) {
+			// Silently: a tick landing on a feed still being added is expected, and refreshFeed's own
+			// "already refreshing" Notice would otherwise fire every five minutes for as long as a walk runs.
+			if (isFeedRefreshing(feed.feedId)) continue;
 			await refreshFeed(plugin, feed.feedId);
 		}
 	} finally {

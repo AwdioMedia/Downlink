@@ -378,6 +378,16 @@ export default class DownlinkPlugin extends Plugin {
 	private async repairManifest(): Promise<void> {
 		const { repaired, missing } = await this.manifestStore.reconcile();
 		const dropped = await this.manifestStore.dropShadowedEntries(this.pinnedManifestIds());
+		// Two records can't own one source either. The twins a doubled refresh left behind go to the trash
+		// rather than being deleted, and the channels they came from are told to rebuild their playlist
+		// links, which were pointing at the twin that just went — see DownlinkFeed.rebuildPlaylistMembership.
+		const duplicates = await this.manifestStore.dropDuplicateItems(this.app.fileManager);
+		for (const feedUrl of duplicates.feedUrls) {
+			const feed = this.feedRegistry.getByFeedUrl(feedUrl);
+			if (feed?.type !== 'youtube') continue;
+			feed.rebuildPlaylistMembership = true;
+			await this.feedRegistry.update(feed);
+		}
 
 		// A missing channel note whose feed is still registered predates the delete guard (or
 		// was deleted while Obsidian was closed, so no 'delete' event ever fired for it) — route
@@ -403,7 +413,13 @@ export default class DownlinkPlugin extends Plugin {
 			orphanedFeedCount++;
 		}
 
-		if (repaired.length === 0 && missing.length === 0 && orphanedFeedCount === 0 && dropped.length === 0) {
+		if (
+			repaired.length === 0 &&
+			missing.length === 0 &&
+			orphanedFeedCount === 0 &&
+			dropped.length === 0 &&
+			duplicates.trashed === 0
+		) {
 			new Notice('Downlink: all tracked notes are where expected.');
 			return;
 		}
@@ -411,6 +427,7 @@ export default class DownlinkPlugin extends Plugin {
 			`Downlink: repaired ${repaired.length} moved note(s), ${missing.length} could not be found` +
 				(orphanedFeedCount > 0 ? `, ${orphanedFeedCount} orphaned feed(s) found` : '') +
 				(dropped.length > 0 ? `, ${dropped.length} duplicate record(s) dropped` : '') +
+				(duplicates.trashed > 0 ? `, ${duplicates.trashed} duplicate note(s) moved to trash` : '') +
 				'.',
 		);
 	}

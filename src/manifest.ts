@@ -1,4 +1,4 @@
-import { App, MetadataCache, TFile, Vault } from 'obsidian';
+import { App, FileManager, MetadataCache, TFile, Vault } from 'obsidian';
 import { DownlinkManifest, DownlinkManifestEntry } from './types';
 
 export const DOWNLINK_ID_FRONTMATTER_KEY = 'downlink-id';
@@ -20,10 +20,11 @@ export class DownlinkManifestStore {
 	/**
 	 * How many suspendSaves calls are in flight.
 	 *
-	 * A depth counter rather than a flag because `refreshFeed` is reachable from three places with no
-	 * guard between them — the scheduler (refresh-scheduler.ts), a feed row's own refresh button and
-	 * the feed settings modal — so two passes can overlap. A boolean would let the inner one's resume
-	 * write out on the outer one's behalf and un-suspend a loop that is still running.
+	 * A depth counter rather than a flag because passes nest: `syncShorts` and the episode-link pass each
+	 * suspend inside a refresh that already has. A boolean would let the inner one's resume write out on
+	 * the outer one's behalf and un-suspend a loop that is still running. (Two refreshes of one *feed*
+	 * used to overlap too, and were the original reason for the counter — refreshFeed's per-feed guard
+	 * now prevents that, since tolerating it at this layer never stopped the two item loops making twins.)
 	 */
 	private suspendDepth = 0;
 	private dirtyWhileSuspended = false;
@@ -301,6 +302,67 @@ export class DownlinkManifestStore {
 
 		if (dropped.length > 0) await this.touch();
 		return dropped;
+	}
+
+	/**
+	 * Trashes every item note that duplicates another of the same feed and source, and drops its record.
+	 *
+	 * How a vault gets here: two refreshes of one feed ran at once — before refreshFeed's per-feed guard, a
+	 * scheduler tick could land inside an add-time library walk — and the second pass's snapshot of tracked
+	 * ids was taken part-way through the first's item loop, so it made a `Title 2.md` twin of everything the
+	 * first pass created after that point. Nothing but Downlink creates a note by `sourceId`, so two records
+	 * for one source under one feed can only be Downlink's own doing, never a note the user made.
+	 *
+	 * Which one to keep: the shortest path — the ` 2` a taken name earns always lengthens it, and a title that
+	 * genuinely ends in a number is no exception — with a tie going to the first registered. The other goes
+	 * through `fileManager.trashFile`, so a mistake is a trip to Obsidian's trash rather than a loss. A group
+	 * whose files aren't all present is left alone: a record whose file is merely missing is right until
+	 * proven stale (see dropShadowedEntries), and the item loop's own missing-note branch already owns it.
+	 *
+	 * Returns the feed URLs that lost a twin, because a YouTube feed's playlist notes link whichever twin the
+	 * manifest answered with last — the one this removes — and the caller has to ask the next refresh to
+	 * rebuild them (DownlinkFeed.rebuildPlaylistMembership). Episode links heal on their own: the keeper
+	 * carries no `episodeLinkedAt` stamp, so the next pass scores it.
+	 */
+	async dropDuplicateItems(fileManager: FileManager): Promise<{ trashed: number; feedUrls: Set<string> }> {
+		const groups = new Map<string, DownlinkManifestEntry[]>();
+		for (const entry of Object.values(this.manifest)) {
+			if (entry.contentType !== 'podcast-episode' && entry.contentType !== 'youtube-video') continue;
+			const key = `${entry.feedUrl}\n${entry.sourceId}`;
+			const group = groups.get(key);
+			if (group) {
+				group.push(entry);
+			} else {
+				groups.set(key, [entry]);
+			}
+		}
+
+		let trashed = 0;
+		const feedUrls = new Set<string>();
+		// Each unregister is a write, and a doubled walk leaves hundreds — the item loop's reason exactly.
+		this.suspendSaves();
+		try {
+			for (const group of groups.values()) {
+				if (group.length < 2) continue;
+				const files = group.map((entry) => this.vault.getAbstractFileByPath(entry.path));
+				if (!files.every((file): file is TFile => file instanceof TFile)) continue;
+
+				const keeper = group.reduce((best, entry) => (entry.path.length < best.path.length ? entry : best));
+				for (const [index, entry] of group.entries()) {
+					if (entry === keeper) continue;
+					const file = files[index];
+					if (!file) continue;
+					await fileManager.trashFile(file);
+					await this.unregister(entry.downlinkId);
+					trashed++;
+					feedUrls.add(entry.feedUrl);
+				}
+			}
+		} finally {
+			await this.resumeSaves();
+		}
+
+		return { trashed, feedUrls };
 	}
 
 	private findFileByDownlinkId(downlinkId: string): TFile | undefined {

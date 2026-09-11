@@ -208,6 +208,12 @@ further work: fixing the marking fixes the filing for free.
 **Worth doing when:** someone reports a channel whose shorts aren't being filed, or the shorts filter
 above gets built.
 
+### A plugin reload mid-walk can still double a channel
+
+Two refreshes of one feed can no longer overlap inside one plugin instance: `refreshFeed` holds a per-feed in-flight set, which is what turned a scheduler tick landing inside an add-time walk into 549 twin notes on Primary Technology (see CLAUDE.md, YouTube ingestion). What that guard cannot see is a **second instance**. A plugin reload — or Obsidian updating the plugin — while a walk is running doesn't cancel the old instance's item loop: it keeps creating notes and registering them into its own, now-orphaned manifest object, while the new instance loads `data.json` (missing everything since the last checkpoint) and starts a startup refresh of the same never-refreshed feed. Same shape as the bug that was fixed, with a worse ending: whichever instance saves `data.json` last wins, and the loser's records are simply gone, leaving notes the next refresh finds untracked and re-creates.
+
+Candidate fix, not built. An `unloading` flag set in `onunload` and checked between items, so the old loop stops within a second and its `resumeSaves` writes what it did — which narrows the window but doesn't close it, since the new instance has read the file by then. The other half is a generation counter in `data.json`, bumped on load and checked before each save, so an instance refuses to write over a newer generation. Dev-only in practice today (a reload is something a developer does), but a plugin update reaching a vault mid-walk is the same event; worth building before that can happen. `dropDuplicateItems` under "Repair note tracking" cleans up after it either way.
+
 ### Channels above the library walk's ceiling
 
 `listAllPages` stops at `PAGE_LIMIT` (200 pages of 50), so a library walk reads at most **10,000

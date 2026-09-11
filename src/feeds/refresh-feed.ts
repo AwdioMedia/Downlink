@@ -100,6 +100,24 @@ export interface RefreshFeedOptions {
 	podcastLinks?: PodcastLinkChoices;
 }
 
+/**
+ * Feeds with a refresh running right now, by feedId.
+ *
+ * refreshFeed is reachable from five places — addFeed, the scheduler, a feed row's refresh button, the feed
+ * settings modal and the folder menu — and the scheduler's own guard only stops two whole-registry *passes*.
+ * Two refreshes of one *feed* used to be merely tolerated (see DownlinkManifestStore's depth counter), which
+ * was fine while a refresh took seconds. A library walk takes minutes, and a scheduler tick landing inside an
+ * add-time walk started a second refresh whose snapshot of tracked ids was taken part-way through the first's
+ * item loop — so it created a twin of every note the first pass made after that point, 549 of them on the
+ * first channel it happened to. One refresh per feed at a time, enforced here rather than at any call site,
+ * so no new door can bypass it.
+ */
+const inFlight = new Set<string>();
+
+export function isFeedRefreshing(feedId: string): boolean {
+	return inFlight.has(feedId);
+}
+
 export async function refreshFeed(
 	plugin: DownlinkPlugin,
 	feedId: string,
@@ -107,6 +125,13 @@ export async function refreshFeed(
 ): Promise<void> {
 	const feed = plugin.feedRegistry.get(feedId);
 	if (!feed) return;
+	// Only ever reached by a direct gesture — the scheduler skips in-flight feeds before calling — so a
+	// Notice is the right answer: the user pressed something and should hear why nothing happened.
+	if (inFlight.has(feedId)) {
+		new Notice(`Downlink: "${feed.title}" is already refreshing.`);
+		return;
+	}
+	inFlight.add(feedId);
 
 	// Draws nothing unless something asks it to, so an ordinary refresh is as silent as it ever was.
 	const progress = new ProgressNotice();
@@ -205,7 +230,9 @@ export async function refreshFeed(
 					feed,
 					channel.channelId,
 					apiKey,
-					library.walked && library.complete,
+					// A completed walk, or a repair that trashed a twin the playlist notes were linking to — see
+					// DownlinkFeed.rebuildPlaylistMembership.
+					(library.walked && library.complete) || feed.rebuildPlaylistMembership === true,
 					options.podcastLinks,
 				);
 		}
@@ -304,6 +331,7 @@ export async function refreshFeed(
 		});
 		new Notice(`Downlink: failed to refresh "${feed.title}" — ${feed.lastRefreshError}`);
 	} finally {
+		inFlight.delete(feedId);
 		// A progress notice has no duration of its own, so nothing else will ever take it down.
 		progress.done();
 	}
@@ -704,6 +732,11 @@ async function syncPlaylists(
 				console.error('[Downlink] Failed to mirror podcast links onto show notes:', error);
 			}
 		}
+
+		// Every playlist's list has just been written from the membership above, so a repair's request to
+		// rebuild them is met. Cleared on the success path only, and persisted by the registry update that
+		// ends the refresh.
+		delete feed.rebuildPlaylistMembership;
 
 		// Then the videos themselves, for every show one of this channel's podcast playlists points at:
 		// a new video is in a playlist as of the membership written above, and its episode may already

@@ -598,6 +598,14 @@ export interface DownlinkFeed {
 	 * cannot fix a value on a note that already exists. Same warning the chapters columns carry.
 	 */
 	libraryWalkVersion?: number;
+	/**
+	 * Set by "Repair note tracking" when it trashed a duplicate video note of this channel's, so the next
+	 * refresh re-enumerates every playlist's membership — see DownlinkManifestStore.dropDuplicateItems. A
+	 * playlist note's `videos` list was written against whichever twin the manifest answered with last, which
+	 * is the one the repair removes, and membership is otherwise only rebuilt when a playlist's own count
+	 * moves. Cleared by the refresh that rebuilt them. YouTube feeds only.
+	 */
+	rebuildPlaylistMembership?: true;
 }
 
 /** Keyed by feedId. */
