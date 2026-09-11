@@ -83,6 +83,20 @@ export async function insertSectionBefore(
 }
 
 /**
+ * Writes a new `# Heading` section at the end of a note.
+ *
+ * The append every backfill makes, lifted out so a writer that sometimes inserts and sometimes appends
+ * (see folder-note-base.ts) has one function for each. It reads no cache offsets, which is what lets
+ * an append run in the same pass as another body write where an insert has to wait.
+ */
+export async function appendSection(plugin: DownlinkPlugin, file: TFile, heading: string, body: string): Promise<void> {
+	await plugin.app.vault.process(file, (content) => {
+		const separator = content.length === 0 || content.endsWith('\n') ? '' : '\n';
+		return `${content}${separator}\n# ${heading}\n\n${body}\n`;
+	});
+}
+
+/**
  * Reads a note's `# Heading` section back out of its body — exactly what replaceSection would replace.
  *
  * This is what makes the review modal honest. The "before" it shows is what the note *actually holds*,

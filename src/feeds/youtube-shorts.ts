@@ -33,6 +33,7 @@ import {
 	FOLDER_NOTE_BASENAME,
 } from './folder-note';
 import { noteVideoSubfolder, SHORTS_FOLDER_NAME } from './subfolders';
+import { syncBaseSection } from './folder-note-base';
 
 /** Matches the item loop's, and for the same reason — see DownlinkManifestStore.suspendSaves. */
 const MANIFEST_CHECKPOINT = 250;
@@ -157,6 +158,10 @@ async function syncShortsFolderNote(
 			feedUrl: feed.feedUrl,
 		});
 	}
+
+	// The Base this folder note exists to anchor — see folder-note-base.ts and the doc comment above.
+	const entry = plugin.manifestStore.getByPath(file.path);
+	if (entry) await syncBaseSection(plugin, file, entry, 'youtube-shorts');
 
 	await plugin.app.fileManager.processFrontMatter(file, (fm: Record<string, unknown>) => {
 		ensureFolderNoteCssClass(fm);

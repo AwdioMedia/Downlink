@@ -17,6 +17,7 @@ import DownlinkPlugin from '../main';
 import { assignDownlinkId } from '../manifest';
 import { DownlinkFeed } from '../types';
 import { ensureAlias, ensureFolderNoteCssClass, FOLDER_NOTE_BASENAME, getFolderNote } from './folder-note';
+import { syncBaseSection } from './folder-note-base';
 import { aliasedWikilink } from '../utils/wikilinks';
 import { ensureFolder, sanitizeFileName } from '../utils/vault-paths';
 
@@ -128,6 +129,12 @@ export async function syncPodcastNetworkNote(
 			feedUrl: '',
 		});
 	}
+
+	// The Base listing the shows on this network as cards — see folder-note-base.ts. Found by path,
+	// as the note itself is: a network entry has no feedUrl. Also reached from createPodcastNetwork,
+	// so a network made before its first show already has its block.
+	const entry = plugin.manifestStore.getByPath(file.path);
+	if (entry) await syncBaseSection(plugin, file, entry, 'podcast-network');
 
 	// Every podcast whose folder sits in this network folder. The registry's order is arbitrary, so
 	// alphabetical by title.

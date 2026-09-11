@@ -452,12 +452,24 @@ its top, over the listing of videos the panel refuses to show — the width this
 
 ### Playlists view
 
-A view of a channel's playlists modeled on YouTube's own Playlists tab. The `Playlists` folder note
-already carries the data it needs: a `playlists` list of wikilinks and a `playlist-count`.
+A view of a channel's playlists modeled on YouTube's own Playlists tab. The browsing half is done: the
+`Playlists` folder note carries a `base` block listing the playlists as cards (see CLAUDE.md, "A folder
+note carries its own Base"). What a dedicated view would add over the block is the tab's own header —
+the channel's banner and avatar over the grid.
 
 ### Playlist view
 
-A view for a single playlist, showing its videos in playlist order.
+A view for a single playlist, showing its videos in playlist order. The playlist note's own `base`
+block lists its videos, but only by date: a video note carries no position within the playlist, and the
+order of the note's `videos` list is not something a Bases sort can read. Playlist order needs either
+a position stored somewhere or a view that reads the list itself.
+
+### Base block updates through review
+
+`baseSectionVersion` on a manifest entry records which YAML a note's block was written with, and a
+refresh never compares it — the body is the user's once written. When the block changes, a Downlink
+Review entry could offer the new one to notes carrying an older version, through the same diff every
+other section update goes through. Until then a changed block reaches new notes only.
 
 ### Refinements to the update review
 

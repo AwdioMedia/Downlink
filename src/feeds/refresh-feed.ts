@@ -47,7 +47,7 @@ import { chaptersSection, ensureChaptersCssClass, fetchChapters } from './chapte
 import { seedChapterHashes, syncChapters } from './chapter-sync';
 import { embedsTranscripts, seedTranscriptHashes, syncTranscript } from './transcript-sync';
 import { TranscriptFetched, fetchTranscript, selectTranscript, transcriptSection } from './transcripts';
-import { embedsSourceXml, seedXmlHashes, syncXml, xmlSection } from './xml-section';
+import { embedsSourceXml, seedXmlHashes, syncXml, XML_HEADING, xmlSection } from './xml-section';
 import { episodeSubfolder, subfolderStructureFor, videoSubfolder } from './subfolders';
 import { flattenHtmlToText } from '../utils/html-text';
 import {
@@ -69,6 +69,7 @@ import {
 	walkChannelLibrary,
 } from './youtube-library';
 import { syncShorts } from './youtube-shorts';
+import { baseSection, seedBaseSection, syncBaseSection } from './folder-note-base';
 import { syncEpisodeLinks } from './episode-video-link';
 import { ProgressNotice } from '../ui/progress-notice';
 import {
@@ -416,8 +417,18 @@ async function updateChannelNote(
 	// *replaces* a section and replaceSection slices at offsets read from a metadata cache that write
 	// has just invalidated. At most one replace per note per refresh; the other stays divergent and
 	// lands on the next one.
+	let canWriteBody = !wroteDescription;
 	if (channelEntry) {
-		await syncXml(plugin, feed, channelFile, channelEntry, podcast.sourceXml, !wroteDescription);
+		// The show's own Base, between the description and the markup — see folder-note-base.ts. It
+		// inserts ahead of `# XML` on a note that already has one, which reads cache offsets and so
+		// takes the same gate; on a fresh note it's an append and runs in this same pass, so a new show
+		// comes out Description → Episodes → XML in one refresh.
+		const wroteBase = await syncBaseSection(plugin, channelFile, channelEntry, 'podcast-show', {
+			canWriteBody,
+			before: XML_HEADING,
+		});
+		canWriteBody &&= !wroteBase;
+		await syncXml(plugin, feed, channelFile, channelEntry, podcast.sourceXml, canWriteBody);
 	}
 
 	// Read off the cache alone: this refresh wrote nothing to any playlist note, so there is nothing
@@ -674,24 +685,38 @@ async function syncPlaylists(
 			let file: TFile;
 			if (tracked instanceof TFile) {
 				file = await flattenPlaylistNote(plugin, folderPath, tracked);
+				// A note from before playlists carried a Base gets its block appended once — see
+				// folder-note-base.ts. Nothing else in this loop writes a playlist's body, so no gate.
+				if (existing) await syncBaseSection(plugin, file, existing, 'youtube-playlist');
 			} else {
 				const notePath = uniqueNotePath(vault, `${folderPath}/${sanitizeFileName(playlist.title)}`);
-				// Description under its own H1, matching video notes. Written once, at creation.
+				// Description under its own H1, matching video notes, then the Base listing the videos in
+				// the note's own `videos` list. Written once, at creation.
 				file = await vault.create(
 					notePath,
-					headedSection(
-						DESCRIPTION_HEADING,
-						playlist.description ? renderYouTubeDescription(playlist.description) : undefined,
+					joinSections(
+						headedSection(
+							DESCRIPTION_HEADING,
+							playlist.description ? renderYouTubeDescription(playlist.description) : undefined,
+						),
+						baseSection('youtube-playlist'),
 					),
 					// Same reasoning as an item note's, one level up: a channel's playlists sort by when
 					// they were made rather than by when Downlink first happened to see them.
 					publicationWriteOptions(playlist.publishedAt),
 				);
-				await assignDownlinkId(plugin.app, plugin.manifestStore, file, {
+				const downlinkId = await assignDownlinkId(plugin.app, plugin.manifestStore, file, {
 					contentType: 'youtube-playlist',
 					sourceId: playlist.playlistId,
 					feedUrl: feed.feedUrl,
 				});
+				// Claimed at creation, because the block is already in the body and the cache has no row
+				// for the note yet — see seedBaseSection. Persisted the way createItemNote persists its seeds.
+				const created = plugin.manifestStore.get(downlinkId);
+				if (created) {
+					seedBaseSection(created);
+					await plugin.manifestStore.save();
+				}
 			}
 			playlistPaths.push(file.path);
 
@@ -869,6 +894,11 @@ async function syncPlaylistsFolderNote(
 		});
 	}
 
+	// The Base listing the playlists as cards — see folder-note-base.ts. Body before frontmatter, the
+	// order the show note keeps.
+	const hubEntry = plugin.manifestStore.getByPath(file.path);
+	if (hubEntry) await syncBaseSection(plugin, file, hubEntry, 'youtube-playlists');
+
 	await plugin.app.fileManager.processFrontMatter(file, (fm: Record<string, unknown>) => {
 		ensureFolderNoteCssClass(fm);
 		// Named for the folder it stands for, so the tab reads like the folder. The alias is what
@@ -901,6 +931,13 @@ function writeDuration(fm: Record<string, unknown>, durationSeconds: number | un
 async function updateYouTubeChannelNote(plugin: DownlinkPlugin, feed: DownlinkFeed, channel: YouTubeChannelMetadata): Promise<void> {
 	const channelFile = getFolderNote(plugin, feed);
 	if (!channelFile) return;
+
+	// The channel's Base — its videos, shorts excluded — is the only body copy this note ever gets from
+	// Downlink; its description stays a property (see CLAUDE.md). Appended once, then claimed, so a
+	// user who wrote in the note first gets it underneath their prose and a user who deletes it keeps
+	// it deleted. See folder-note-base.ts.
+	const channelEntry = plugin.manifestStore.get(feed.channelNoteDownlinkId);
+	if (channelEntry) await syncBaseSection(plugin, channelFile, channelEntry, 'youtube-channel');
 
 	await plugin.app.fileManager.processFrontMatter(channelFile, (fm: Record<string, unknown>) => {
 		// See updateChannelNote above for why this is re-asserted rather than written once.

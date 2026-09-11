@@ -1,11 +1,11 @@
 ![logo](./media/logo.png)
 # Downlink for Obsidian
-Downlink transforms RSS feeds (podcasts, YouTube, blogs, etc.) into a local knowledge management system (KMS) inside [Obsidian](https://obsidian.md). In conjunction with the Bases and Templates Core Plugins, Downlink's highly structured YAML frontmatter turns raw feed metadata into dynamic databases.
+Downlink transforms RSS feeds (podcasts, YouTube, blogs, etc.) into a local knowledge management system (KMS) inside [Obsidian](https://obsidian.md). In conjunction with the Bases core plugin, Downlink's highly structured YAML frontmatter turns raw feed metadata into dynamic databases.
 
 # 1 Features
 ## 1.1 Highly Structured Templates
 - YAML frontmatter optimized to ingest podcasts, YouTube, and more
-- Pre-configured Bases automate the creation of your local KMS
+- Every folder note opens on a Bases view of what's in it — a show's episodes grouped by season or year, a channel's videos, its playlists, its shorts, a network's shows
 
 ## 1.2 Feed Diversity
 - Podcasts (including [Podcasting 2.0](https://podcasting2.org) tags)
@@ -122,7 +122,7 @@ We also have [merch](https://merch.downlink.io)
 - [Stickers](https://merch.downlink.io/products/downlink-sticker)
 
 # 4 Dependencies
-Downlink requires users to activate two Obsidian Core Plugins: Templates and Bases
+Downlink requires one Obsidian core plugin: Bases. Nothing else — no other community plugin is ever needed.
 
 ## 4.1 Templates
 Downlink includes numerous templates with highly structured YAML frontmatter.
@@ -136,7 +136,7 @@ Channel-level
 ### 4.1.4 YouTube Videos
 Video-level
 ## 4.2 Bases
-Create databases
+Every folder note Downlink writes — a network's, a show's, a channel's, its `Playlists` and `Shorts` folders' — carries a `base` code block under its own heading, and each playlist note carries one listing its videos. They're cards views over the notes in that folder: a show's episodes grouped by the season or year folder they sit in, a channel's videos with its shorts left to their own folder. The block is plain text in the note, so it syncs and publishes with it and needs no `.base` file. With Bases switched off it shows as a code block; switch it on and every folder note renders.
 
 # FAQ
 **Is this an RSS reader?**

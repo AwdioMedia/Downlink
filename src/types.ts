@@ -438,6 +438,14 @@ export interface DownlinkManifestEntry {
 	 * another show take the links Downlink derived with it while leaving hand-made ones alone.
 	 */
 	episodeLinkedAt?: string;
+	/**
+	 * Which generation of the `base` code block this container note's body holds — see
+	 * src/feeds/folder-note-base.ts. Undefined means the block was never written, which is what the
+	 * next refresh backfills on and claims; so a section the user deletes stays deleted. The number is
+	 * recorded and never compared on a refresh: the body is the user's once written, so a newer block
+	 * reaches existing notes only through Downlink Review, and this is what would let a review find them.
+	 */
+	baseSectionVersion?: number;
 }
 
 /** Keyed by downlinkId. */
