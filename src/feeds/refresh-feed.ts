@@ -38,10 +38,11 @@ import {
 	headedSection,
 	joinSections,
 	legacyDescriptionBody,
-	renderYouTubeDescription,
+	legacyYouTubeDescriptionBody,
 	syncDescription,
 	syncShowDescription,
 	trackDescriptionDrift,
+	youtubeDescriptionBody,
 } from './description-sync';
 import { chaptersSection, ensureChaptersCssClass, fetchChapters } from './chapters';
 import { seedChapterHashes, syncChapters } from './chapter-sync';
@@ -69,6 +70,7 @@ import {
 	walkChannelLibrary,
 } from './youtube-library';
 import { syncShorts } from './youtube-shorts';
+import { descriptionSweepDue, sweepYouTubeDescriptions } from './youtube-description-sweep';
 import { baseSection, ensureBaseCssClass, seedBaseSection, syncBaseSection } from './folder-note-base';
 import { syncEpisodeLinks } from './episode-video-link';
 import { ProgressNotice } from '../ui/progress-notice';
@@ -196,6 +198,11 @@ export async function refreshFeed(
 		let items: (PodcastEpisode | YouTubeVideo)[];
 		/** Set by the YouTube branch, run after the item loop — see the assignment for why. */
 		let playlistSync: (() => Promise<void>) | undefined;
+		/**
+		 * Set by the YouTube branch, run after the item loop and before the shorts sweep — see
+		 * src/feeds/youtube-description-sweep.ts for why that slot and no other.
+		 */
+		let descriptionSweep: (() => Promise<void>) | undefined;
 		/** What the YouTube branch's uploads-playlist walk did, if anything. Podcast feeds never walk. */
 		let library: LibraryWalkResult = { videos: [], walked: false, complete: false };
 		/**
@@ -274,6 +281,14 @@ export async function refreshFeed(
 					(library.walked && library.complete) || feed.rebuildPlaylistMembership === true,
 					options.podcastLinks,
 				);
+			// The rest of the library, once a week — the loop below reaches only the window. Not in the
+			// refresh that just completed the walk: every note is then either in that window or freshly
+			// created with its hashes seeded, so a sweep would spend ceil(N/50) units to learn nothing. The
+			// stamp for that case is set beside libraryWalkVersion below.
+			if (descriptionSweepDue(feed) && !(library.walked && library.complete)) {
+				const seen = new Set(items.map((item) => (item as YouTubeVideo).videoId));
+				descriptionSweep = () => sweepYouTubeDescriptions(plugin, feed, apiKey, entryBySourceId, seen, progress);
+			}
 		}
 
 		// Every item gets its frontmatter re-synced on every refresh (a corrected <link>, an
@@ -312,6 +327,18 @@ export async function refreshFeed(
 			await plugin.manifestStore.resumeSaves();
 		}
 
+		// Before syncShorts and the playlist sync: syncEpisodeLinks writes frontmatter onto video notes,
+		// and an Accept-mode replace after that would slice at stale offsets. Its own catch, so a refused
+		// quota can't report a refresh that ingested every video as failed; the stamp is set only on
+		// success, so the next tick tries again.
+		if (descriptionSweep) {
+			try {
+				await descriptionSweep();
+			} catch (error) {
+				console.error('[Downlink] Failed to check the back catalogue for description changes:', error);
+			}
+		}
+
 		// After the loop, so this cycle's episodes exist and are tracked: a playlist linked to this show
 		// may hold the video version of one of them — see src/feeds/episode-video-link.ts. Its own
 		// catch, so a failure to link can't report a refresh that ingested every episode as failed.
@@ -340,7 +367,13 @@ export async function refreshFeed(
 		// free, since every note it already created is dropped before the item loop sees it. After the
 		// loop, so a loop that threw never records a library it didn't finish ingesting. Persisted by
 		// the update below rather than by a write of its own.
-		if (library.walked && library.complete) feed.libraryWalkVersion = LIBRARY_WALK_VERSION;
+		if (library.walked && library.complete) {
+			feed.libraryWalkVersion = LIBRARY_WALK_VERSION;
+			// Everything is either in the window the loop just measured or was created moments ago with
+			// its hashes seeded, so the weekly description sweep starts its clock here rather than spending
+			// a pass on a library it has just read. See youtube-description-sweep.ts.
+			feed.descriptionSweepAt = new Date().toISOString();
+		}
 		await plugin.feedRegistry.update(feed);
 
 		if (newItemCount > 0) {
@@ -686,11 +719,30 @@ async function syncPlaylists(
 
 			const tracked = existing ? plugin.app.vault.getAbstractFileByPath(existing.path) : null;
 			let file: TFile;
+			/** Change dates for the frontmatter below; empty for a note created this pass. */
+			let descriptionChanges: string[] = [];
 			if (tracked instanceof TFile) {
 				file = await flattenPlaylistNote(plugin, folderPath, tracked);
-				// A note from before playlists carried a Base gets its block appended once — see
-				// folder-note-base.ts. Nothing else in this loop writes a playlist's body, so no gate.
-				if (existing) await syncBaseSection(plugin, file, existing, 'youtube-playlist', { feed });
+				if (existing) {
+					// The description first, then the Base — the order a new note is written in, and where a
+					// backfilled section should land. Its text is on this call already (playlists.list is
+					// unconditional), so measuring it costs nothing; under Accept the replace is the one body
+					// write the review path declines. The Base's own replace takes the gate, because the
+					// description's may have just moved the offsets; either one's append is safe unguarded.
+					const { changes, wrote } = await syncDescription(
+						plugin,
+						feed,
+						file,
+						existing,
+						youtubeDescriptionBody(playlist.description),
+						DESCRIPTION_HEADING,
+						{ legacyBody: legacyYouTubeDescriptionBody(playlist.description) },
+					);
+					descriptionChanges = changes;
+					// A note from before playlists carried a Base gets its block appended once — see
+					// folder-note-base.ts.
+					await syncBaseSection(plugin, file, existing, 'youtube-playlist', { feed, canWriteBody: !wrote });
+				}
 			} else {
 				const notePath = uniqueNotePath(vault, `${folderPath}/${sanitizeFileName(playlist.title)}`);
 				// Description under its own H1, matching video notes, then the Base listing the videos in
@@ -698,10 +750,7 @@ async function syncPlaylists(
 				file = await vault.create(
 					notePath,
 					joinSections(
-						headedSection(
-							DESCRIPTION_HEADING,
-							playlist.description ? renderYouTubeDescription(playlist.description) : undefined,
-						),
+						headedSection(DESCRIPTION_HEADING, youtubeDescriptionBody(playlist.description)),
 						baseSection('youtube-playlist'),
 					),
 					// Same reasoning as an item note's, one level up: a channel's playlists sort by when
@@ -718,6 +767,9 @@ async function syncPlaylists(
 				const created = plugin.manifestStore.get(downlinkId);
 				if (created) {
 					seedBaseSection(created, 'youtube-playlist');
+					// Both description hashes seeded to what was just written — the seed createItemNote makes —
+					// so the note reports drift only once the creator actually edits it.
+					trackDescriptionDrift(created, youtubeDescriptionBody(playlist.description));
 					await plugin.manifestStore.save();
 				}
 			}
@@ -764,6 +816,12 @@ async function syncPlaylists(
 				// filters better in Bases than YouTube's three-valued status string. Set-or-delete, so a
 				// playlist that stops being a podcast stops claiming to be one.
 				setOrDelete(fm, 'is-podcast', playlist.isPodcast);
+				// The same two keys a video note surfaces, so a Bases view can find reworked playlists; the
+				// full list of dates stays in the manifest.
+				if (descriptionChanges.length > 0) {
+					fm['description-changes'] = descriptionChanges.length;
+					fm['description-last-changed'] = descriptionChanges[descriptionChanges.length - 1];
+				}
 
 				const channelLink = channelNoteLink(plugin, feed, file.path);
 				if (channelLink) fm.channel = channelLink;
@@ -791,6 +849,10 @@ async function syncPlaylists(
 				});
 			}
 		}
+
+		// The description hashes moved above are in-place mutations, which flag nothing on their own —
+		// the item loop's are persisted by its resumeSaves, and this runs after that window has closed.
+		await plugin.manifestStore.save();
 
 		await syncPlaylistsFolderNote(plugin, feed, folderPath, playlistPaths);
 

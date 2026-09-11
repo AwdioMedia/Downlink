@@ -7,7 +7,7 @@
 // records it, and the dashboard turns that into a button. The rewrite only ever happens on an
 // explicit click, which is the user's consent to replace text they could have edited themselves.
 //
-// An item's description and a *show's* own both live in the note body, under an H1. Frontmatter has
+// An item's description, a podcast *show's* own and a YouTube playlist's all live in the note body, under an H1. Frontmatter has
 // nowhere to render the HTML a podcast publishes, so a property holding it prints the tags at the
 // reader — see showDescriptionBody below, and src/utils/html-text.ts for the flattened copy the
 // property keeps instead.
@@ -29,7 +29,7 @@ import { finishCollection, noUpdates, updateTitle, type UpdateCollection } from 
 import { parsePodcastFeed } from './podcast-rss-parser';
 import { youtubeHashtagUrl } from './resolve-youtube-feed-url';
 import { reviewsUpdates } from './update-mode';
-import { fetchYouTubeVideoDetails, requireYouTubeApiKey } from './youtube-api';
+import { fetchYouTubePlaylistDetails, fetchYouTubeVideoDetails, requireYouTubeApiKey } from './youtube-api';
 
 /** The H1 each medium's description lives under, in its own vocabulary. */
 export const SHOW_NOTES_HEADING = 'Show Notes';
@@ -161,7 +161,10 @@ function renderIsStale(entry: DownlinkManifestEntry): boolean {
  *
  * YouTube videos only: a podcast description is the publisher's HTML verbatim, so there is no
  * rendering of it to version, and writing the key for 1,400 episode entries would be noise in
- * data.json.
+ * data.json. A playlist's is rendered by the same function and deliberately not versioned either: it
+ * is re-read on every refresh (playlists.list is unconditional), so a renderer change reaches it
+ * through `legacyBody` in trackDescriptionDrift — source hash moved, no change date, the entry left
+ * divergent and offered as a diff — with no migration key to write.
  */
 function claimRenderVersion(entry: DownlinkManifestEntry): void {
 	if (entry.contentType === 'youtube-video') entry.descriptionRenderVersion = DESCRIPTION_RENDER_VERSION;
@@ -175,9 +178,23 @@ export function descriptionBody(
 	if (!item) return undefined;
 	// A podcast <description> is HTML (the parser already unwrapped its CDATA) and Obsidian renders
 	// embedded HTML natively, so it needs no escaping. A YouTube description does — see above.
-	const description = isEpisode ? (item as PodcastEpisode).description : (item as YouTubeVideo).description;
-	if (!description) return undefined;
-	return isEpisode ? description : renderYouTubeDescription(description);
+	if (isEpisode) return (item as PodcastEpisode).description || undefined;
+	return youtubeDescriptionBody((item as YouTubeVideo).description);
+}
+
+/**
+ * A YouTube description as it sits in a note body, or nothing where none was published.
+ *
+ * One function for a video's and a playlist's, so the two are rendered alike and hashed alike — a
+ * playlist note is created from this and measured against it on every refresh.
+ */
+export function youtubeDescriptionBody(description: string | undefined): string | undefined {
+	return description ? renderYouTubeDescription(description) : undefined;
+}
+
+/** The same under the previous renderer — see legacyYouTubeDescription. */
+export function legacyYouTubeDescriptionBody(description: string | undefined): string | undefined {
+	return description ? legacyYouTubeDescription(description) : undefined;
 }
 
 /**
@@ -191,8 +208,7 @@ export function legacyDescriptionBody(
 	isEpisode: boolean,
 ): string | undefined {
 	if (!item || isEpisode) return undefined;
-	const description = (item as YouTubeVideo).description;
-	return description ? legacyYouTubeDescription(description) : undefined;
+	return legacyYouTubeDescriptionBody((item as YouTubeVideo).description);
 }
 
 /**
@@ -474,11 +490,13 @@ function settleOn(entry: DownlinkManifestEntry, body: string, legacyBody: string
  *
  * A podcast show's own note is in here alongside its episodes: its <description> is body copy like
  * theirs, and a publisher rewriting the show blurb is exactly the drift this file exists to catch.
- * A YouTube channel note deliberately isn't — its description is plain text that reads fine as a
- * property, and it comes from the Data API rather than from the feed this re-fetches. See ROADMAP.md.
+ * A YouTube playlist's note is in for the same reason — its description is body copy under the same
+ * H1, re-read on the playlists.list call every refresh already makes. A YouTube channel note
+ * deliberately isn't: its description is plain text that reads fine as a property, and it comes from
+ * channels.list rather than from anything this re-fetches. See ROADMAP.md.
  */
 function trackedTypes(feed: DownlinkFeed): DownlinkContentType[] {
-	return feed.type === 'podcast' ? ['podcast-episode', 'podcast-show'] : ['youtube-video'];
+	return feed.type === 'podcast' ? ['podcast-episode', 'podcast-show'] : ['youtube-video', 'youtube-playlist'];
 }
 
 /**
@@ -564,14 +582,23 @@ export async function collectDescriptionUpdates(
 			// This is the one place a podcast's window limit does *not* transfer: a `<item>` that scrolled
 			// out of a feed is genuinely gone, where a video's description is still there to be asked for.
 			const apiKey = requireYouTubeApiKey(plugin.app, plugin.settings.youtubeApiKeySecretId);
-			const details = await fetchYouTubeVideoDetails(
-				apiKey,
-				pending.map((entry) => entry.sourceId),
-			);
-			for (const [videoId, video] of details) {
-				if (!video.description) continue;
-				bodyBySourceId.set(videoId, renderYouTubeDescription(video.description));
-				legacyBySourceId.set(videoId, legacyYouTubeDescription(video.description));
+			// Split by type: a playlist id sent to videos.list comes back as nothing, and a playlist whose
+			// description merely changed would be settled as gone.
+			const ids = (type: 'youtube-video' | 'youtube-playlist') =>
+				pending.filter((entry) => entry.contentType === type).map((entry) => entry.sourceId);
+			const sources = new Map<string, string | undefined>();
+			for (const [id, video] of await fetchYouTubeVideoDetails(apiKey, ids('youtube-video'))) {
+				sources.set(id, video.description);
+			}
+			for (const [id, playlist] of await fetchYouTubePlaylistDetails(apiKey, ids('youtube-playlist'))) {
+				sources.set(id, playlist.description);
+			}
+			for (const [id, description] of sources) {
+				const body = youtubeDescriptionBody(description);
+				const legacy = legacyYouTubeDescriptionBody(description);
+				if (body === undefined || legacy === undefined) continue;
+				bodyBySourceId.set(id, body);
+				legacyBySourceId.set(id, legacy);
 			}
 		}
 	} catch (error) {

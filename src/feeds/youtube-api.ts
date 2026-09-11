@@ -468,21 +468,57 @@ export async function fetchChannelPlaylists(apiKey: string, channelId: string): 
 
 	const playlists: YouTubePlaylist[] = [];
 	for (const item of items) {
-		if (!item.id || !item.snippet?.title) continue;
-		playlists.push({
-			playlistId: item.id,
-			title: item.snippet.title,
-			description: item.snippet.description,
-			publishedAt: parsePubDate(item.snippet.publishedAt),
-			// A cover the Preview panel crops to 16:9, so it has to come from a 16:9 size — see
-			// WIDE_THUMBNAIL_PREFERENCE. The note's `image-url` is rewritten on every playlist sync, so
-			// a note still holding a 4:3 pick takes this one on its next refresh.
-			imageUrl: pickThumbnail(item.snippet.thumbnails, WIDE_THUMBNAIL_PREFERENCE),
-			itemCount: item.contentDetails?.itemCount,
-			isPodcast: parsePodcastStatus(item.status?.podcastStatus),
-		});
+		const playlist = toPlaylist(item);
+		if (playlist) playlists.push(playlist);
 	}
 	return playlists;
+}
+
+/**
+ * The same playlists by id, for the review's collector — a playlist's description is tracked for
+ * drift like a video's, and a playlist id sent to `videos.list` comes back as nothing. `playlists.list`
+ * takes up to 50 ids per call, so a channel's pending playlists cost ceil(N/50) units, exactly as its
+ * videos do. Ids YouTube doesn't return (a deleted playlist) are absent from the map, which the
+ * collector settles as gone.
+ */
+export async function fetchYouTubePlaylistDetails(
+	apiKey: string,
+	playlistIds: string[],
+): Promise<Map<string, YouTubePlaylist>> {
+	const playlists = new Map<string, YouTubePlaylist>();
+
+	for (let i = 0; i < playlistIds.length; i += VIDEO_BATCH_SIZE) {
+		const batch = playlistIds.slice(i, i + VIDEO_BATCH_SIZE);
+		const items = await listResource<ApiPlaylistItem>(
+			apiKey,
+			'playlists',
+			['snippet', 'contentDetails', 'status'],
+			{ id: batch.join(',') },
+		);
+		for (const item of items) {
+			const playlist = toPlaylist(item);
+			if (playlist) playlists.set(playlist.playlistId, playlist);
+		}
+	}
+
+	return playlists;
+}
+
+/** One API row as the playlist Downlink records, or nothing for a row missing its id or title. */
+function toPlaylist(item: ApiPlaylistItem): YouTubePlaylist | undefined {
+	if (!item.id || !item.snippet?.title) return undefined;
+	return {
+		playlistId: item.id,
+		title: item.snippet.title,
+		description: item.snippet.description,
+		publishedAt: parsePubDate(item.snippet.publishedAt),
+		// A cover the Preview panel crops to 16:9, so it has to come from a 16:9 size — see
+		// WIDE_THUMBNAIL_PREFERENCE. The note's `image-url` is rewritten on every playlist sync, so
+		// a note still holding a 4:3 pick takes this one on its next refresh.
+		imageUrl: pickThumbnail(item.snippet.thumbnails, WIDE_THUMBNAIL_PREFERENCE),
+		itemCount: item.contentDetails?.itemCount,
+		isPodcast: parsePodcastStatus(item.status?.podcastStatus),
+	};
 }
 
 /**

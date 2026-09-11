@@ -620,6 +620,17 @@ export interface DownlinkFeed {
 	 */
 	libraryWalkVersion?: number;
 	/**
+	 * When this channel's back catalogue last had its descriptions re-read — see
+	 * src/feeds/youtube-description-sweep.ts. YouTube feeds only.
+	 *
+	 * The item loop measures only the videos the Atom feed carries; this is the clock behind the weekly
+	 * pass that reaches the rest, at one unit per 50 videos. Absent means never swept, which is what
+	 * every channel registered before this existed is, and what a sweep that failed leaves behind so the
+	 * next refresh tries again. A refresh that completes the library walk stamps it without sweeping:
+	 * every note was either just measured or just created with its hashes seeded.
+	 */
+	descriptionSweepAt?: string;
+	/**
 	 * Set by "Repair note tracking" when it trashed a duplicate video note of this channel's, so the next
 	 * refresh re-enumerates every playlist's membership — see DownlinkManifestStore.dropDuplicateItems. A
 	 * playlist note's `videos` list was written against whichever twin the manifest answered with last, which
