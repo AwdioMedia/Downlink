@@ -62,6 +62,7 @@ import { aliasedWikilink, wikilinkTo } from '../utils/wikilinks';
 import { ensureFolder, sanitizeFileName, uniqueNotePath } from '../utils/vault-paths';
 import { LIBRARY_WALK_VERSION, LibraryWalkResult, mergeUploads, walkChannelLibrary } from './youtube-library';
 import { syncShorts } from './youtube-shorts';
+import { syncEpisodeLinks } from './episode-video-link';
 import { ProgressNotice } from '../ui/progress-notice';
 import {
 	PlaylistLinkState,
@@ -243,6 +244,17 @@ export async function refreshFeed(
 			// throw mid-loop still persists what was created, rather than leaving those notes untracked
 			// and duplicated on the next refresh.
 			await plugin.manifestStore.resumeSaves();
+		}
+
+		// After the loop, so this cycle's episodes exist and are tracked: a playlist linked to this show
+		// may hold the video version of one of them — see src/feeds/episode-video-link.ts. Its own
+		// catch, so a failure to link can't report a refresh that ingested every episode as failed.
+		if (isEpisode) {
+			try {
+				await syncEpisodeLinks(plugin, feed, { states: playlistLinkStates(plugin) });
+			} catch (error) {
+				console.error('[Downlink] Failed to link videos to episodes:', error);
+			}
 		}
 
 		// After the loop, and before the playlist sync: a playlist note writes a `videos` list of
@@ -571,6 +583,12 @@ async function syncPlaylists(
 		const playlistPaths: string[] = [];
 		/** What each podcast playlist was just told to link to, for the show notes' mirrors below. */
 		const linkOverrides = new Map<string, PlaylistLinkState>();
+		/**
+		 * The video entries each re-enumerated playlist's list was just written from, for the item-level
+		 * pass at the end: the note's cache row is stale for the rest of this refresh, and at add time
+		 * doesn't exist yet. See EpisodeLinkInputs.membership.
+		 */
+		const membership = new Map<string, DownlinkManifestEntry[]>();
 
 		for (const playlist of playlists) {
 			// claimLive rather than a bare find: a record whose note is gone is dropped here, before the
@@ -620,13 +638,15 @@ async function syncPlaylists(
 			const previousCount = plugin.app.metadataCache.getFileCache(file)?.frontmatter?.['item-count'] as unknown;
 			const membershipChanged = forceMembership || previousCount !== playlist.itemCount;
 
-			const videoLinks = membershipChanged
+			const members = membershipChanged
 				? (await fetchPlaylistVideoIds(apiKey, playlist.playlistId))
 						.map((videoId) => noteByVideoId.get(videoId))
 						.filter((entry): entry is DownlinkManifestEntry => entry !== undefined)
-						.map((entry) => wikilinkTo(plugin, entry.path, file.path))
-						.filter((link): link is string => link !== undefined)
 				: undefined;
+			if (members) membership.set(playlist.playlistId, members);
+			const videoLinks = members
+				?.map((entry) => wikilinkTo(plugin, entry.path, file.path))
+				.filter((link): link is string => link !== undefined);
 
 			await plugin.app.fileManager.processFrontMatter(file, (fm: Record<string, unknown>) => {
 				// A playlist is an ordinary note, not a folder note — reclaimed from the build that
@@ -663,7 +683,11 @@ async function syncPlaylists(
 			// would write agree.
 			const linkedPodcast = podcastLinks?.get(playlist.playlistId);
 			if (linkedPodcast !== undefined && playlist.isPodcast === true) {
-				linkOverrides.set(playlist.playlistId, { notePath: file.path, feedUrl: linkedPodcast });
+				linkOverrides.set(playlist.playlistId, {
+					playlistId: playlist.playlistId,
+					notePath: file.path,
+					feedUrl: linkedPodcast,
+				});
 			}
 		}
 
@@ -679,6 +703,24 @@ async function syncPlaylists(
 			} catch (error) {
 				console.error('[Downlink] Failed to mirror podcast links onto show notes:', error);
 			}
+		}
+
+		// Then the videos themselves, for every show one of this channel's podcast playlists points at:
+		// a new video is in a playlist as of the membership written above, and its episode may already
+		// be in the vault. See src/feeds/episode-video-link.ts. Its own catch, for the reason the mirror
+		// has one.
+		try {
+			const states = playlistLinkStates(plugin, linkOverrides);
+			const own = new Set(playlists.map((playlist) => playlist.playlistId));
+			const showUrls = new Set(
+				states.filter((state) => own.has(state.playlistId) && state.feedUrl).map((state) => state.feedUrl),
+			);
+			for (const feedUrl of showUrls) {
+				const show = plugin.feedRegistry.getByFeedUrl(feedUrl);
+				if (show?.type === 'podcast') await syncEpisodeLinks(plugin, show, { states, membership });
+			}
+		} catch (error) {
+			console.error('[Downlink] Failed to link videos to episodes:', error);
 		}
 	} catch (error) {
 		console.error('[Downlink] Failed to sync playlists:', error);

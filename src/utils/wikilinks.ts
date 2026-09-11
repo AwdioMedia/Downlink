@@ -30,3 +30,18 @@ export function aliasedWikilink(plugin: DownlinkPlugin, target: TFile, sourcePat
 	if (!alias || alias === linktext || /[[\]|#^]/.test(alias)) return `[[${linktext}]]`;
 	return `[[${linktext}|${alias}]]`;
 }
+
+/**
+ * The file a [[…|alias]] wikilink in frontmatter points at, if it resolves.
+ *
+ * The alias is display only; the path before the pipe is what resolves, through the same lookup a
+ * rendered link uses. Beside wikilinkTo because a value one function wrote is what the other reads
+ * back — the round trip the playlist and episode links both depend on.
+ */
+export function resolveLink(plugin: DownlinkPlugin, wikilink: string, sourcePath: string): TFile | undefined {
+	const inner = /^\[\[([^\]]+)\]\]$/.exec(wikilink.trim())?.[1];
+	if (!inner) return undefined;
+	const linktext = inner.split('|')[0];
+	if (!linktext) return undefined;
+	return plugin.app.metadataCache.getFirstLinkpathDest(linktext, sourcePath) ?? undefined;
+}

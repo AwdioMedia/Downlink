@@ -429,6 +429,15 @@ export interface DownlinkManifestEntry {
 	 * doesn't need asking after every refresh cycle. Absent means "never polled", which always polls.
 	 */
 	transcriptCheckedAt?: string;
+	/**
+	 * When Downlink wrote this video note's `episode` link, ISO — see src/feeds/episode-video-link.ts.
+	 *
+	 * The link itself lives only on the note; this records the action, the class `addedAt` and
+	 * `chaptersHash` are in. It's what lets a link the user removed by hand stay removed — the pass
+	 * links a video once and never re-scores one it has stamped — and what lets a playlist moved to
+	 * another show take the links Downlink derived with it while leaving hand-made ones alone.
+	 */
+	episodeLinkedAt?: string;
 }
 
 /** Keyed by downlinkId. */

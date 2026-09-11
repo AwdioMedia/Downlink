@@ -271,6 +271,25 @@ only one that's both exact and visible, and it is a lot of surface for a problem
 Note that the videos *inside* a playlist were never the concern: playlist notes link only videos
 already in the vault, so another creator's video in a channel's playlist has never produced a note.
 
+### A per-item link/unlink door
+
+The episode↔video pass links a video once, on evidence, and never re-scores it; a pair it declined
+(titles that share nothing, a video published a month after its audio) stays unlinked until someone
+writes the `episode` key by hand, and a link the user removes stays removed because the manifest
+stamp says Downlink already had its turn. Both are the right defaults, and both want a door: link
+this video to that episode, or unlink it and clear the stamp so the pass may try again. No surface
+fits today — the feed settings modal is per feed, and Preview is a preview, not an editor. The
+natural home is the per-feed view under Views, where a row per episode has room for a video column
+and a picker beside it. Until then the video note's `episode` key is the door.
+
+### Item links for playlists not marked as podcasts
+
+Every picker filters on `is-podcast: true`, so a channel that mirrors a show without ticking the
+Studio checkbox — or one whose videos sit in the uploads playlist and no playlist at all — never
+gets the item-level pass. The matching would work unchanged; what's missing is a way to say "this
+playlist (or this whole channel) mirrors that show" without YouTube's flag. That is a container-level
+choice first, and the item links follow from it exactly as they do today.
+
 ### A YouTube channel's description in the note body
 
 Podcast show notes now keep their `<description>` in the note body under `# Description`, with a
@@ -514,6 +533,17 @@ without touching the timeline at all. Two things are in the way, and neither is 
 
 Worth revisiting if podcast hosts start publishing combined manifests — today they publish separate
 alternate enclosures, which is the shape the toggle already handles.
+
+### Preview: a linked YouTube video as the episode's video track
+
+An audio-only RSS episode with a `youtube-videos` link already has a picture: the video note's embed.
+The audio/video switch could offer it as the episode's video track where the feed publishes none.
+What's in the way is that the switch is built on `<video>`/hls.js elements (SPEC.md) with one
+transport, one playhead and one play state carried across; a YouTube embed is an iframe with
+YouTube's own controls, no playhead Downlink can read, and no way to resume at the audio's position
+without driving the embed over the interface the panel already refuses to drive. So it would be a
+third kind of track rather than a third source for the existing one, and a switch whose two ends
+behave differently is worse than one that isn't drawn.
 
 ### Local downloads
 

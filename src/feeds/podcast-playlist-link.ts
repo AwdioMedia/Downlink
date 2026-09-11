@@ -24,17 +24,24 @@
 // written over what the metadata cache says, because the cache catches up asynchronously and a re-read
 // a moment after the write would see the old value. Both paths run one pure function over one ordering,
 // so a refresh after a link rewrites nothing.
+//
+// **The videos follow.** Once a playlist is linked, each video in it is matched to the episode it is
+// and linked in turn — see episode-video-link.ts, which both doors call after the mirror, and which a
+// moved row hands its derived links to first. That pass is the one place the "never on a refresh"
+// rule above reads differently, and it says why.
 
 import { Notice, TFile } from 'obsidian';
 import DownlinkPlugin from '../main';
 import { DownlinkFeed, DownlinkManifestEntry } from '../types';
 import { getFolderNote } from './folder-note';
-import { aliasedWikilink, wikilinkTo } from '../utils/wikilinks';
+import { aliasedWikilink, resolveLink, wikilinkTo } from '../utils/wikilinks';
 import {
 	PodcastPlaylistSuggestion,
 	countMatchesForShow,
 	suggestPodcastForVideos,
 } from './podcast-playlist-match';
+import { clearDerivedEpisodeLinks, syncEpisodeLinks } from './episode-video-link';
+import { playlistVideoEntries } from './playlist-videos';
 
 /** The frontmatter key holding a playlist note's link to its podcast. */
 export const PODCAST_LINK_KEY = 'podcast';
@@ -87,6 +94,8 @@ export interface TrackedPodcastPlaylist extends PodcastPlaylistRow {
  * points at — `''` for none.
  */
 export interface PlaylistLinkState {
+	/** The playlist's own id, which is how a caller with fresh membership in hand names it. */
+	playlistId: string;
 	notePath: string;
 	feedUrl: string;
 }
@@ -274,23 +283,9 @@ function playlistEntry(
 
 /** The video ids a playlist note's `videos` list names, resolved through the manifest. */
 function trackedVideoIds(plugin: DownlinkPlugin, channelFeedUrl: string, playlistId: string): Set<string> {
-	const ids = new Set<string>();
-
 	const entry = playlistEntry(plugin, channelFeedUrl, playlistId);
-	const file = entry ? plugin.app.vault.getAbstractFileByPath(entry.path) : undefined;
-	if (!(file instanceof TFile)) return ids;
-
-	const videos: unknown = plugin.app.metadataCache.getFileCache(file)?.frontmatter?.videos;
-	if (!Array.isArray(videos)) return ids;
-
-	for (const raw of videos) {
-		if (typeof raw !== 'string') continue;
-		const target = resolveLink(plugin, raw, file.path);
-		const video = target ? plugin.manifestStore.getByPath(target.path) : undefined;
-		if (video?.contentType === 'youtube-video') ids.add(video.sourceId);
-	}
-
-	return ids;
+	if (!entry) return new Set();
+	return new Set(playlistVideoEntries(plugin, entry.path).map((video) => video.sourceId));
 }
 
 /**
@@ -310,7 +305,11 @@ export function playlistLinkStates(
 	const states = new Map<string, PlaylistLinkState>();
 
 	for (const row of trackedPodcastPlaylistsInVault(plugin)) {
-		states.set(row.playlistId, { notePath: row.notePath, feedUrl: row.currentFeedUrl ?? '' });
+		states.set(row.playlistId, {
+			playlistId: row.playlistId,
+			notePath: row.notePath,
+			feedUrl: row.currentFeedUrl ?? '',
+		});
 	}
 	for (const [playlistId, state] of overrides ?? []) states.set(playlistId, state);
 
@@ -433,6 +432,8 @@ async function writePodcastLinks(
 	let changed = 0;
 	const overrides = new Map<string, PlaylistLinkState>();
 	const affected = new Set<string>(alsoMirror);
+	/** Rows whose answer moved off a show, with the show they left: their derived item links go too. */
+	const moved: { state: PlaylistLinkState; previousFeedUrl: string }[] = [];
 
 	for (const row of rows) {
 		const chosen = choices.get(row.playlistId);
@@ -451,7 +452,9 @@ async function writePodcastLinks(
 		});
 		changed++;
 
-		overrides.set(row.playlistId, { notePath: file.path, feedUrl: chosen });
+		const state: PlaylistLinkState = { playlistId: row.playlistId, notePath: file.path, feedUrl: chosen };
+		overrides.set(row.playlistId, state);
+		if (row.currentFeedUrl) moved.push({ state, previousFeedUrl: row.currentFeedUrl });
 	}
 
 	await syncLinkedPlaylistsOnShows(plugin, affected, overrides);
@@ -461,6 +464,23 @@ async function writePodcastLinks(
 			? 'Downlink: no podcast links changed.'
 			: `Downlink: updated ${changed} podcast link${changed === 1 ? '' : 's'}.`,
 	);
+
+	// Then the item level, now rather than on a later refresh — see episode-video-link.ts. A moved
+	// row's derived links go first, so its videos are free to be tried against the show they now
+	// belong to. Its own catch: the record and its mirror are written by this point.
+	try {
+		for (const { state, previousFeedUrl } of moved) {
+			const previous = plugin.feedRegistry.getByFeedUrl(previousFeedUrl);
+			if (previous?.type === 'podcast') await clearDerivedEpisodeLinks(plugin, state, previous);
+		}
+		const states = playlistLinkStates(plugin, overrides);
+		for (const feedUrl of affected) {
+			const show = feedUrl ? plugin.feedRegistry.getByFeedUrl(feedUrl) : undefined;
+			if (show?.type === 'podcast') await syncEpisodeLinks(plugin, show, { states });
+		}
+	} catch (error) {
+		console.error('[Downlink] Failed to link videos to episodes:', error);
+	}
 }
 
 /**
@@ -508,14 +528,4 @@ export async function applyPlaylistLinksForShow(
 	}
 
 	await writePodcastLinks(plugin, rows, choices, [show.feedUrl]);
-}
-
-/** The file a `[[…|alias]]` in frontmatter points at, if it resolves. */
-function resolveLink(plugin: DownlinkPlugin, wikilink: string, sourcePath: string): TFile | undefined {
-	const inner = /^\[\[([^\]]+)\]\]$/.exec(wikilink.trim())?.[1];
-	if (!inner) return undefined;
-	// The alias is display only; the path before the pipe is what resolves.
-	const linktext = inner.split('|')[0];
-	if (!linktext) return undefined;
-	return plugin.app.metadataCache.getFirstLinkpathDest(linktext, sourcePath) ?? undefined;
 }

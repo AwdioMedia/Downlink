@@ -96,6 +96,13 @@ export default class DownlinkPlugin extends Plugin {
 	activityLog!: DownlinkActivityLog;
 	youtubeApiHealth!: DownlinkYouTubeApiHealth;
 	/**
+	 * Whether the metadata cache has finished its initial indexing — the gate the episode↔video pass
+	 * waits on before it reads anything (see episode-video-link.ts). True from the start when the
+	 * plugin loads into a workspace already laid out (a mid-session enable, where indexing finished
+	 * at app start); at a cold start it waits for the cache's first `resolved`.
+	 */
+	metadataCacheResolved = false;
+	/**
 	 * Fires 'data-changed' after any manifest/feed/activity mutation is persisted; the dashboard view
 	 * listens for this. The one thing that triggers it without a save is the Podcast Index health
 	 * record below, which has nothing to persist.
@@ -130,6 +137,15 @@ export default class DownlinkPlugin extends Plugin {
 			success: () => this.podcastIndexHealth.recordSearch(),
 			error: (kind, message) => this.podcastIndexHealth.recordError(kind, message),
 		});
+
+		// Before the refresh below can run. Already true when the layout is: a mid-session enable, where
+		// the cache finished indexing at app start and 'resolved' won't fire again until a file changes.
+		this.metadataCacheResolved = this.app.workspace.layoutReady;
+		this.registerEvent(
+			this.app.metadataCache.on('resolved', () => {
+				this.metadataCacheResolved = true;
+			}),
+		);
 
 		this.registerEvent(
 			this.app.vault.on('rename', (file, oldPath) => {

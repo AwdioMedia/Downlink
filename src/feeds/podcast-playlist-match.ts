@@ -14,6 +14,7 @@
 import { TFile } from 'obsidian';
 import DownlinkPlugin from '../main';
 import { DownlinkFeed } from '../types';
+import { videoIdsIn } from './resolve-youtube-feed-url';
 
 /**
  * Episodes read per show in the body scan.
@@ -24,13 +25,6 @@ import { DownlinkFeed } from '../types';
  * *suggests*: the picker always lets the user choose for themselves.
  */
 const BODY_SCAN_SAMPLE = 10;
-
-/** Video ids, from any of the shapes a YouTube URL is written in. */
-const VIDEO_ID_PATTERNS = [
-	/youtube\.com\/watch\?(?:[^\s"'<>]*&)?v=([A-Za-z0-9_-]{11})/g,
-	/youtube\.com\/(?:shorts|embed|live|v)\/([A-Za-z0-9_-]{11})/g,
-	/youtu\.be\/([A-Za-z0-9_-]{11})/g,
-];
 
 export interface PodcastPlaylistSuggestion {
 	/** The show's feed URL, which is what identifies a feed everywhere else in Downlink. */
@@ -165,20 +159,6 @@ function episodeFiles(plugin: DownlinkPlugin, show: DownlinkFeed): TFile[] {
 		if (file instanceof TFile) files.push(file);
 	}
 	return files;
-}
-
-/** Every YouTube video id in a string, in any of the URL shapes a publisher writes. */
-function videoIdsIn(text: string): string[] {
-	const ids: string[] = [];
-	for (const pattern of VIDEO_ID_PATTERNS) {
-		// Each pattern is a module-level global regex, so its lastIndex has to be reset per use.
-		pattern.lastIndex = 0;
-		let match: RegExpExecArray | null;
-		while ((match = pattern.exec(text)) !== null) {
-			if (match[1]) ids.push(match[1]);
-		}
-	}
-	return ids;
 }
 
 /** The strongest count, or undefined when nothing matched. */

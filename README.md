@@ -22,6 +22,8 @@ Downlink transforms RSS feeds (podcasts, YouTube, blogs, etc.) into a local know
 - stream or download media
 - file a long-running show into subfolders — by season, by year, or not at all
 - link a show to the YouTube playlists that carry its video version, from the show's own settings
+- link each episode to the YouTube video that is the same episode, once the show and its playlist are linked —
+  matched on the evidence already in the notes, written once, never overwritten
 
 # YouTube
 - bring your own API key
@@ -29,6 +31,8 @@ Downlink transforms RSS feeds (podcasts, YouTube, blogs, etc.) into a local know
 - shorts marked as shorts and filed into a `Shorts` folder of their own — which the Data API itself will not tell you
 - link a channel's YouTube podcasts to the RSS feeds they mirror, from either end — suggested for you
   where your episodes already point at the videos
+- a video in a linked podcast playlist links to the episode it is, so the pair shares one edge in the graph
+  and one row in Bases
 
 # Open Podcasting
 Downlink is built for the open podcast ecosystem: an RSS URL is all it ever needs, no account is
@@ -223,7 +227,7 @@ Highlights:
 - **Podcasting** — `<podcast:podping>` live notifications, `<podcast:publisher>` networks (including subscribing to a whole network from one publisher feed)
 - **YouTube** — series with seasons and episodes, once the Data API exposes them
 - **Views** — per-channel dashboards, a playlists view
-- **Playback** — optional local downloads
+- **Playback** — optional local downloads; Preview playing a linked YouTube video as an episode's video track
 - **More feed types** — Twitch, Vimeo, PeerTube, Ghost, Substack, beehiiv, press releases, the Federal Register, academic journals
 
 # 8 More from Awdio
