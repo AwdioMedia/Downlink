@@ -136,7 +136,7 @@ Channel-level
 ### 4.1.4 YouTube Videos
 Video-level
 ## 4.2 Bases
-Every folder note Downlink writes — a network's, a show's, a channel's, its `Playlists` and `Shorts` folders' — carries a `base` code block under its own heading, and each playlist note carries one listing its videos. They're cards views over the notes in that folder: a show's episodes grouped by the season or year folder they sit in, a channel's videos with its shorts left to their own folder. The block is plain text in the note, so it syncs and publishes with it and needs no `.base` file. With Bases switched off it shows as a code block; switch it on and every folder note renders.
+Every folder note Downlink writes — a network's, a show's, a channel's, its `Playlists` and `Shorts` folders' — carries a `base` code block under its own heading, and each playlist note carries one listing its videos. They're cards views over the notes in that folder: a show's episodes grouped by the season or year folder they sit in, a channel's videos with its shorts left to their own folder. The block is plain text in the note, so it syncs and publishes with it and needs no `.base` file. With Bases switched off it shows as a code block; switch it on and every folder note renders. Those notes run full width whatever your "Readable line length" setting says (they carry `downlink-base` in `cssclasses`, which your own CSS snippet can also hook), and when a Downlink release changes the block, notes still holding what Downlink wrote show up under "Update Bases blocks" in Review — a block you have changed in the Bases view is left alone.
 
 # FAQ
 **Is this an RSS reader?**

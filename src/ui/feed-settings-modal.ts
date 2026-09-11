@@ -210,7 +210,7 @@ export class FeedSettingsModal extends Modal {
 	 * default. See src/feeds/update-mode.ts.
 	 *
 	 * Built from UPDATE_KINDS rather than written out four times, so this and the settings tab can't
-	 * offer different things. Three of the four are podcast-only for the reason the controls above are;
+	 * offer different things. Three of the five are podcast-only for the reason the controls above are;
 	 * the description one isn't, because a YouTube video's description is body copy tracked the same way.
 	 *
 	 * The XML and transcript rows are skipped for a feed that isn't embedding those at all: there is no

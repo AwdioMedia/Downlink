@@ -441,11 +441,18 @@ export interface DownlinkManifestEntry {
 	/**
 	 * Which generation of the `base` code block this container note's body holds — see
 	 * src/feeds/folder-note-base.ts. Undefined means the block was never written, which is what the
-	 * next refresh backfills on and claims; so a section the user deletes stays deleted. The number is
-	 * recorded and never compared on a refresh: the body is the user's once written, so a newer block
-	 * reaches existing notes only through Downlink Review, and this is what would let a review find them.
+	 * next refresh backfills on and claims; so a section the user deletes stays deleted. Compared
+	 * against BASE_SECTION_VERSION only to find notes a release left behind: by Downlink Review, which
+	 * offers them the new block as a diff, and by a refresh under Accept, which applies what the review
+	 * would. Never a reason to rewrite a block on an ordinary refresh.
 	 */
 	baseSectionVersion?: number;
+	/**
+	 * Hash of the block text Downlink last wrote into this note — what lets a review tell its own text
+	 * from the user's, without keeping every past generation's literals around. Undefined where Downlink
+	 * never wrote the section (an H1 it claimed on sight), and on version-1 entries, which predate it.
+	 */
+	baseSectionHash?: string;
 }
 
 /** Keyed by downlinkId. */
@@ -573,6 +580,12 @@ export interface DownlinkFeed {
 	 * whose `embedTranscripts` is off, exactly as `xmlUpdateMode` is.
 	 */
 	transcriptUpdateMode?: DownlinkUpdateMode;
+	/**
+	 * The same, for the `base` code block in this feed's folder notes (and playlist notes). Unset means
+	 * inherit. Not podcast-only: every kind of feed has folder notes. Under Accept a refresh replaces a
+	 * block Downlink wrote and a release has since changed; one the user edited is left alone either way.
+	 */
+	baseUpdateMode?: DownlinkUpdateMode;
 	/**
 	 * Whether this feed's episode notes carry the publisher's transcript.
 	 *

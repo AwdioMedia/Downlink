@@ -17,7 +17,7 @@ import DownlinkPlugin from '../main';
 import { assignDownlinkId } from '../manifest';
 import { DownlinkFeed } from '../types';
 import { ensureAlias, ensureFolderNoteCssClass, FOLDER_NOTE_BASENAME, getFolderNote } from './folder-note';
-import { syncBaseSection } from './folder-note-base';
+import { ensureBaseCssClass, syncBaseSection } from './folder-note-base';
 import { aliasedWikilink } from '../utils/wikilinks';
 import { ensureFolder, sanitizeFileName } from '../utils/vault-paths';
 
@@ -93,10 +93,15 @@ export async function createPodcastNetwork(plugin: DownlinkPlugin, name: string)
  *
  * Returns undefined for a network folder where the user keeps an `index.md` of their own: that file
  * is theirs, so it's neither adopted nor overwritten.
+ *
+ * `feed` is the show whose refresh this is, which decides whether a newer Bases block is applied here
+ * without review (its own Accept setting). The command that creates a network passes none: a fresh
+ * note is current, and there is no feed whose setting could answer.
  */
 export async function syncPodcastNetworkNote(
 	plugin: DownlinkPlugin,
 	networkPath: string,
+	feed?: DownlinkFeed,
 ): Promise<TFile | undefined> {
 	if (!networkPath) return undefined;
 
@@ -134,7 +139,7 @@ export async function syncPodcastNetworkNote(
 	// as the note itself is: a network entry has no feedUrl. Also reached from createPodcastNetwork,
 	// so a network made before its first show already has its block.
 	const entry = plugin.manifestStore.getByPath(file.path);
-	if (entry) await syncBaseSection(plugin, file, entry, 'podcast-network');
+	if (entry) await syncBaseSection(plugin, file, entry, 'podcast-network', { feed });
 
 	// Every podcast whose folder sits in this network folder. The registry's order is arbitrary, so
 	// alphabetical by title.
@@ -145,6 +150,7 @@ export async function syncPodcastNetworkNote(
 	const name = networkName(networkPath);
 	await plugin.app.fileManager.processFrontMatter(file, (fm: Record<string, unknown>) => {
 		ensureFolderNoteCssClass(fm);
+		ensureBaseCssClass(fm);
 		// Named for the folder it stands for. The alias is what makes it findable at all — the file is
 		// called `index`, and so is every other folder note in the vault.
 		fm.title = name;

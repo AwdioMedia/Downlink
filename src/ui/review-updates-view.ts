@@ -323,8 +323,9 @@ export class ReviewUpdatesView extends ItemView {
 
 		status.createDiv({
 			text:
+				updateAction(collection.kind).status?.(count) ??
 				`The source has changed the ${this.sectionNoun(collection)} on ${count} ${plural(count, 'note', 'notes')}. ` +
-				'Nothing is written until you accept it.',
+					'Nothing is written until you accept it.',
 		});
 
 		if (collection.kind === 'xml') {

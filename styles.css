@@ -1958,6 +1958,27 @@ button.downlink-preview-section-tab {
 	overflow-wrap: anywhere;
 }
 
+/* A note carrying a Bases block runs full width, whatever "Readable line length" says.
+ *
+ * A Base is a grid of cards, and at 700px it's three columns where the pane could hold eight — the
+ * difference between browsing a show and paging through it. Downlink puts `downlink-base` (see
+ * BASE_CSS_CLASS in src/feeds/folder-note-base.ts) in the `cssclasses` of every note that holds one.
+ *
+ * Verified in app.css and app.js (obsidian-1.13.7): "Readable line length" is the class
+ * `is-readable-line-width`, toggled on the reading view's `.markdown-preview-view` and Live Preview's
+ * `.markdown-source-view.mod-cm6` — the same two elements `cssclasses` lands on — and it does its work
+ * through exactly four rules, each a `max-width: var(--file-line-width)`: the preview sizer, and the
+ * editor's sizer, content and lines. Nothing else in a note reads that variable. So uncapping those
+ * four under the note's own class is the whole of the override; the sizers' `margin: auto` is left
+ * alone because with no cap there is nothing for it to centre. One class more than each core rule,
+ * so this wins on specificity rather than on load order. */
+.markdown-preview-view.is-readable-line-width.downlink-base .markdown-preview-sizer,
+.markdown-source-view.mod-cm6.is-readable-line-width.downlink-base .cm-sizer,
+.markdown-source-view.mod-cm6.is-readable-line-width.downlink-base .cm-content,
+.markdown-source-view.mod-cm6.is-readable-line-width.downlink-base .cm-line {
+	max-width: none;
+}
+
 /* Inline setting-description warning (e.g. "No API keys found in your keychain") — an ordinary
  * description line reads as neutral prose and gets skimmed past, which is the opposite of useful
  * for the one line explaining why the control next to it isn't a picker. */

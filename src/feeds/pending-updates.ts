@@ -23,6 +23,10 @@
 //   three kinds re-fetch on demand precisely to keep kilobytes of feed text out of data.json — so once
 //   a section is replaced, the text that was there is gone and Downlink holds no copy. That's why
 //   nothing is accepted by default.
+//
+// The Bases block is the one kind with no source to fetch: its "source" is this build's own literals, so
+// its collector reads the vault and nothing else, and the drift it finds is a Downlink release rather
+// than a publisher's edit. See src/feeds/folder-note-base.ts.
 
 import { TFile } from 'obsidian';
 import DownlinkPlugin from '../main';
@@ -31,7 +35,7 @@ import { folderNoteTitle } from './folder-note';
 import { replaceSection } from './note-sections';
 
 /** Which piece of a note an update is about. Only the modal's wording turns on this. */
-export type DownlinkUpdateKind = 'description' | 'chapters' | 'xml' | 'transcript';
+export type DownlinkUpdateKind = 'description' | 'chapters' | 'xml' | 'transcript' | 'base';
 
 /** One note's pending change, resolved far enough to be shown but not yet written. */
 export interface PendingUpdate {

@@ -14,6 +14,7 @@ import { fetchChannelPlaylists, fetchPlaylistVideoIds, fetchYouTubeChannelMetada
 import { PodcastLinkChoices, PodcastPlaylistRow } from './podcast-playlist-link';
 import { suggestPodcastForVideos } from './podcast-playlist-match';
 import { ensureAlias, ensureFolderNoteCssClass, FOLDER_NOTE_BASENAME } from './folder-note';
+import { ensureBaseCssClass } from './folder-note-base';
 import { resolveNetworkFolder } from './podcast-network';
 import { feedPublishesSeasons } from './subfolders';
 import { createUniqueFolder, ensureFolder, qualifiedFileName, sanitizeFileName } from '../utils/vault-paths';
@@ -155,6 +156,7 @@ export async function addFeed(
 		// `network` is deliberately not written here: it's a link to the network's own note, which the
 		// refresh below creates. Writing a bare name first would put two shapes in one property.
 		ensureFolderNoteCssClass(fm);
+		ensureBaseCssClass(fm);
 		ensureAlias(fm, title);
 	});
 

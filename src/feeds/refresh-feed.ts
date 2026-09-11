@@ -69,7 +69,7 @@ import {
 	walkChannelLibrary,
 } from './youtube-library';
 import { syncShorts } from './youtube-shorts';
-import { baseSection, seedBaseSection, syncBaseSection } from './folder-note-base';
+import { baseSection, ensureBaseCssClass, seedBaseSection, syncBaseSection } from './folder-note-base';
 import { syncEpisodeLinks } from './episode-video-link';
 import { ProgressNotice } from '../ui/progress-notice';
 import {
@@ -216,7 +216,7 @@ export async function refreshFeed(
 			// the two writes underneath, both of which label links with it.
 			feed.title = parsed.podcast.title;
 			// Before the show note, which links to whatever this returns.
-			const networkNote = await syncPodcastNetworkNote(plugin, feedNetworkPath(feed));
+			const networkNote = await syncPodcastNetworkNote(plugin, feedNetworkPath(feed), feed);
 			await updateChannelNote(plugin, feed, parsed.podcast, networkNote, countEpisodes(parsed.episodes));
 		} else {
 			// Three sources, and each answers something the others can't. The Atom feed is the cheap
@@ -426,6 +426,7 @@ async function updateChannelNote(
 		const wroteBase = await syncBaseSection(plugin, channelFile, channelEntry, 'podcast-show', {
 			canWriteBody,
 			before: XML_HEADING,
+			feed,
 		});
 		canWriteBody &&= !wroteBase;
 		await syncXml(plugin, feed, channelFile, channelEntry, podcast.sourceXml, canWriteBody);
@@ -444,6 +445,8 @@ async function updateChannelNote(
 		// Re-asserted on every refresh, not just at creation, so notes that predate the folder-note
 		// layout (and any note a user stripped the class off by accident) pick it up.
 		ensureFolderNoteCssClass(fm);
+		// The note carries a Base, and the class is what lets it run full width — see BASE_CSS_CLASS.
+		ensureBaseCssClass(fm);
 		// Live, with its history kept — same reasoning as a YouTube channel's: a show is an ongoing
 		// entity, and shows do rebrand.
 		recordHistory(fm, 'title-history', podcast.title, fm.title, fm.published);
@@ -687,7 +690,7 @@ async function syncPlaylists(
 				file = await flattenPlaylistNote(plugin, folderPath, tracked);
 				// A note from before playlists carried a Base gets its block appended once — see
 				// folder-note-base.ts. Nothing else in this loop writes a playlist's body, so no gate.
-				if (existing) await syncBaseSection(plugin, file, existing, 'youtube-playlist');
+				if (existing) await syncBaseSection(plugin, file, existing, 'youtube-playlist', { feed });
 			} else {
 				const notePath = uniqueNotePath(vault, `${folderPath}/${sanitizeFileName(playlist.title)}`);
 				// Description under its own H1, matching video notes, then the Base listing the videos in
@@ -714,7 +717,7 @@ async function syncPlaylists(
 				// for the note yet — see seedBaseSection. Persisted the way createItemNote persists its seeds.
 				const created = plugin.manifestStore.get(downlinkId);
 				if (created) {
-					seedBaseSection(created);
+					seedBaseSection(created, 'youtube-playlist');
 					await plugin.manifestStore.save();
 				}
 			}
@@ -749,6 +752,8 @@ async function syncPlaylists(
 				// briefly gave each one a folder. Its own filename is the playlist's name, so unlike a
 				// folder note it needs no alias to be searchable.
 				removeFolderNoteCssClass(fm);
+				// Not a folder note, but it carries a Base, which is what this class is about.
+				ensureBaseCssClass(fm);
 				fm.title = playlist.title;
 				fm['playlist-id'] = playlist.playlistId;
 				fm['playlist-url'] = `https://www.youtube.com/playlist?list=${playlist.playlistId}`;
@@ -897,10 +902,11 @@ async function syncPlaylistsFolderNote(
 	// The Base listing the playlists as cards — see folder-note-base.ts. Body before frontmatter, the
 	// order the show note keeps.
 	const hubEntry = plugin.manifestStore.getByPath(file.path);
-	if (hubEntry) await syncBaseSection(plugin, file, hubEntry, 'youtube-playlists');
+	if (hubEntry) await syncBaseSection(plugin, file, hubEntry, 'youtube-playlists', { feed });
 
 	await plugin.app.fileManager.processFrontMatter(file, (fm: Record<string, unknown>) => {
 		ensureFolderNoteCssClass(fm);
+		ensureBaseCssClass(fm);
 		// Named for the folder it stands for, so the tab reads like the folder. The alias is what
 		// makes it findable at all — the file is called `index`, and every channel has one.
 		fm.title = 'Playlists';
@@ -937,11 +943,12 @@ async function updateYouTubeChannelNote(plugin: DownlinkPlugin, feed: DownlinkFe
 	// user who wrote in the note first gets it underneath their prose and a user who deletes it keeps
 	// it deleted. See folder-note-base.ts.
 	const channelEntry = plugin.manifestStore.get(feed.channelNoteDownlinkId);
-	if (channelEntry) await syncBaseSection(plugin, channelFile, channelEntry, 'youtube-channel');
+	if (channelEntry) await syncBaseSection(plugin, channelFile, channelEntry, 'youtube-channel', { feed });
 
 	await plugin.app.fileManager.processFrontMatter(channelFile, (fm: Record<string, unknown>) => {
 		// See updateChannelNote above for why this is re-asserted rather than written once.
 		ensureFolderNoteCssClass(fm);
+		ensureBaseCssClass(fm);
 		// Unlike an item's title, a channel's stays live. A channel is an ongoing entity rather than a
 		// published artifact, and its handle in particular has to be current — the old one stops
 		// resolving as a URL the moment it's changed, so a stale value is actively broken rather than

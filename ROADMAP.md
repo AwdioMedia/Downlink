@@ -464,13 +464,6 @@ block lists its videos, but only by date: a video note carries no position withi
 order of the note's `videos` list is not something a Bases sort can read. Playlist order needs either
 a position stored somewhere or a view that reads the list itself.
 
-### Base block updates through review
-
-`baseSectionVersion` on a manifest entry records which YAML a note's block was written with, and a
-refresh never compares it — the body is the user's once written. When the block changes, a Downlink
-Review entry could offer the new one to notes carrying an older version, through the same diff every
-other section update goes through. Until then a changed block reaches new notes only.
-
 ### Refinements to the update review
 
 The review view (`src/ui/review-updates-view.ts`) covers what it needs to; three things were
@@ -577,6 +570,14 @@ change to the tile at all.
 ---
 
 ## Docs
+
+### Browsing with "Readable line length" on needs no advice
+
+A note carrying a Bases block runs full width under that setting on its own — `downlink-base` in its
+`cssclasses`, uncapping the four rules the setting works through (see styles.css). So a "turn Readable
+line length off to browse your vault" best practice is not needed; the docs should instead say that the
+class exists and that a user's own snippet can style those notes through it, the way `folder-note` is
+offered.
 
 ### Recommend against stacking Preview with another sidebar panel
 

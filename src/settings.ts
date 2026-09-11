@@ -151,7 +151,7 @@ export interface DownlinkSettings {
 	 * vault-wide default; individual feeds override it. See DownlinkUpdateMode and
 	 * src/feeds/update-mode.ts.
 	 *
-	 * All three of these default to `review`, which is the behaviour that shipped first and the only one
+	 * All of these default to `review`, which is the behaviour that shipped first and the only one
 	 * consistent with Note Content Safety: a note's body is the user's, and Downlink asks before
 	 * replacing any of it. `accept` is theirs to choose, per kind, never inferred from how noisy a
 	 * publisher happens to be.
@@ -163,6 +163,8 @@ export interface DownlinkSettings {
 	transcriptUpdateMode: DownlinkUpdateMode;
 	/** The same, for the archived `# XML` section. See descriptionUpdateMode. */
 	xmlUpdateMode: DownlinkUpdateMode;
+	/** The same, for the `base` code block a release may rewrite. See descriptionUpdateMode. */
+	baseUpdateMode: DownlinkUpdateMode;
 	/**
 	 * Whether the one-time pass that gives existing chaptered notes their `cssclasses` entry has run.
 	 *
@@ -193,6 +195,7 @@ export const DEFAULT_SETTINGS: DownlinkSettings = {
 	chapterUpdateMode: 'review',
 	transcriptUpdateMode: 'review',
 	xmlUpdateMode: 'review',
+	baseUpdateMode: 'review',
 	chaptersCssClassClaimed: false,
 };
 
@@ -480,7 +483,7 @@ export class DownlinkSettingTab extends PluginSettingTab {
 	 * every day, and it's the setting behind the three update buttons on the dashboard.
 	 *
 	 * The heading carries the warning rather than each row repeating it. "Accept" is the one thing in
-	 * Downlink that replaces body text without asking, so it's said once, plainly, above all three.
+	 * Downlink that replaces body text without asking, so it's said once, plainly, above all of them.
 	 */
 	private addUpdateModeSettings(containerEl: HTMLElement): void {
 		new Setting(containerEl)

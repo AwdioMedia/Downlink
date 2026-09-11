@@ -1,14 +1,15 @@
 // Whether a drifted section is offered for review or simply applied, per kind and per feed.
 //
-// Three pieces of a note are tracked for drift — a description, a chapters table, the archived XML —
-// and each one now carries its own mode. They're separate for the same reason the dashboard draws three
-// buttons rather than one: a user may well trust a publisher's chapter corrections and want to read
-// every rewrite of their show notes before it lands, and a single switch could never say which.
+// Five pieces of a note are tracked for drift — a description, a chapters table, a transcript, the
+// archived XML, and the Bases block in a folder note — and each one carries its own mode. They're
+// separate for the same reason the dashboard draws a button per kind rather than one: a user may well
+// trust a publisher's chapter corrections and want to read every rewrite of their show notes before it
+// lands, and a single switch could never say which.
 //
 // This module owns the vocabulary the way refresh-scheduler.ts owns REFRESH_INTERVAL_OPTIONS and
 // subfolders.ts owns SUBFOLDER_STRUCTURE_OPTIONS: the settings tab, the feed settings modal and all
 // three sync modules read it, so none of them can drift from the others. UPDATE_KINDS in particular is
-// what lets both surfaces build all three controls from one loop — a fourth tracked section becomes an
+// what lets both surfaces build every control from one loop — a fourth tracked section becomes an
 // entry here and nothing else.
 
 import { DownlinkFeed, DownlinkUpdateMode } from '../types';
@@ -24,7 +25,12 @@ export const UPDATE_MODE_OPTIONS: { value: DownlinkUpdateMode; label: string }[]
  * The field a kind's mode is stored under — deliberately the same name on DownlinkSettings and on
  * DownlinkFeed, so one descriptor addresses both and `updateModeFor` needs no mapping table.
  */
-type UpdateModeKey = 'descriptionUpdateMode' | 'chapterUpdateMode' | 'transcriptUpdateMode' | 'xmlUpdateMode';
+type UpdateModeKey =
+	| 'descriptionUpdateMode'
+	| 'chapterUpdateMode'
+	| 'transcriptUpdateMode'
+	| 'xmlUpdateMode'
+	| 'baseUpdateMode';
 
 export interface UpdateKindDescriptor {
 	kind: DownlinkUpdateKind;
@@ -45,7 +51,7 @@ export interface UpdateKindDescriptor {
 }
 
 /**
- * The four kinds, in the order both surfaces list them — which is the order the dashboard draws their
+ * The five kinds, in the order both surfaces list them — which is the order the dashboard draws their
  * buttons in, and the order a refresh writes their sections in.
  */
 export const UPDATE_KINDS: UpdateKindDescriptor[] = [
@@ -89,6 +95,16 @@ export const UPDATE_KINDS: UpdateKindDescriptor[] = [
 			'a feed used to say. “Accept” lets a refresh replace it without asking, which is worth ' +
 			'considering for a feed whose build date moves on every publish.',
 		podcastOnly: true,
+	},
+	{
+		kind: 'base',
+		key: 'baseUpdateMode',
+		name: 'Bases block updates',
+		desc:
+			'What happens when a Downlink release changes the Bases block it writes into folder notes. ' +
+			'“Review” shows you the new block first. “Accept” lets a refresh replace a block you haven’t ' +
+			'touched. A block you have changed in the Bases view is left alone either way.',
+		podcastOnly: false,
 	},
 ];
 

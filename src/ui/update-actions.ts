@@ -14,6 +14,7 @@ import { collectDescriptionUpdates, pendingDescriptionUpdates } from '../feeds/d
 import { collectChapterUpdates, pendingChapterUpdates } from '../feeds/chapter-sync';
 import { collectTranscriptUpdates, pendingTranscriptUpdates } from '../feeds/transcript-sync';
 import { collectXmlUpdates, pendingXmlUpdates } from '../feeds/xml-section';
+import { collectBaseUpdates, pendingBaseUpdates } from '../feeds/folder-note-base';
 import { DownlinkUpdateKind, UpdateCollection } from '../feeds/pending-updates';
 
 export interface UpdateAction {
@@ -22,6 +23,12 @@ export interface UpdateAction {
 	pending: (plugin: DownlinkPlugin, feed: DownlinkFeed) => DownlinkManifestEntry[];
 	/** Fetches. One feed request, plus one per episode for chapters that live in a file. */
 	collect: (plugin: DownlinkPlugin, feed: DownlinkFeed) => Promise<UpdateCollection>;
+	/**
+	 * The review's opening line, for a kind whose change isn't a source's. Absent means the default —
+	 * "The source has changed the … on N notes" — which is true of every kind that fetches something
+	 * and a lie about the one whose source is Downlink itself.
+	 */
+	status?: (count: number) => string;
 	/**
 	 * This kind's word for the section it rewrites, matching the H1 in the note.
 	 *
@@ -43,7 +50,7 @@ function countable(noun: string, count: number): string {
 	return count === 1 ? noun : `${noun}s`;
 }
 
-/** The four kinds, in the order the dashboard draws their buttons and a refresh writes their sections. */
+/** The five kinds, in the order the dashboard draws their buttons and a refresh writes their sections. */
 export const UPDATE_ACTIONS: UpdateAction[] = [
 	{
 		kind: 'description',
@@ -87,6 +94,18 @@ export const UPDATE_ACTIONS: UpdateAction[] = [
 		plural: () => 'XML',
 		nothing: 'Downlink: nothing to update — those items may have aged out of the feed.',
 		done: (updated) => `Downlink: updated XML on ${updated} ${countable('note', updated)}.`,
+	},
+	{
+		kind: 'base',
+		pending: pendingBaseUpdates,
+		collect: collectBaseUpdates,
+		status: (count) =>
+			`This version of Downlink writes the Bases block differently on ${count} ${countable('note', count)}. ` +
+			'Nothing is written until you accept it.',
+		noun: () => 'Bases block',
+		plural: (_entries, count) => countable('Bases block', count),
+		nothing: 'Downlink: nothing to update — every Bases block is current.',
+		done: (updated) => `Downlink: updated Bases blocks on ${updated} ${countable('note', updated)}.`,
 	},
 ];
 

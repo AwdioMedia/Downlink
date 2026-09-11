@@ -33,7 +33,7 @@ import {
 	FOLDER_NOTE_BASENAME,
 } from './folder-note';
 import { noteVideoSubfolder, SHORTS_FOLDER_NAME } from './subfolders';
-import { syncBaseSection } from './folder-note-base';
+import { ensureBaseCssClass, syncBaseSection } from './folder-note-base';
 
 /** Matches the item loop's, and for the same reason — see DownlinkManifestStore.suspendSaves. */
 const MANIFEST_CHECKPOINT = 250;
@@ -161,10 +161,11 @@ async function syncShortsFolderNote(
 
 	// The Base this folder note exists to anchor — see folder-note-base.ts and the doc comment above.
 	const entry = plugin.manifestStore.getByPath(file.path);
-	if (entry) await syncBaseSection(plugin, file, entry, 'youtube-shorts');
+	if (entry) await syncBaseSection(plugin, file, entry, 'youtube-shorts', { feed });
 
 	await plugin.app.fileManager.processFrontMatter(file, (fm: Record<string, unknown>) => {
 		ensureFolderNoteCssClass(fm);
+		ensureBaseCssClass(fm);
 		// Named for the folder it stands for, so the tab reads like the folder. The alias is what makes
 		// it findable at all — the file is called `index`, and every channel has one.
 		fm.title = SHORTS_FOLDER_NAME;

@@ -9,7 +9,7 @@
 // the plugin off the fence is inert YAML, and turning it on lights up every folder note with no refresh
 // in between. That is the Dependencies rule in its strongest form.
 //
-// Two facts about Bases decide the shape of every block here, both verified against the installed
+// Three facts about Bases decide the shape of every block here, all verified against the installed
 // `obsidian.asar`:
 //
 // - `file.inFolder(path)` is `path.startsWith(folder + "/")` — recursive. That is what lets a show's
@@ -19,20 +19,35 @@
 //   by path shape; the property is what says what a note is.
 // - Inside an embedded block `this.file` is the note the block sits in, so one literal per content
 //   type serves every feed in the vault with nothing substituted into it.
+// - **A hyphenated property is `note["image-url"]` inside an expression and `note.image-url` outside
+//   one.** Filters and formulas go through the expression grammar, whose identifiers don't include `-`,
+//   so `note.is-short` parses as `note.is - short` — which is how the first build of the channel filter
+//   silently matched nothing it meant to. Core's own autocomplete writes the bracket form for exactly
+//   these names. `order`, `sort`, `image` and `groupBy` hold property *ids*, split on their first `.`
+//   and never parsed, so the bare spelling is right there and only there.
 //
-// **Backfilled once, then claimed.** `DownlinkManifestEntry.baseSectionVersion` is the same class of
-// flag as `xmlHash`: undefined means the block was never written, so the next refresh writes it and
-// claims; a note already carrying the H1 is claimed without a write; and a section the user deletes
-// stays deleted. The number records which YAML the note holds and is never compared on this path —
-// bumping BASE_SECTION_VERSION reaches new and un-backfilled notes only, because the body is the user's
-// once written (CLAUDE.md's Note Content Safety). A newer block reaching an existing note would go
-// through Downlink Review, never a refresh; the version is what would let a review find them.
+// **Backfilled once, then claimed — and offered again only when a release changes the YAML.**
+// `DownlinkManifestEntry.baseSectionVersion` is undefined until the block is written, which is what a
+// refresh backfills on: a note already carrying the H1 is claimed without a write, and a section the
+// user deletes stays deleted. The number is which generation of the literals the note holds, and
+// `baseSectionHash` is the hash of the text Downlink wrote. Together they let a newer generation reach
+// existing notes through Downlink Review (`pendingBaseUpdates` / `collectBaseUpdates`), the way every
+// other section update does: a note still holding exactly what Downlink wrote is offered the new block
+// as a diff; one the user has changed — in the Bases view, which rewrites this YAML in place, or by hand
+// — is settled as edited and never offered, the same rule `SettledUpdates.edited` states for
+// descriptions. A refresh compares the version only under Accept, where it does what the review would.
+// So in steady state nobody reviews anything here: the trigger is a Downlink release, never a feed.
 
 import { TFile } from 'obsidian';
 import DownlinkPlugin from '../main';
-import { DownlinkContentType, DownlinkManifestEntry } from '../types';
+import { DownlinkContentType, DownlinkFeed, DownlinkManifestEntry } from '../types';
+import { ensureListEntry } from '../utils/frontmatter';
+import { hashText } from '../utils/hash';
 import { headedSection } from './description-sync';
-import { appendSection, hasHeading, insertSectionBefore } from './note-sections';
+import { FOLDER_NOTE_BASENAME } from './folder-note';
+import { appendSection, hasHeading, insertSectionBefore, readSection, replaceSection } from './note-sections';
+import { finishCollection, noUpdates, UpdateCollection, updateTitle } from './pending-updates';
+import { reviewsUpdates } from './update-mode';
 
 /** The notes that carry a block: every container type, plus the individual playlist note. */
 export type BaseContainerType = Exclude<DownlinkContentType, 'podcast-episode' | 'youtube-video'>;
@@ -47,11 +62,34 @@ export const BASE_HEADINGS: Record<BaseContainerType, string> = {
 	'youtube-shorts': 'Shorts',
 };
 
+export function isBaseContainerType(type: DownlinkContentType): type is BaseContainerType {
+	return type in BASE_HEADINGS;
+}
+
 /**
- * Which generation of the YAML wrote a note's block. Recorded on the manifest entry, never compared
- * against it in a refresh — see the module comment for why a bump reaches only notes with no block.
+ * Which generation of the YAML below a note's block was written from. Bumped whenever a literal
+ * changes; that is what puts every note holding an older generation in front of Downlink Review (or,
+ * for a feed set to Accept, in front of the next refresh). Nothing else reads it.
+ *
+ * 2: groups newest first, `imageFit: contain`, the episode cover falls back to the show's, and the
+ *    channel filter spells `is-short` in the bracket form the grammar needs.
  */
-export const BASE_SECTION_VERSION = 1;
+export const BASE_SECTION_VERSION = 2;
+
+/**
+ * Added to the `cssclasses` of every note that carries a block, so styles.css can let those notes run
+ * full width under "Readable line length" — a Base is a grid of cards, and 700px of it is three
+ * columns where the pane could hold eight. Named for what the note holds, as `downlink-chapters` is;
+ * what that means on screen is the stylesheet's business. Obsidian puts `cssclasses` on the reading
+ * view's `.markdown-preview-view` and Live Preview's `.markdown-source-view`, the same two elements it
+ * toggles `is-readable-line-width` on, which is what makes the override a matter of one rule.
+ */
+export const BASE_CSS_CLASS = 'downlink-base';
+
+/** Claims Downlink's entry in the note's `cssclasses`. Add-only, like every other list this touches. */
+export function ensureBaseCssClass(fm: Record<string, unknown>): void {
+	ensureListEntry(fm, 'cssclasses', BASE_CSS_CLASS);
+}
 
 /**
  * The fence is a fixed three backticks, unlike `# XML`'s computed one: that block holds a stranger's
@@ -73,7 +111,14 @@ const TALL = 1.7778;
  *
  * Filters and formulas are single-quoted YAML scalars: they carry double quotes, commas and `!=`, and
  * none carries a single quote. Property ids in `order`, `sort`, `image` and `groupBy` are bare — Bases
- * splits them on `.`, so the hyphens in `note.image-url` are safe there.
+ * splits them on `.`, so the hyphens in `note.image-url` are safe there — and the same names inside a
+ * filter or formula are bracketed, for the reason the module comment gives.
+ *
+ * `imageFit: contain` everywhere but Shorts: a 16:9 thumbnail on a card is otherwise cropped to the
+ * card's shape, and a video's title card is what identifies it. Shorts are the exception because
+ * YouTube's `hqdefault.jpg` for one is the vertical frame pillarboxed to 4:3 — on a 9:16 card `cover`
+ * crops the black bars away and shows the video, where `contain` would shrink the whole padded frame
+ * to a strip across the middle.
  */
 export function baseBlock(type: BaseContainerType): string {
 	switch (type) {
@@ -88,6 +133,7 @@ views:
   - type: cards
     name: Podcasts
     image: note.image-url
+    imageFit: contain
     order:
       - note.title
       - note.episode-count
@@ -99,23 +145,32 @@ views:
 		case 'podcast-show':
 			// Grouped by the note's *actual* folder, not by `season-number`: the group follows the file,
 			// so a Reorganize regroups with no body write, and one expression serves Season, Year and
-			// Flat alike. `""` is the group for an episode in the show's own folder — the same answer `''`
-			// is in the subfolder pass, and for the same reason: an episode with no season is the common
-			// case, not the broken one. `podcast` is the link every episode carries to its show; it's what
+			// Flat alike. Newest group first — `Season 4` over `Season 1`, `2026` over `2019` — which
+			// puts the `""` group (an episode in the show's own folder, the same answer `''` is in the
+			// subfolder pass) last. `podcast` is the link every episode carries to its show; it's what
 			// keeps `index.md` and the user's own notes out.
+			//
+			// The cover falls back to the show's own art through that same link: `asFile()` resolves it
+			// (the alias survives parsing) and `properties` is the show note's frontmatter. Every step is
+			// null-safe, so an episode of a show with no art still gets a blank card rather than an error.
+			// `isEmpty()` rather than `!`: `if()` refuses anything but a Boolean condition, and `!` on an
+			// absent value yields null rather than true — which would make the whole `if()` null in exactly
+			// the case the fallback exists for. `isEmpty()` is true of null and of the empty string.
 			return fenced(`filters:
   and:
     - 'file.inFolder(this.file.folder)'
     - 'file.hasProperty("podcast")'
 formulas:
   folder: 'if(file.folder == this.file.folder, "", file.folder.replace(this.file.folder + "/", ""))'
+  cover: 'if(note["image-url"].isEmpty(), note.podcast.asFile().properties["image-url"], note["image-url"])'
 views:
   - type: cards
     name: Episodes
-    image: note.image-url
+    image: formula.cover
+    imageFit: contain
     groupBy:
       property: formula.folder
-      direction: ASC
+      direction: DESC
     order:
       - note.title
       - note.published
@@ -128,17 +183,19 @@ views:
 
 		case 'youtube-channel':
 			// `is-short != true`, not `!is-short`: an absent value is "didn't find out" and stays in, the
-			// same "include unknown" the shorts sweep files by. `video-url` is what keeps the playlist
-			// notes under `Playlists/` and the two folder notes out of a recursive `inFolder`.
+			// same "include unknown" the shorts sweep files by. Bracketed, or the grammar reads it as a
+			// subtraction. `video-url` is what keeps the playlist notes under `Playlists/` and the two
+			// folder notes out of a recursive `inFolder`.
 			return fenced(`filters:
   and:
     - 'file.inFolder(this.file.folder)'
     - 'file.hasProperty("video-url")'
-    - 'note.is-short != true'
+    - 'note["is-short"] != true'
 views:
   - type: cards
     name: Videos
     image: note.thumbnail-url
+    imageFit: contain
     imageAspectRatio: ${WIDE}
     order:
       - note.title
@@ -157,6 +214,7 @@ views:
   - type: cards
     name: Playlists
     image: note.image-url
+    imageFit: contain
     imageAspectRatio: ${WIDE}
     order:
       - note.title
@@ -178,6 +236,7 @@ views:
   - type: cards
     name: Videos
     image: note.thumbnail-url
+    imageFit: contain
     imageAspectRatio: ${WIDE}
     order:
       - note.title
@@ -189,7 +248,8 @@ views:
 
 		case 'youtube-shorts':
 			// Portrait, and a smaller card so a tall cover doesn't take the row — a short is a phone
-			// held upright, the argument the folder's badge already makes.
+			// held upright, the argument the folder's badge already makes. Cover fit, not contain: see
+			// baseBlock's doc comment.
 			return fenced(`filters:
   and:
     - 'file.inFolder(this.file.folder)'
@@ -215,29 +275,50 @@ export function baseSection(type: BaseContainerType): string {
 }
 
 /**
- * Marks an entry as carrying its block, for a note *created* with the section in its body.
+ * Marks an entry as carrying the current block, for a note *created* with the section in its body.
  *
  * Load-bearing rather than tidy: a note created a moment ago has no metadata-cache row yet, so
  * `hasHeading` would answer false and syncBaseSection would append a second copy. The caller persists,
  * as createItemNote does after seeding its hashes.
  */
-export function seedBaseSection(entry: DownlinkManifestEntry): void {
+export function seedBaseSection(entry: DownlinkManifestEntry, type: BaseContainerType): void {
+	claim(entry, type);
+}
+
+/** Both records onto the block just written: which generation, and the text it was. */
+function claim(entry: DownlinkManifestEntry, type: BaseContainerType): void {
+	entry.baseSectionVersion = BASE_SECTION_VERSION;
+	entry.baseSectionHash = hashText(baseBlock(type));
+}
+
+/**
+ * The version alone, for a block Downlink is not writing: a section the user deleted or rewrote, or an
+ * H1 they wrote themselves that Downlink claimed on sight. The hash is left as it was — undefined where
+ * Downlink never wrote here, or the record of what it last wrote — so a later generation can tell the
+ * same thing again without re-reading anything it already decided.
+ */
+function claimVersion(entry: DownlinkManifestEntry): void {
 	entry.baseSectionVersion = BASE_SECTION_VERSION;
 }
 
 /**
- * Writes the block into a note that has never had one, and leaves every other note alone.
+ * Writes the block into a note that has never had one, applies a newer generation where a feed accepts
+ * those without review, and leaves every other note alone.
  *
- * The four branches, in the order every other `sync*` writer takes them:
+ * The branches, in the order every other `sync*` writer takes them:
  *
- * 1. Claimed — nothing to do. Every refresh after the first takes this branch: no reads, no writes.
- * 2. The note already carries the H1 (the user wrote one, or a claim never persisted) — claimed
+ * 1. Claimed and current — nothing to do. Every refresh after the first takes this branch: no reads,
+ *    no writes.
+ * 2. Claimed at an older generation — `acceptNewerBlock`, which returns at once unless this feed is
+ *    set to Accept for Bases blocks. Under Review the older version *is* the record, and
+ *    `pendingBaseUpdates` counts it.
+ * 3. The note already carries the H1 (the user wrote one, or a claim never persisted) — claimed
  *    without a write, the first-sighting judgement syncXml makes.
- * 3. Deferred, not dropped, when the write would splice at a cached offset another write in this
+ * 4. Deferred, not dropped, when the write would splice at a cached offset another write in this
  *    pass has invalidated. Only the *insert* path reads offsets — an append never does — so the gate
  *    applies only where `before` names a heading the note actually has. The flag stays undefined and
  *    the next refresh writes it.
- * 4. Written, ahead of `before` where the note has it (a show note's `# XML` stays the last H1) and
+ * 5. Written, ahead of `before` where the note has it (a show note's `# XML` stays the last H1) and
  *    at the end otherwise, then claimed and persisted. `save()` is `touch()`, so inside a suspended
  *    pass it folds into that pass's one write.
  *
@@ -248,18 +329,22 @@ export async function syncBaseSection(
 	file: TFile,
 	entry: DownlinkManifestEntry,
 	type: BaseContainerType,
-	options: { canWriteBody?: boolean; before?: string } = {},
+	options: { canWriteBody?: boolean; before?: string; feed?: DownlinkFeed } = {},
 ): Promise<boolean> {
-	if (entry.baseSectionVersion !== undefined) return false;
+	const { canWriteBody = true, before, feed } = options;
+
+	if (entry.baseSectionVersion !== undefined) {
+		if (entry.baseSectionVersion >= BASE_SECTION_VERSION) return false;
+		return acceptNewerBlock(plugin, file, entry, type, feed, canWriteBody);
+	}
 
 	const heading = BASE_HEADINGS[type];
 	if (hasHeading(plugin, file, heading)) {
-		seedBaseSection(entry);
+		claimVersion(entry);
 		await plugin.manifestStore.save();
 		return false;
 	}
 
-	const { canWriteBody = true, before } = options;
 	const inserts = before !== undefined && hasHeading(plugin, file, before);
 	if (inserts && !canWriteBody) return false;
 
@@ -270,9 +355,168 @@ export async function syncBaseSection(
 		await appendSection(plugin, file, heading, block);
 	}
 
-	seedBaseSection(entry);
+	claim(entry, type);
 	await plugin.manifestStore.save();
 	return true;
+}
+
+/**
+ * The Accept half of a newer generation: exactly what the review would have offered, applied by the
+ * refresh — the rule every other kind's Accept follows. A block the user has changed is settled here
+ * as it would be in the review, never overwritten; that is the one way this kind's Accept is narrower
+ * than the others', and it's because the "source" here is Downlink rather than a publisher, so there
+ * is no drift to keep up with — only Downlink's own text to replace with Downlink's own text.
+ *
+ * Takes the `canWriteBody` gate for the reason syncXml does: replaceSection slices at offsets read from
+ * the metadata cache, and a write earlier in this pass has invalidated them. Deferred, not dropped —
+ * the version stays behind and the next refresh applies it.
+ */
+async function acceptNewerBlock(
+	plugin: DownlinkPlugin,
+	file: TFile,
+	entry: DownlinkManifestEntry,
+	type: BaseContainerType,
+	feed: DownlinkFeed | undefined,
+	canWriteBody: boolean,
+): Promise<boolean> {
+	if (!feed || reviewsUpdates(feed, 'base', plugin.settings)) return false;
+	if (!canWriteBody) return false;
+
+	const { verdict } = await judgeBlock(plugin, file, entry, type);
+	if (verdict === 'stale') {
+		await replaceSection(plugin, file, BASE_HEADINGS[type], baseBlock(type));
+		claim(entry, type);
+		await plugin.manifestStore.save();
+		return true;
+	}
+
+	if (verdict === 'matched') claim(entry, type);
+	else claimVersion(entry);
+	await plugin.manifestStore.save();
+	return false;
+}
+
+/**
+ * What a note holding an older generation actually holds, judged against what Downlink wrote and what
+ * it would write now. Shared by the review's collector and the Accept path so the two can't disagree.
+ *
+ * - `matched`: the note already holds the current block — a hand-paste, or an accept whose claim never
+ *   persisted. Nothing to offer; claiming is provably true.
+ * - `edited`: not Downlink's text. The section is gone, or it differs from the recorded hash, or there
+ *   is no hash because Downlink never wrote here (an H1 claimed on sight). Settled without an offer.
+ * - `stale`: exactly what Downlink last wrote, and Downlink would write it differently now. Offered.
+ *
+ * The one exception is a version-1 entry with no hash: those predate the hash, so "not Downlink's text"
+ * can't be told from "Downlink's text, unrecorded", and they are offered rather than settled — a diff
+ * with whatever the note holds on the left, once. Deletable once vaults have moved past version 1, the
+ * shape legacyYouTubeDescription has.
+ */
+async function judgeBlock(
+	plugin: DownlinkPlugin,
+	file: TFile,
+	entry: DownlinkManifestEntry,
+	type: BaseContainerType,
+): Promise<{ verdict: 'matched' | 'edited' | 'stale'; current: string | undefined }> {
+	const current = await readSection(plugin, file, BASE_HEADINGS[type]);
+	return { verdict: verdictOn(current, entry, type), current };
+}
+
+function verdictOn(
+	current: string | undefined,
+	entry: DownlinkManifestEntry,
+	type: BaseContainerType,
+): 'matched' | 'edited' | 'stale' {
+	if (current === undefined) return 'edited';
+	if (current === baseBlock(type)) return 'matched';
+	if (entry.baseSectionHash !== undefined) return hashText(current) === entry.baseSectionHash ? 'stale' : 'edited';
+	return entry.baseSectionVersion === 1 ? 'stale' : 'edited';
+}
+
+/**
+ * Entries whose block was written from an older generation than this build writes — the ones a review
+ * can offer the new one to. Nothing under Accept, for the reason the other counters return nothing
+ * there: the refresh applies it, so there is no question left to ask.
+ *
+ * A network note belongs to no feed (its entry has no `feedUrl`), so it rides with the shows on it —
+ * counted once, under the **first podcast on that network by title**, which is the order the review's
+ * index and the dashboard already list feeds in. A network with no tracked show on it has nothing to
+ * ride with and keeps its block until one arrives, which is also when it next matters.
+ */
+export function pendingBaseUpdates(plugin: DownlinkPlugin, feed: DownlinkFeed): DownlinkManifestEntry[] {
+	if (!reviewsUpdates(feed, 'base', plugin.settings)) return [];
+
+	const pending = plugin.manifestStore.getByFeedUrl(feed.feedUrl).filter(holdsOlderBlock);
+	const network = networkNoteRidingWith(plugin, feed);
+	if (network && holdsOlderBlock(network)) pending.push(network);
+	return pending;
+}
+
+function holdsOlderBlock(entry: DownlinkManifestEntry): boolean {
+	return (
+		isBaseContainerType(entry.contentType) &&
+		entry.baseSectionVersion !== undefined &&
+		entry.baseSectionVersion < BASE_SECTION_VERSION
+	);
+}
+
+/** The network note's entry, if this feed is the one it rides with — see pendingBaseUpdates. */
+function networkNoteRidingWith(plugin: DownlinkPlugin, feed: DownlinkFeed): DownlinkManifestEntry | undefined {
+	if (feed.type !== 'podcast') return undefined;
+	// The parent of the show's folder, which is what feedNetworkPath in podcast-network.ts answers —
+	// spelled here rather than imported because that module imports this one.
+	const networkPath = feed.episodeFolderPath.slice(0, Math.max(0, feed.episodeFolderPath.lastIndexOf('/')));
+	if (!networkPath) return undefined;
+
+	const first = plugin.feedRegistry
+		.unique()
+		.filter((candidate) => candidate.type === 'podcast' && candidate.episodeFolderPath.startsWith(`${networkPath}/`))
+		.sort((a, b) => a.title.localeCompare(b.title))[0];
+	if (first?.feedUrl !== feed.feedUrl) return undefined;
+
+	const entry = plugin.manifestStore.getByPath(`${networkPath}/${FOLDER_NOTE_BASENAME}.md`);
+	return entry?.contentType === 'podcast-network' ? entry : undefined;
+}
+
+/**
+ * Works out what every older block in a feed *would* become, without writing any of it — the shape of
+ * every other collector, minus the fetch: the source here is this build's own literals.
+ *
+ * Three answers, judged by judgeBlock: already current (matched, claimed), no longer Downlink's text
+ * (edited, claimed without an offer), or exactly what Downlink last wrote (offered as a diff). A
+ * deleted section counts as edited — a section the user deletes stays deleted, here as everywhere.
+ */
+export async function collectBaseUpdates(plugin: DownlinkPlugin, feed: DownlinkFeed): Promise<UpdateCollection> {
+	const collection = noUpdates('base', feed);
+
+	for (const entry of pendingBaseUpdates(plugin, feed)) {
+		const file = plugin.app.vault.getAbstractFileByPath(entry.path);
+		if (!(file instanceof TFile) || !isBaseContainerType(entry.contentType)) continue;
+		const type = entry.contentType;
+
+		const { verdict, current } = await judgeBlock(plugin, file, entry, type);
+		if (verdict === 'matched') {
+			claim(entry, type);
+			collection.settled.matched++;
+			continue;
+		}
+		if (verdict === 'edited') {
+			claimVersion(entry);
+			collection.settled.edited++;
+			continue;
+		}
+
+		collection.updates.push({
+			entry,
+			file,
+			title: updateTitle(plugin, file),
+			heading: BASE_HEADINGS[type],
+			current,
+			incoming: baseBlock(type),
+			commit: () => claim(entry, type),
+		});
+	}
+
+	return finishCollection(plugin, collection);
 }
 
 function fenced(yaml: string): string {
