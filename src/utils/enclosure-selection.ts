@@ -145,3 +145,46 @@ export function resolveTrackKind(tracks: PlaybackTracks, preferred: PlaybackKind
 	const other: PlaybackKind = preferred === 'audio' ? 'video' : 'audio';
 	return tracks[other] ? other : undefined;
 }
+
+/**
+ * The playable shape of an episode, read off its note's frontmatter.
+ *
+ * Preview and the video-link review both play an episode from its note rather than from a feed, and
+ * both have to agree about which keys hold the sources — so the read lives beside the selector that
+ * consumes it. Only what playback needs is filled in: the title, the enclosure, the cover, and the
+ * index-aligned alternate-enclosure lists refresh-feed.ts flattens, read back here into structured
+ * pairs. Chapters and transcripts are the caller's, since they come off the body.
+ */
+export function playbackEpisodeFromFrontmatter(fm: Record<string, unknown>, title: string): PodcastEpisode {
+	return {
+		title,
+		guid: stringField(fm.guid) ?? '',
+		enclosureUrl: stringField(fm['enclosure-url']),
+		enclosureType: stringField(fm['enclosure-type']),
+		imageUrl: stringField(fm['image-url']),
+		alternateEnclosures: parseAlternateEnclosures(fm),
+		transcripts: [],
+	};
+}
+
+function stringField(value: unknown): string | undefined {
+	return typeof value === 'string' && value.length > 0 ? value : undefined;
+}
+
+/** Reads the index-aligned alternate-enclosure-type/-url lists back into structured pairs (mirrors
+ *  the flattening refresh-feed.ts does when writing them). */
+function parseAlternateEnclosures(fm: Record<string, unknown>): { type: string; sources: string[] }[] {
+	const types = fm['alternate-enclosure-type'];
+	const urls = fm['alternate-enclosure-url'];
+	if (!Array.isArray(types) || !Array.isArray(urls)) return [];
+
+	const result: { type: string; sources: string[] }[] = [];
+	for (let i = 0; i < types.length; i++) {
+		const type = types[i] as unknown;
+		const url = urls[i] as unknown;
+		if (typeof type === 'string' && typeof url === 'string' && type.length > 0 && url.length > 0) {
+			result.push({ type, sources: [url] });
+		}
+	}
+	return result;
+}

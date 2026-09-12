@@ -430,14 +430,29 @@ export interface DownlinkManifestEntry {
 	 */
 	transcriptCheckedAt?: string;
 	/**
-	 * When Downlink wrote this video note's `episode` link, ISO — see src/feeds/episode-video-link.ts.
+	 * When Downlink last settled this video note's `episode` link, ISO — wrote one, or the user declined
+	 * the one Downlink Review suggested. See src/feeds/episode-video-link.ts.
 	 *
 	 * The link itself lives only on the note; this records the action, the class `addedAt` and
 	 * `chaptersHash` are in. It's what lets a link the user removed by hand stay removed — the pass
-	 * links a video once and never re-scores one it has stamped — and what lets a playlist moved to
-	 * another show take the links Downlink derived with it while leaving hand-made ones alone.
+	 * links a video once and never re-scores one it has stamped — what lets a declined suggestion stay
+	 * declined, and what lets a playlist moved to another show take the links Downlink derived with it
+	 * while leaving hand-made ones alone.
 	 */
 	episodeLinkedAt?: string;
+	/**
+	 * The episode Downlink thinks this video is, on evidence short of writing the link itself — see
+	 * src/feeds/episode-video-match.ts for what clears that bar and src/feeds/episode-link-review.ts for
+	 * how it's offered. Downlink's own inference, not a fact about the note: refreshed by every pass that
+	 * scores the video, and cleared when the link is written, declined, or the playlist moves. Stored so
+	 * the dashboard can count it without scoring anything.
+	 */
+	episodeSuggestion?: {
+		/** The episode note's manifest id. */
+		episode: string;
+		strength: 1 | 2;
+		evidence: DownlinkEpisodeEvidence;
+	};
 	/**
 	 * Which generation of the `base` code block this container note's body holds — see
 	 * src/feeds/folder-note-base.ts. Undefined means the block was never written, which is what the
@@ -500,6 +515,18 @@ export type DownlinkSubfolderStructure = 'seasons' | 'years' | 'flat';
  * one place they're spelled.
  */
 export type DownlinkUpdateMode = 'review' | 'accept';
+
+/**
+ * What a video↔episode match rests on — see src/feeds/episode-video-match.ts, which ranks these. Stored
+ * on a manifest entry's `episodeSuggestion` so Downlink Review can say why a link is being proposed.
+ */
+export type DownlinkEpisodeEvidence =
+	| 'publisher-id'
+	| 'equal-title'
+	| 'body-reference'
+	| 'contained-title'
+	| 'prose'
+	| 'live-cut';
 
 export interface DownlinkFeed {
 	/** UUID, this feed's key in DownlinkFeedRegistryData. */
@@ -586,6 +613,12 @@ export interface DownlinkFeed {
 	 * block Downlink wrote and a release has since changed; one the user edited is left alone either way.
 	 */
 	baseUpdateMode?: DownlinkUpdateMode;
+	/**
+	 * The same, for the video↔episode links Downlink infers for this show — a title that gained a word,
+	 * matching show notes, a livestream cut into the episode. Unset means inherit. Podcasts only: the
+	 * suggestions hang off the show's episodes, which is where the review lists them.
+	 */
+	linkUpdateMode?: DownlinkUpdateMode;
 	/**
 	 * Whether this feed's episode notes carry the publisher's transcript.
 	 *

@@ -16,7 +16,18 @@
 // action, the class `addedAt` and `chaptersHash` are in — is what lets a link the user *removed* stay
 // removed rather than being found again next cycle. A moved playlist takes the links Downlink
 // derived with it (`clearDerivedEpisodeLinks`) and leaves hand-made ones, which is what makes the
-// stamp load-bearing rather than bookkeeping.
+// stamp load-bearing rather than bookkeeping. The Relink button in a show's settings is the one
+// gesture that re-opens the question, and it goes through the same clear.
+//
+// **A refresh writes only what can't be argued with; the rest is a suggestion.** The matcher ranks
+// its evidence (episode-video-match.ts), and a match at AUTO_LINK_STRENGTH or above — the publisher
+// naming the video, or an equal title — is written here. Anything inferred is recorded on the video's
+// manifest entry as `episodeSuggestion` and offered by Downlink Review with its reason
+// (episode-link-review.ts), whose Accept comes back through `writeEpisodeLink` so the two writers land
+// byte-identical, and whose Decline stamps the entry keyless — the state a hand-removed link already
+// leaves, and which this pass already skips. A show set to accept these writes every match itself.
+// The suggestion is Downlink's current reading, not a record: every pass that scores the video
+// rewrites or clears it.
 //
 // **Bounded reads.** Frontmatter comes off the metadata cache, with a file read only for a note the
 // cache hasn't indexed yet (see note-frontmatter.ts) and only for the candidates. Bodies are read for
@@ -38,13 +49,14 @@ import { publicationTimestamp } from '../utils/file-times';
 import { flattenHtmlToText } from '../utils/html-text';
 import { resolveLink, wikilinkTo } from '../utils/wikilinks';
 import { DESCRIPTION_HEADING, SHOW_NOTES_HEADING } from './description-sync';
-import { EpisodeCandidate, VideoCandidate, matchVideos, withinWindow } from './episode-video-match';
+import { AUTO_LINK_STRENGTH, EpisodeCandidate, EpisodeMatch, VideoCandidate, matchVideos, withinWindow } from './episode-video-match';
 import { stampModifiedTime } from './note-dates';
 import { noteFrontmatter } from './note-frontmatter';
 import { readSection } from './note-sections';
 import { playlistVideoEntries } from './playlist-videos';
 import { type PlaylistLinkState } from './podcast-playlist-link';
 import { videoIdsIn } from './resolve-youtube-feed-url';
+import { reviewsUpdates } from './update-mode';
 
 /** The frontmatter key holding a video note's link to the episode it is — the record. */
 export const EPISODE_LINK_KEY = 'episode';
@@ -71,6 +83,12 @@ export interface EpisodeLinkInputs {
 	membership?: Map<string, DownlinkManifestEntry[]>;
 }
 
+/** What a pass did: links written, and suggestions standing for Downlink Review afterwards. */
+export interface EpisodeLinkResult {
+	linked: number;
+	suggested: number;
+}
+
 /** A tracked note with what this pass read off it. */
 interface TrackedNote {
 	entry: DownlinkManifestEntry;
@@ -79,28 +97,30 @@ interface TrackedNote {
 }
 
 /**
- * Links the videos of every playlist linked to `show` to the episodes they are, then redoes the
- * show's mirrors. Returns how many links were written.
+ * Links the videos of every playlist linked to `show` to the episodes they are — writing the matches
+ * that can't be argued with, recording the rest as suggestions — then redoes the show's mirrors.
  *
  * Called at the end of a podcast refresh, at the end of a channel's playlist sync, and from both
  * doors the moment a playlist link changes — each in its own try/catch, because a failure here must
- * not report a refresh that ingested every episode correctly as failed.
+ * not report a refresh that ingested every episode correctly as failed. `notify` is off for the
+ * Relink button, which reports the whole of what it did in one Notice of its own.
  */
 export async function syncEpisodeLinks(
 	plugin: DownlinkPlugin,
 	show: DownlinkFeed,
 	inputs: EpisodeLinkInputs,
-): Promise<number> {
-	if (show.type !== 'podcast' || !plugin.metadataCacheResolved) return 0;
+	notify = true,
+): Promise<EpisodeLinkResult> {
+	const result: EpisodeLinkResult = { linked: 0, suggested: 0 };
+	if (show.type !== 'podcast' || !plugin.metadataCacheResolved) return result;
 
 	const episodes = await trackedEpisodes(plugin, show);
-	if (episodes.length === 0) return 0;
+	if (episodes.length === 0) return result;
 
 	const linked = inputs.states.filter((state) => state.feedUrl === show.feedUrl);
 	const bodies = new BodyReader(plugin);
 	/** Video id → the episode path just linked, laid over the cache when the mirrors are derived. */
 	const overlay = new Map<string, string>();
-	let written = 0;
 
 	plugin.manifestStore.suspendSaves();
 	try {
@@ -121,13 +141,14 @@ export async function syncEpisodeLinks(
 				const current: unknown = fm[EPISODE_LINK_KEY];
 				if (typeof current === 'string' && current.length > 0) {
 					// Linked already — by this pass once, or by hand — and left alone either way. Its
-					// episode is spoken for at the heuristic strengths.
+					// episode is spoken for at the inferred strengths.
 					const target = resolveLink(plugin, current, file.path);
 					const episode = target ? episodeByPath.get(target.path) : undefined;
 					if (episode) linkedEpisodeIds.add(episode.entry.downlinkId);
 					continue;
 				}
-				// Stamped and keyless: Downlink linked it once and the user removed the link.
+				// Stamped and keyless: Downlink linked it once and the user removed the link, or the
+				// user declined what Downlink Review suggested. Settled either way.
 				if (entry.episodeLinkedAt) continue;
 				candidates.set(entry.downlinkId, { entry, file, fm });
 			}
@@ -143,12 +164,14 @@ export async function syncEpisodeLinks(
 					publishedAt: publicationTimestamp(fm.published),
 					durationSeconds: numberOf(fm['duration-seconds']),
 					isShort: fm['is-short'] === true,
+					liveStartedAt: publicationTimestamp(fm['live-started-at']),
+					liveEndedAt: publicationTimestamp(fm['live-ended-at']),
 					description: await bodies.section(file, DESCRIPTION_HEADING),
 				});
 			}
 
 			const facts = new Map(episodes.map((episode) => [episode.entry.downlinkId, episodeCandidate(episode)]));
-			// Bodies only for the pairs inside a window — the bounded part of the definitive and prose
+			// Bodies only for the pairs inside a window — the bounded part of the reference and prose
 			// strengths. An episode's body is read once however many videos it's near.
 			let readAny = false;
 			for (const video of videos) {
@@ -167,22 +190,37 @@ export async function syncEpisodeLinks(
 
 			const matches = matchVideos(videos, [...facts.values()], { linkedEpisodeIds, footerVideoIds });
 			const episodeById = new Map(episodes.map((episode) => [episode.entry.downlinkId, episode]));
+			const review = reviewsUpdates(show, 'links', plugin.settings);
+			const decided = new Set<string>();
+			let suggestionsMoved = false;
+
 			for (const match of matches) {
 				const video = candidates.get(match.video);
 				const episode = episodeById.get(match.episode);
 				if (!video || !episode) continue;
+				decided.add(match.video);
 
-				await plugin.app.fileManager.processFrontMatter(video.file, (fm: Record<string, unknown>) => {
-					applyEpisodeLink(plugin, fm, video.file.path, episode.file.path);
-				});
-				video.entry.episodeLinkedAt = new Date().toISOString();
-				// Mutated in place, which flags nothing on its own — see DownlinkManifestStore.save.
-				await plugin.manifestStore.save();
-				await stampModifiedTime(plugin, video.file, video.fm.published);
+				if (review && match.strength < AUTO_LINK_STRENGTH) {
+					// Inferred rather than read: recorded for Downlink Review, which is where it's written.
+					if (recordSuggestion(video.entry, match)) suggestionsMoved = true;
+					result.suggested++;
+					continue;
+				}
+
+				await applyLinkToVideo(plugin, video, episode.file.path);
 				overlay.set(video.entry.downlinkId, episode.file.path);
-				written++;
-				if (written % MANIFEST_CHECKPOINT === 0) await plugin.manifestStore.checkpoint();
+				result.linked++;
+				if (result.linked % MANIFEST_CHECKPOINT === 0) await plugin.manifestStore.checkpoint();
 			}
+
+			// A suggestion is Downlink's current reading, not a record: one this pass no longer makes goes,
+			// so the review never offers a link the matcher itself has stopped believing in.
+			for (const [id, { entry }] of candidates) {
+				if (decided.has(id) || !entry.episodeSuggestion) continue;
+				delete entry.episodeSuggestion;
+				suggestionsMoved = true;
+			}
+			if (suggestionsMoved) await plugin.manifestStore.save();
 		}
 
 		await syncLinkedVideosOnEpisodes(plugin, episodes, overlay);
@@ -190,12 +228,76 @@ export async function syncEpisodeLinks(
 		await plugin.manifestStore.resumeSaves();
 	}
 
-	if (written > 0) {
-		new Notice(
-			`Downlink: linked ${written} video${written === 1 ? '' : 's'} to ${written === 1 ? 'its episode' : 'their episodes'}.`,
-		);
+	if (notify && (result.linked > 0 || result.suggested > 0)) {
+		const parts: string[] = [];
+		if (result.linked > 0) {
+			parts.push(`linked ${result.linked} video${result.linked === 1 ? '' : 's'} to ${result.linked === 1 ? 'its episode' : 'their episodes'}`);
+		}
+		if (result.suggested > 0) {
+			parts.push(`${result.suggested} suggested link${result.suggested === 1 ? '' : 's'} to review`);
+		}
+		new Notice(`Downlink: ${parts.join(' · ')}.`);
 	}
-	return written;
+	return result;
+}
+
+/**
+ * Writes one video note's `episode` link to one episode, stamps the entry, and redoes that episode's
+ * mirror — the writer a review's Accept goes through, so it lands byte-identical to what the pass
+ * writes. Returns false, writing nothing, when either note has gone.
+ */
+export async function writeEpisodeLink(
+	plugin: DownlinkPlugin,
+	videoEntry: DownlinkManifestEntry,
+	episodeEntry: DownlinkManifestEntry,
+): Promise<boolean> {
+	const videoFile = plugin.app.vault.getAbstractFileByPath(videoEntry.path);
+	const episodeFile = plugin.app.vault.getAbstractFileByPath(episodeEntry.path);
+	if (!(videoFile instanceof TFile) || !(episodeFile instanceof TFile)) return false;
+	const videoFm = await noteFrontmatter(plugin, videoFile);
+	const episodeFm = await noteFrontmatter(plugin, episodeFile);
+	if (!videoFm || !episodeFm) return false;
+
+	await applyLinkToVideo(plugin, { entry: videoEntry, file: videoFile, fm: videoFm }, episodeFile.path);
+	await syncLinkedVideosOnEpisodes(
+		plugin,
+		[{ entry: episodeEntry, file: episodeFile, fm: episodeFm }],
+		new Map([[videoEntry.downlinkId, episodeFile.path]]),
+	);
+	return true;
+}
+
+/**
+ * Records that the user declined a suggested link: the stamp goes on with no key under it, which is
+ * the state a hand-removed link already leaves and which the pass already skips. The video can still
+ * be linked by hand, and the Relink button lifts the stamp along with every other.
+ */
+export async function declineEpisodeSuggestion(plugin: DownlinkPlugin, entry: DownlinkManifestEntry): Promise<void> {
+	entry.episodeLinkedAt = new Date().toISOString();
+	delete entry.episodeSuggestion;
+	await plugin.manifestStore.save();
+}
+
+/** The frontmatter write, the stamp, and the timestamp — shared by the pass and the review's Accept. */
+async function applyLinkToVideo(plugin: DownlinkPlugin, video: TrackedNote, episodePath: string): Promise<void> {
+	await plugin.app.fileManager.processFrontMatter(video.file, (fm: Record<string, unknown>) => {
+		applyEpisodeLink(plugin, fm, video.file.path, episodePath);
+	});
+	video.entry.episodeLinkedAt = new Date().toISOString();
+	delete video.entry.episodeSuggestion;
+	// Mutated in place, which flags nothing on its own — see DownlinkManifestStore.save.
+	await plugin.manifestStore.save();
+	await stampModifiedTime(plugin, video.file, video.fm.published);
+}
+
+/** Sets the suggestion a match implies; true when that changed anything. */
+function recordSuggestion(entry: DownlinkManifestEntry, match: EpisodeMatch): boolean {
+	const current = entry.episodeSuggestion;
+	if (current && current.episode === match.episode && current.strength === match.strength && current.evidence === match.evidence) {
+		return false;
+	}
+	entry.episodeSuggestion = { episode: match.episode, strength: match.strength === 2 ? 2 : 1, evidence: match.evidence };
+	return true;
 }
 
 /**
@@ -203,7 +305,8 @@ export async function syncEpisodeLinks(
  *
  * Only a video carrying the stamp is touched, and only when its link still resolves into the previous
  * show: a link the user wrote, or redirected, is theirs whatever the playlist does. The stamp goes
- * either way — a video the user unlinked under the old pairing is one the new pairing may try again.
+ * either way — a video the user unlinked, or declined a suggestion for, under the old pairing is one
+ * the new pairing may try again — and so does any suggestion, which was made against the old show.
  * Returns how many links were cleared.
  */
 export async function clearDerivedEpisodeLinks(
@@ -215,10 +318,15 @@ export async function clearDerivedEpisodeLinks(
 	const episodePaths = new Set(episodes.map((episode) => episode.file.path));
 	const overlay = new Map<string, string>();
 	let cleared = 0;
+	let changed = false;
 
 	plugin.manifestStore.suspendSaves();
 	try {
 		for (const entry of playlistVideoEntries(plugin, playlist.notePath)) {
+			if (entry.episodeSuggestion) {
+				delete entry.episodeSuggestion;
+				changed = true;
+			}
 			if (!entry.episodeLinkedAt) continue;
 			const file = plugin.app.vault.getAbstractFileByPath(entry.path);
 			if (!(file instanceof TFile)) continue;
@@ -237,8 +345,9 @@ export async function clearDerivedEpisodeLinks(
 				if (cleared % MANIFEST_CHECKPOINT === 0) await plugin.manifestStore.checkpoint();
 			}
 			delete entry.episodeLinkedAt;
-			await plugin.manifestStore.save();
+			changed = true;
 		}
+		if (changed) await plugin.manifestStore.save();
 
 		await syncLinkedVideosOnEpisodes(plugin, episodes, overlay);
 	} finally {

@@ -773,12 +773,19 @@ img.downlink-preview-art-round {
  * max-width and max-height rather than a fixed dimension: whichever of the two the artwork runs out of
  * first is the one that binds, so a square cover and a 16:9 still both fit whole inside the stage
  * instead of one of them being cropped to it. */
-.downlink-preview-stage-art {
+.downlink-preview-stage-art,
+.downlink-review-compare-poster {
 	max-width: 100%;
 	max-height: 100%;
 	width: auto;
 	height: auto;
 	object-fit: contain;
+}
+
+/* The cursor is Preview's alone: there the stage art is a click renderArtwork wires to the lightbox.
+ * The video-link review puts an episode's cover on the same stage for its audio track and wires
+ * nothing, so its poster shares the sizing above and must not promise a zoom it can't deliver. */
+.downlink-preview-stage-art {
 	cursor: zoom-in;
 }
 
@@ -2946,6 +2953,15 @@ button.downlink-feed-result-art:focus-visible {
 	font-variant-numeric: tabular-nums;
 }
 
+/* The reason a suggested link is on the list, under its title: the one kind whose row has to explain
+ * itself, since there is no diff to read. Indented past the chevron so it lines up with the title. */
+.downlink-review-item-detail {
+	padding: 0 var(--size-4-2) var(--size-2-2) calc(var(--size-4-2) + var(--icon-s) + var(--size-2-2));
+	font-size: var(--font-ui-smaller);
+	color: var(--text-muted);
+	overflow-wrap: anywhere;
+}
+
 .downlink-review-item-verdicts {
 	display: flex;
 	flex: 0 0 auto;
@@ -3077,6 +3093,91 @@ button.downlink-feed-result-art:focus-visible {
 	font-style: italic;
 }
 
+/* A row of the video-links kind is a comparison rather than a diff: the two notes' facts read across
+ * with the evidence row marked, and the two recordings above them. Three columns — the label, the
+ * video, the episode — so a fact and its two answers sit on one line whatever wraps. The stage width
+ * is declared here because the player's own rules read it with no fallback: in Preview it comes from
+ * .downlink-preview-top, and outside that panel the stage would have no width at all. Capped, so a
+ * wide tab doesn't hand the pair half a screen of height per row. */
+.downlink-review-compare {
+	--downlink-stage-width: min(100%, 420px);
+	display: grid;
+	grid-template-columns: max-content minmax(0, 1fr) minmax(0, 1fr);
+	gap: var(--size-2-1) var(--size-4-2);
+	align-items: start;
+	padding: var(--size-2-2) var(--size-4-2) var(--size-4-2);
+	border-top: 1px solid var(--background-modifier-border);
+	font-size: var(--font-ui-small);
+}
+
+/* Hidden by property, and it carries a display of its own — see .downlink-review-diff[hidden]. */
+.downlink-review-compare[hidden] {
+	display: none;
+}
+
+.downlink-review-compare-head {
+	display: flex;
+	flex-direction: column;
+	gap: var(--size-2-1);
+	min-width: 0;
+	padding: var(--size-2-1) var(--size-2-2);
+}
+
+/* Which side is which, said once at the top of each column, in the diff's own heading style. */
+.downlink-review-compare-kind {
+	font-size: var(--font-ui-smaller);
+	color: var(--text-muted);
+	text-transform: uppercase;
+	letter-spacing: 0.06em;
+}
+
+.downlink-review-compare-title {
+	font-weight: var(--font-medium);
+	overflow-wrap: anywhere;
+}
+
+/* A cell per side for the recording. Empty until the row is open and on screen (see mountMedia), which
+ * is what keeps twenty-four rows from opening forty-eight streams; the player's stage and transport
+ * take the column's width from --downlink-stage-width above. */
+.downlink-review-compare-media {
+	min-width: 0;
+	padding: var(--size-2-1) var(--size-2-2);
+}
+
+.downlink-review-compare-label {
+	padding: var(--size-2-1) var(--size-2-2);
+	color: var(--text-muted);
+	text-align: right;
+	white-space: nowrap;
+}
+
+.downlink-review-compare-cell {
+	min-width: 0;
+	padding: var(--size-2-1) var(--size-2-2);
+	overflow-wrap: anywhere;
+}
+
+/* An absent fact is said, faintly, rather than left as a blank that reads as a gap in the row. */
+.downlink-review-compare-cell.is-absent {
+	color: var(--text-faint);
+}
+
+/* The row the suggestion rests on: a tint across all three cells and an accent edge on the label, so
+ * the reason under the title points at something a reader can find without reading every row. */
+.downlink-review-compare-label.is-evidence,
+.downlink-review-compare-cell.is-evidence {
+	background: var(--background-modifier-hover);
+}
+
+.downlink-review-compare-label.is-evidence {
+	box-shadow: inset 2px 0 0 var(--interactive-accent);
+	border-radius: var(--radius-s) 0 0 var(--radius-s);
+}
+
+.downlink-review-compare-cell.is-evidence:last-of-type {
+	border-radius: 0 var(--radius-s) var(--radius-s) 0;
+}
+
 .downlink-review-footer {
 	display: flex;
 	justify-content: flex-end;
@@ -3104,6 +3205,35 @@ button.downlink-feed-result-art:focus-visible {
 	 * position open opposite its partner, and here there is no partner beside it. */
 	.downlink-review-diff-cell.is-empty {
 		display: none;
+	}
+
+	/* The comparison stacks too: the video's answer over the episode's under each label, with the side
+	 * named on the cell since the column heads no longer stand over them. The corner cells over the
+	 * label column have nothing to say in one column. */
+	.downlink-review-compare {
+		grid-template-columns: minmax(0, 1fr);
+	}
+
+	.downlink-review-compare-corner {
+		display: none;
+	}
+
+	.downlink-review-compare-label {
+		text-align: left;
+		padding-bottom: 0;
+	}
+
+	.downlink-review-compare-cell::before {
+		content: attr(data-side) ' · ';
+		color: var(--text-faint);
+	}
+
+	.downlink-review-compare-label.is-evidence {
+		border-radius: var(--radius-s) var(--radius-s) 0 0;
+	}
+
+	.downlink-review-compare-cell.is-evidence:last-of-type {
+		border-radius: 0 0 var(--radius-s) var(--radius-s);
 	}
 }
 

@@ -13,6 +13,7 @@ import { reorganizeSubfolders } from '../feeds/reorganize-subfolders';
 import {
 	applyPlaylistLinksForShow,
 	applyPodcastLinkChoices,
+	relinkEpisodeVideos,
 	suggestPlaylistsForShow,
 	trackedPodcastPlaylists,
 	trackedPodcastPlaylistsInVault,
@@ -101,6 +102,7 @@ export class FeedSettingsModal extends Modal {
 		// its own end, and it takes the same slot in both so the gesture is found in the same place.
 		if (feed.type === 'podcast') {
 			this.addPlaylistLinkSetting(contentEl, feed);
+			this.addRelinkSetting(contentEl, feed);
 			this.addSubfolderStructureSetting(contentEl, feed);
 			this.addEmbedSourceXmlSetting(contentEl, feed);
 			this.addEmbedTranscriptsSetting(contentEl, feed);
@@ -201,6 +203,43 @@ export class FeedSettingsModal extends Modal {
 			setting.descEl.createDiv({
 				cls: 'downlink-setting-warning',
 				text: 'No YouTube channel in your vault has a playlist marked as a podcast.',
+			});
+		}
+	}
+
+	/**
+	 * Re-opens the item-level question for this show: which video is which episode.
+	 *
+	 * A linked video is never re-scored — that's what protects a hand edit — so a link a since-fixed
+	 * rule got wrong stands until asked about, and removing it by hand reads as "the user removed it",
+	 * which stands too. This is the asking. It clears the links Downlink derived for every playlist
+	 * linked to this show and runs the pass again under whatever the show's link mode is now. Per feed,
+	 * like Reorganize, and for the same reason: it moves things for the show the user is looking at.
+	 */
+	private addRelinkSetting(contentEl: HTMLElement, feed: DownlinkFeed): void {
+		const linked = trackedPodcastPlaylistsInVault(this.plugin).some((row) => row.currentFeedUrl === feed.feedUrl);
+
+		const setting = new Setting(contentEl)
+			.setName('Video links')
+			.setDesc(
+				'Clears the episode links Downlink made for this show’s linked playlists and scores every video ' +
+					'again. Links you wrote yourself are kept.',
+			)
+			.addButton((button) =>
+				button
+					.setButtonText('Relink')
+					.setDisabled(!linked)
+					.onClick(async () => {
+						this.close();
+						await relinkEpisodeVideos(this.plugin, feed);
+					}),
+			);
+
+		if (!linked) {
+			// The explanation lives here rather than on the button, for the reason the rows above give.
+			setting.descEl.createDiv({
+				cls: 'downlink-setting-warning',
+				text: 'No YouTube playlist is linked to this show.',
 			});
 		}
 	}

@@ -1,5 +1,7 @@
 // Deciding which of a show's episodes a video in its linked playlist is — the item-level half of
-// joining a podcast to its YouTube playlist, and the half that decides rather than suggests.
+// joining a podcast to its YouTube playlist. It *decides* for the two strengths nobody would argue
+// with and *suggests* for the rest: episode-video-link.ts is what writes, and episode-link-review.ts
+// is where a suggestion is put to the user with its reason.
 //
 // Pure on purpose: everything here is a function of primitives the I/O half (episode-video-link.ts)
 // has already read off the notes, so the rule set can be reasoned about — and, should a runner ever
@@ -7,40 +9,93 @@
 //
 // The evidence, strongest first:
 //
-// - **A URL cross-reference, in either direction, is definitive.** A simulcasting publisher puts the
-//   video URL in the episode's own feed — Content Piggies in `<link>`, others in an alternate
-//   enclosure or the show notes — and a video's description as often quotes the episode's own page.
-//   It is the evidence the playlist-level suggestion runs on, asked of one episode instead of a show.
-// - **Titles and descriptions are compared only inside an already-linked pair**, under a published
-//   window and a duration check, and only ever as a *unique* best answer. That is what makes it safe
-//   here where the show-level suggestion refused to match on names at all: there the candidates were
-//   every show in the vault, and two on one network routinely share a name; here they are one show's
-//   episodes, and two of them with one title inside two weeks is precisely the case that gets no link
-//   rather than a wrong one.
+// - **4 — the publisher named the video.** The episode's `link`, `guid` or `alternate-enclosure-url`
+//   carries the video id — Content Piggies puts the YouTube URL in `<link>`. No window, no duration:
+//   the feed said so. A video id two or more episodes carry is a show page, not evidence.
+// - **3 — the titles are equal**, inside the published window and the duration slack. Two episodes
+//   of one show with one title inside two weeks is the "Part 1" / "Part 2" case, which the tiebreak
+//   refuses rather than guesses.
+// - **2 — one side's body names the other**: the episode's show notes carry the video id, or the
+//   video's description quotes the episode's own page or enclosure URL. This *was* definitive and
+//   ranked first, and it put four Primary Technology videos on the wrong episode: a "2024 Year in
+//   Review" whose show notes link the year's best videos claimed a June video from December, a "CES
+//   2026 Highlights" linking the previous day's live stream claimed the stream, and a description's
+//   "Links from the show" quoting the Friend AI interview's page claimed the video *for* that
+//   interview. Show notes and descriptions routinely name other episodes — so a body reference takes
+//   the window and the duration check like every inference, and ranks below a title that agrees. Ids
+//   that recur across the show's newest bodies are a footer and count for nothing.
+// - **1 — a contained title, agreeing prose, or a live cut.** A contained title includes a word
+//   inserted anywhere, never a word replaced (below). Prose is the first sixty words of each side. A
+//   live cut is a broadcast whose episode was published within hours of the stream ending — the
+//   channel went live, then shipped the audio — which is the only evidence the "Apple Event LIVE
+//   Recap" pairs carry, their two titles sharing too few words for anything else.
+//
+// **What writes and what asks.** A match at AUTO_LINK_STRENGTH or above is written by the pass. Below
+// it, the match is recorded as a suggestion and offered in Downlink Review with its reason, unless the
+// show is set to accept these. That split is the answer to "how does a rule tuned on one show translate
+// to every other": the two strengths that can't be argued with write, and everything inferred is read
+// by a person once. A decline is remembered, so a bonus clip that matched nothing real is asked about
+// once and not on every refresh after.
+//
 // - **`duration` is not on the list, and an exact `published` isn't either.** `duration` is derived
 //   from `duration-seconds` by the same writer, so it would be one fact checked twice; and the PSP
 //   pair this was built against is published two minutes apart, with iTunes durations publishers
 //   round and video edits that carry an intro card. An absent value is no opinion, never a mismatch.
+// - **The duration slack is a segment, not an intro card.** A video edit and an audio edit of one
+//   episode differ by a sponsor read placed differently, a membership break, a video-only bit —
+//   minutes, at every strength. Primary Technology's episode 9 runs 4356 s in the feed and 4587 s on
+//   YouTube (231 s, 5.04 %); episode 8 runs 4310 s against 4598 s (288 s, 6.3 %); episode 11 runs
+//   3845 s against 4300 s (455 s, 10.6 %), all three under one title. What the check is there to
+//   refuse is a clip or a re-run wearing the episode's title, and 15 % of a full episode refuses a
+//   clip at every strength.
+// - **A live stream may run longer than its cut, and only in that direction.** A stream carries a
+//   pre-show, a countdown, a waiting room; the cut drops them. The M4 iPad Pro stream runs 3201 s
+//   against a 2602 s episode (599 s, 18.7 %), and a cut is never *longer* than the stream it was cut
+//   from — so a live video gets LIVE_TRIM_SECONDS on that side alone, and the cut still has to be most
+//   of the stream, or a twelve-minute bonus would read as a cut of an hour-long broadcast.
+// - **A contained title includes a word inserted anywhere, never a word replaced.** The substring
+//   form reads "Foo (Full Episode)" against "Foo"; the set form reads "Prime Video Price Gouging"
+//   against "Prime Video Gouging". "Monday" against "Tuesday", or "Part 1" against "Part 2", is a
+//   different episode wearing the same boilerplate, and a subset rule refuses those on its own.
 //
 // Every threshold is a constant rather than a setting, for the reason the transcript caps are: two
 // machines sharing a vault have to decide the same way, or each refresh on one undoes the other's.
 
-/** How far apart the two `published` stamps may be for a heuristic match. A simulcast is usually
+import { DownlinkEpisodeEvidence } from '../types';
+
+/** How far apart the two `published` stamps may be for an inferred match. A simulcast is usually
  *  hours apart; some publishers hold the video a week. Wider than this starts admitting re-runs. */
 export const PUBLISHED_WINDOW_MS = 14 * 24 * 60 * 60 * 1000;
 
-/** The proximity that breaks a tie between equally good heuristic candidates — if exactly one is
+/** The proximity that breaks a tie between equally good inferred candidates — if exactly one is
  *  this close, it's the one. Two days is generous for a simulcast and well short of a weekly gap. */
 export const TIEBREAK_WINDOW_MS = 48 * 60 * 60 * 1000;
 
-/** Duration slack, in seconds and as a share of the longer of the two: intro cards, end screens,
- *  and iTunes durations typed by hand. */
-export const DURATION_TOLERANCE_SECONDS = 90;
-export const DURATION_TOLERANCE_RATIO = 0.05;
+/** Duration slack, in seconds and as a share of the longer of the two: a segment cut into one edit
+ *  and not the other — see the header. A clip is still outside it. */
+export const DURATION_TOLERANCE_SECONDS = 300;
+export const DURATION_TOLERANCE_RATIO = 0.15;
+
+/** How much longer than its cut a live stream may run — the pre-show — and the least of the stream
+ *  the cut has to be, so a short bonus isn't read as a cut of an hour-long broadcast. */
+export const LIVE_TRIM_SECONDS = 30 * 60;
+export const LIVE_CUT_MIN_SHARE = 0.5;
+
+/** How long after a stream ends its cut may be published and still read as the same recording. A
+ *  channel that goes live and ships the audio that evening is an hour or two; overnight is the outside
+ *  of it. */
+export const LIVE_CUT_WINDOW_MS = 12 * 60 * 60 * 1000;
+
+/** At or above this strength the pass writes the link itself; below it, the match is a suggestion. */
+export const AUTO_LINK_STRENGTH = 3;
 
 /** The shorter of two normalized titles must be at least this long before containing it counts —
  *  "bonus" inside "bonus episode the reunion" says nothing. */
 export const MIN_CONTAINS_LENGTH = 10;
+
+/** The share of the longer title's words the shorter must hold for the set form of containment —
+ *  one word inserted into a sixteen-word title, not half a title rewritten. */
+export const TITLE_WORD_SHARE = 0.8;
 
 /** How much of each description is compared, in words, and the least either may hold for the
  *  comparison to mean anything. The opening is what a publisher pastes to both ends; the tail is
@@ -50,8 +105,9 @@ export const DESCRIPTION_MIN_WORDS = 15;
 /** Jaccard similarity of the two word sets at which descriptions are taken to agree. */
 export const DESCRIPTION_SIMILARITY = 0.7;
 
-/** 3 is a URL naming the other side; 2 an equal title; 1 a contained title or agreeing prose. */
-export type MatchStrength = 1 | 2 | 3;
+/** 4 the publisher named the video; 3 an equal title; 2 a body naming the other side; 1 a contained
+ *  title, agreeing prose, or a live cut. See the header. */
+export type MatchStrength = 1 | 2 | 3 | 4;
 
 export interface VideoCandidate {
 	/** The video note's manifest id — what a match is reported by. */
@@ -63,6 +119,9 @@ export interface VideoCandidate {
 	publishedAt?: number;
 	durationSeconds?: number;
 	isShort: boolean;
+	/** When a broadcast actually started and ended, unix ms — set only for a video that was live. */
+	liveStartedAt?: number;
+	liveEndedAt?: number;
 	/** The video's `# Description` body, or undefined when it couldn't be read this pass. */
 	description?: string;
 }
@@ -90,25 +149,49 @@ export interface EpisodeMatch {
 	/** The episode candidate's id. */
 	episode: string;
 	strength: MatchStrength;
+	/** What the match rests on — what a review row says, and what a suggestion stores. */
+	evidence: DownlinkEpisodeEvidence;
 }
 
 export interface MatchOptions {
 	/** Episodes some other video in the same playlist already links to: one video per episode per
-	 *  playlist at the heuristic strengths, where a definitive one may double up. */
+	 *  playlist at the inferred strengths, where the publisher's own word may double up. */
 	linkedEpisodeIds: ReadonlySet<string>;
 	/** Video ids that recur across the show's episode bodies — a "subscribe" footer, not evidence. */
 	footerVideoIds: ReadonlySet<string>;
 }
 
-/** Whether two publication instants are close enough for a heuristic match to be considered at all. */
+/** Whether two publication instants are close enough for an inferred match to be considered at all. */
 export function withinWindow(a: number | undefined, b: number | undefined): boolean {
 	return a !== undefined && b !== undefined && Math.abs(a - b) <= PUBLISHED_WINDOW_MS;
 }
 
-/** Whether two runtimes agree — and they do, by definition, when either side is unknown. */
-export function durationsAgree(a: number | undefined, b: number | undefined): boolean {
-	if (a === undefined || b === undefined) return true;
-	return Math.abs(a - b) <= Math.max(DURATION_TOLERANCE_SECONDS, DURATION_TOLERANCE_RATIO * Math.max(a, b));
+/**
+ * Whether two runtimes agree — and they do, by definition, when either side is unknown.
+ *
+ * Asymmetric for a live stream: the stream may run up to LIVE_TRIM_SECONDS longer than its cut, which
+ * is what a pre-show costs, but never the other way round, and the cut still has to be most of it.
+ */
+export function durationsAgree(video: number | undefined, episode: number | undefined, videoIsLive = false): boolean {
+	if (video === undefined || episode === undefined) return true;
+	if (videoIsLive && video > episode && episode >= LIVE_CUT_MIN_SHARE * video) {
+		return video - episode <= Math.max(LIVE_TRIM_SECONDS, DURATION_TOLERANCE_RATIO * video);
+	}
+	return Math.abs(video - episode) <= Math.max(DURATION_TOLERANCE_SECONDS, DURATION_TOLERANCE_RATIO * Math.max(video, episode));
+}
+
+/**
+ * Whether an episode was published in the hours after a stream ended — the channel went live, then
+ * shipped the audio. False whenever either side is unknown: elsewhere an absent value is no opinion,
+ * but here the timing *is* the evidence, so no timing is no evidence.
+ */
+export function isLiveCut(
+	video: { liveStartedAt?: number; liveEndedAt?: number },
+	episodePublishedAt: number | undefined,
+): boolean {
+	if (video.liveEndedAt === undefined || episodePublishedAt === undefined) return false;
+	const from = video.liveStartedAt ?? video.liveEndedAt;
+	return episodePublishedAt >= from && episodePublishedAt <= video.liveEndedAt + LIVE_CUT_WINDOW_MS;
 }
 
 /** Apostrophes, straight and curly, dropped outright so "let's" and "lets" are one word. */
@@ -134,12 +217,19 @@ export function normalizeTitle(title: string): string {
 		.trim();
 }
 
-/** Whether one normalized title contains the other as whole words, the shorter being long enough
- *  to mean it — "Foo (Full Episode)" against "Foo", or "Foo | The Show" against "Foo". */
+/** Whether one normalized title contains the other — as whole words in sequence, the shorter being
+ *  long enough to mean it ("Foo (Full Episode)" against "Foo"), or as a set, every word of the shorter
+ *  in the longer and the shorter holding most of the longer's words ("Prime Video Price Gouging"
+ *  against "Prime Video Gouging"). A word replaced fails both, on purpose — see the header. */
 export function titlesOverlap(a: string, b: string): boolean {
 	const [short, long] = a.length <= b.length ? [a, b] : [b, a];
 	if (short.length < MIN_CONTAINS_LENGTH) return false;
-	return ` ${long} `.includes(` ${short} `);
+	if (` ${long} `.includes(` ${short} `)) return true;
+	const shortWords = new Set(short.split(' '));
+	const longWords = new Set(long.split(' '));
+	if (shortWords.size < TITLE_WORD_SHARE * longWords.size) return false;
+	for (const word of shortWords) if (!longWords.has(word)) return false;
+	return true;
 }
 
 const MARKDOWN_LINK = /\[([^\]]*)\]\([^)]*\)/g;
@@ -229,6 +319,11 @@ interface MatchContext extends MatchOptions {
 	sharedVideoIds: ReadonlySet<string>;
 }
 
+interface Scored {
+	strength: MatchStrength;
+	evidence: DownlinkEpisodeEvidence;
+}
+
 function prepare(episodes: EpisodeCandidate[], options: MatchOptions): { ctx: MatchContext; prepared: PreparedEpisode[] } {
 	const idCounts = new Map<string, number>();
 	const linkCounts = new Map<string, number>();
@@ -256,37 +351,45 @@ function prepare(episodes: EpisodeCandidate[], options: MatchOptions): { ctx: Ma
 	return { ctx: { ...options, sharedVideoIds }, prepared };
 }
 
-function score(video: PreparedVideo, episode: PreparedEpisode, ctx: MatchContext): MatchStrength | undefined {
+function score(video: PreparedVideo, episode: PreparedEpisode, ctx: MatchContext): Scored | undefined {
 	const { videoId, description } = video.candidate;
 	const facts = episode.candidate;
+	const named = !ctx.sharedVideoIds.has(videoId);
 
-	// Definitive: one side names the other. No window, no duration — the publisher said so.
-	if (!ctx.sharedVideoIds.has(videoId)) {
-		if (facts.frontmatterVideoIds.has(videoId)) return 3;
-		if (facts.bodyVideoIds?.has(videoId) && !ctx.footerVideoIds.has(videoId)) return 3;
-	}
-	if (description !== undefined && episode.urls.some((url) => quotesUrl(description, url))) return 3;
+	// The publisher named the video. No window, no duration — the feed said so.
+	if (named && facts.frontmatterVideoIds.has(videoId)) return { strength: 4, evidence: 'publisher-id' };
 
-	// Heuristic: a short is never an episode, and an episode another video already links to is
-	// spoken for at these strengths.
+	// Everything below is inferred: a short is never an episode, an episode another video already
+	// links to is spoken for, and the pair has to have been published together and run about as long.
 	if (video.candidate.isShort || ctx.linkedEpisodeIds.has(facts.id)) return undefined;
 	if (!withinWindow(video.candidate.publishedAt, facts.publishedAt)) return undefined;
-	if (!durationsAgree(video.candidate.durationSeconds, facts.durationSeconds)) return undefined;
+	const live = video.candidate.liveEndedAt !== undefined;
+	if (!durationsAgree(video.candidate.durationSeconds, facts.durationSeconds, live)) return undefined;
 
-	if (video.titleKey.length > 0 && video.titleKey === episode.titleKey) return 2;
-	if (titlesOverlap(video.titleKey, episode.titleKey)) return 1;
-	if (video.words && episode.words && wordSetsAgree(video.words, episode.words)) return 1;
+	if (video.titleKey.length > 0 && video.titleKey === episode.titleKey) return { strength: 3, evidence: 'equal-title' };
+
+	if (named && facts.bodyVideoIds?.has(videoId) && !ctx.footerVideoIds.has(videoId)) {
+		return { strength: 2, evidence: 'body-reference' };
+	}
+	if (description !== undefined && episode.urls.some((url) => quotesUrl(description, url))) {
+		return { strength: 2, evidence: 'body-reference' };
+	}
+
+	if (titlesOverlap(video.titleKey, episode.titleKey)) return { strength: 1, evidence: 'contained-title' };
+	if (video.words && episode.words && wordSetsAgree(video.words, episode.words)) return { strength: 1, evidence: 'prose' };
+	if (isLiveCut(video.candidate, facts.publishedAt)) return { strength: 1, evidence: 'live-cut' };
 	return undefined;
 }
 
 /**
- * The video↔episode pairs to write, and nothing that isn't safe to.
+ * The video↔episode pairs that are safe to act on, each with its strength and its evidence — the
+ * caller decides which strengths it writes and which it asks about.
  *
  * Each video takes the episodes at the best strength it reaches. Exactly one is the answer; several
- * at a heuristic strength fall to the tiebreak — the one published within TIEBREAK_WINDOW_MS of the
- * video, if exactly one is — and several at the definitive strength are no answer at all, because a
- * URL every episode carries is a footer, not evidence. Then one-to-one: two videos that reach the
- * same episode heuristically link neither, where a definitive claim stands on its own.
+ * at an inferred strength fall to the tiebreak — the one published within TIEBREAK_WINDOW_MS of the
+ * video, if exactly one is — and several at the publisher's own strength are no answer at all, because
+ * an id every episode carries is a footer, not evidence. Then one-to-one: the publisher's word stands
+ * on its own; among inferred claims on one episode the strictly strongest wins, and a tie links neither.
  */
 export function matchVideos(videos: VideoCandidate[], episodes: EpisodeCandidate[], options: MatchOptions): EpisodeMatch[] {
 	const { ctx, prepared } = prepare(episodes, options);
@@ -299,36 +402,51 @@ export function matchVideos(videos: VideoCandidate[], episodes: EpisodeCandidate
 			words: candidate.description === undefined ? undefined : descriptionWords(candidate.description),
 		};
 
-		let best: MatchStrength | undefined;
-		let at: PreparedEpisode[] = [];
+		let best: Scored | undefined;
+		let at: { episode: PreparedEpisode; scored: Scored }[] = [];
 		for (const episode of prepared) {
-			const strength = score(video, episode, ctx);
-			if (strength === undefined) continue;
-			if (best === undefined || strength > best) {
-				best = strength;
-				at = [episode];
-			} else if (strength === best) {
-				at.push(episode);
+			const scored = score(video, episode, ctx);
+			if (scored === undefined) continue;
+			if (best === undefined || scored.strength > best.strength) {
+				best = scored;
+				at = [{ episode, scored }];
+			} else if (scored.strength === best.strength) {
+				at.push({ episode, scored });
 			}
 		}
 		if (best === undefined) continue;
 
-		let chosen: PreparedEpisode | undefined;
+		let chosen: { episode: PreparedEpisode; scored: Scored } | undefined;
 		if (at.length === 1) {
 			chosen = at[0];
-		} else if (best < 3 && candidate.publishedAt !== undefined) {
+		} else if (best.strength < 4 && candidate.publishedAt !== undefined) {
 			const publishedAt = candidate.publishedAt;
 			const near = at.filter(
-				(episode) =>
+				({ episode }) =>
 					episode.candidate.publishedAt !== undefined &&
 					Math.abs(episode.candidate.publishedAt - publishedAt) <= TIEBREAK_WINDOW_MS,
 			);
 			if (near.length === 1) chosen = near[0];
 		}
-		if (chosen) tentative.push({ video: candidate.id, episode: chosen.candidate.id, strength: best });
+		if (chosen) {
+			tentative.push({
+				video: candidate.id,
+				episode: chosen.episode.candidate.id,
+				strength: chosen.scored.strength,
+				evidence: chosen.scored.evidence,
+			});
+		}
 	}
 
-	const claims = new Map<string, number>();
-	for (const match of tentative) claims.set(match.episode, (claims.get(match.episode) ?? 0) + 1);
-	return tentative.filter((match) => match.strength === 3 || claims.get(match.episode) === 1);
+	const claims = new Map<string, EpisodeMatch[]>();
+	for (const match of tentative) {
+		const list = claims.get(match.episode) ?? [];
+		list.push(match);
+		claims.set(match.episode, list);
+	}
+	return tentative.filter((match) => {
+		if (match.strength === 4) return true;
+		const rivals = (claims.get(match.episode) ?? []).filter((other) => other !== match);
+		return rivals.every((other) => other.strength < match.strength);
+	});
 }

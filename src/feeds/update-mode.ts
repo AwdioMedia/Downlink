@@ -1,8 +1,8 @@
 // Whether a drifted section is offered for review or simply applied, per kind and per feed.
 //
 // Five pieces of a note are tracked for drift — a description, a chapters table, a transcript, the
-// archived XML, and the Bases block in a folder note — and each one carries its own mode. They're
-// separate for the same reason the dashboard draws a button per kind rather than one: a user may well
+// archived XML, and the Bases block in a folder note — and each one carries its own mode, as does the
+// one thing Downlink infers rather than reads: which episode a video is. They're separate for the same reason the dashboard draws a button per kind rather than one: a user may well
 // trust a publisher's chapter corrections and want to read every rewrite of their show notes before it
 // lands, and a single switch could never say which.
 //
@@ -30,7 +30,8 @@ type UpdateModeKey =
 	| 'chapterUpdateMode'
 	| 'transcriptUpdateMode'
 	| 'xmlUpdateMode'
-	| 'baseUpdateMode';
+	| 'baseUpdateMode'
+	| 'linkUpdateMode';
 
 export interface UpdateKindDescriptor {
 	kind: DownlinkUpdateKind;
@@ -51,7 +52,7 @@ export interface UpdateKindDescriptor {
 }
 
 /**
- * The five kinds, in the order both surfaces list them — which is the order the dashboard draws their
+ * The six kinds, in the order both surfaces list them — which is the order the dashboard draws their
  * buttons in, and the order a refresh writes their sections in.
  */
 export const UPDATE_KINDS: UpdateKindDescriptor[] = [
@@ -105,6 +106,17 @@ export const UPDATE_KINDS: UpdateKindDescriptor[] = [
 			'“Review” shows you the new block first. “Accept” lets a refresh replace a block you haven’t ' +
 			'touched. A block you have changed in the Bases view is left alone either way.',
 		podcastOnly: false,
+	},
+	{
+		kind: 'links',
+		key: 'linkUpdateMode',
+		name: 'Video link updates',
+		desc:
+			'What happens when Downlink works out which YouTube video is which episode from anything short ' +
+			'of the publisher saying so or an identical title — a title that gained a word, matching show ' +
+			'notes, a livestream cut into the episode. “Review” lists each suggested link with its reason ' +
+			'and writes nothing until you accept it. “Accept” lets a refresh write them itself.',
+		podcastOnly: true,
 	},
 ];
 

@@ -529,3 +529,34 @@ export async function applyPlaylistLinksForShow(
 
 	await writePodcastLinks(plugin, rows, choices, [show.feedUrl]);
 }
+
+/**
+ * Clears every link Downlink made for this show's linked playlists and scores every video again — the
+ * show's Relink button.
+ *
+ * A linked video is never re-scored (see episode-video-link.ts), which is what protects a hand edit
+ * and what leaves a wrong link standing after the rule that made it is fixed; and removing the key by
+ * hand reads as "the user removed it", which is left alone too. So this is the one gesture that
+ * re-opens the question: derived links go, the stamps and suggestions with them, and the pass runs as
+ * if for the first time under whatever the show's link mode is now. Links the user wrote themselves
+ * carry no stamp and are kept. One Notice for the whole of it, which is why the pass is told not to.
+ */
+export async function relinkEpisodeVideos(plugin: DownlinkPlugin, show: DownlinkFeed): Promise<void> {
+	if (show.type !== 'podcast') return;
+	try {
+		const states = playlistLinkStates(plugin);
+		let cleared = 0;
+		for (const state of states) {
+			if (state.feedUrl !== show.feedUrl) continue;
+			cleared += await clearDerivedEpisodeLinks(plugin, state, show);
+		}
+		const { linked, suggested } = await syncEpisodeLinks(plugin, show, { states }, false);
+		new Notice(
+			`Downlink: cleared ${cleared} video link${cleared === 1 ? '' : 's'} · linked ${linked} · ` +
+				`${suggested} suggested to review.`,
+		);
+	} catch (error) {
+		console.error('[Downlink] Failed to relink videos to episodes:', error);
+		new Notice('Downlink: relinking failed — see the developer console.');
+	}
+}

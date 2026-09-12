@@ -36,6 +36,7 @@ import {
 	showInternalLinkMenu,
 } from './link-clicks';
 import { MediaPlayer, PlayheadPhase } from './media-player';
+import { renderYouTubeEmbed } from './youtube-embed';
 import { TranscriptCue } from '../feeds/transcripts';
 
 export const PREVIEW_VIEW_TYPE = 'downlink-preview';
@@ -1373,15 +1374,7 @@ export class PreviewView extends ItemView {
 		// doesn't guarantee — a player that goes dead the day they change it.
 		const stageEl = this.mediaHostEl.createDiv({ cls: 'downlink-preview-stage' });
 
-		const embedEl = stageEl.createEl('iframe', {
-			cls: 'downlink-preview-youtube-embed',
-			attr: {
-				src: `https://www.youtube.com/embed/${video.videoId}`,
-				allow: 'accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share',
-				allowfullscreen: 'true',
-				frameborder: '0',
-			},
-		});
+		const embedEl = renderYouTubeEmbed(stageEl, video.videoId);
 
 		// An episode locks the panel when it starts playing (see loadEpisode). A cross-origin iframe
 		// publishes no play state, so this locks on the click that reaches into it instead: focus

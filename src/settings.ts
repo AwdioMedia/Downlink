@@ -165,6 +165,8 @@ export interface DownlinkSettings {
 	xmlUpdateMode: DownlinkUpdateMode;
 	/** The same, for the `base` code block a release may rewrite. See descriptionUpdateMode. */
 	baseUpdateMode: DownlinkUpdateMode;
+	/** The same, for the video↔episode links Downlink infers rather than reads. See descriptionUpdateMode. */
+	linkUpdateMode: DownlinkUpdateMode;
 	/**
 	 * Whether the one-time pass that gives existing chaptered notes their `cssclasses` entry has run.
 	 *
@@ -196,6 +198,7 @@ export const DEFAULT_SETTINGS: DownlinkSettings = {
 	transcriptUpdateMode: 'review',
 	xmlUpdateMode: 'review',
 	baseUpdateMode: 'review',
+	linkUpdateMode: 'review',
 	chaptersCssClassClaimed: false,
 };
 

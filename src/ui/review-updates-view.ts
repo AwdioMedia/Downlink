@@ -21,10 +21,23 @@
 import { ItemView, Notice, Scope, WorkspaceLeaf, debounce, setIcon } from 'obsidian';
 import DownlinkPlugin from '../main';
 import { DownlinkFeed } from '../types';
-import { DownlinkUpdateKind, PendingUpdate, UpdateCollection, applyUpdates } from '../feeds/pending-updates';
+import {
+	ComparisonSide,
+	ComparisonValue,
+	DownlinkUpdateKind,
+	PendingUpdate,
+	UpdateCollection,
+	UpdateComparison,
+	applyUpdates,
+} from '../feeds/pending-updates';
 import { PendingUpdateGroup, UpdateAction, pendingUpdateGroups, updateAction, updateActionLabel } from './update-actions';
 import { DiffCell, DiffSplitEntry, collapseContext, diffLines, diffStat, splitRows } from '../utils/diff';
 import { FEED_ICONS } from './file-explorer';
+import { DEFAULT_TRACK, resolveTrackKind, selectPlaybackTracks } from '../utils/enclosure-selection';
+import { httpUrl } from '../utils/urls';
+import { onExternalLinkContextMenu, onInternalLinkContextMenu, onLinkClick } from './link-clicks';
+import { MediaPlayer } from './media-player';
+import { renderYouTubeEmbed } from './youtube-embed';
 
 export const REVIEW_UPDATES_VIEW_TYPE = 'downlink-review-updates';
 
@@ -64,6 +77,10 @@ interface ReviewRow {
 	acceptEl: HTMLElement;
 	declineEl: HTMLElement;
 	diffEl: HTMLElement;
+	/** The two media cells of a comparison row, empty until the row is open and on screen. */
+	mediaHosts?: { left: HTMLElement; right: HTMLElement };
+	/** Tears down whatever mountMedia built — a player, an embed. Set only while something is mounted. */
+	disposeMedia?: () => void;
 }
 
 function plural(count: number, one: string, many: string): string {
@@ -84,6 +101,14 @@ export class ReviewUpdatesView extends ItemView {
 
 	private applyEl?: HTMLButtonElement;
 	private countEl?: HTMLElement;
+	/**
+	 * Mounts a comparison row's recordings when the row is open *and* on screen.
+	 *
+	 * A diff is built up front and hidden; a YouTube iframe is a whole player page and an audio element
+	 * opens a stream, so twenty-four rows would be forty-eight of those the moment "Expand all" was
+	 * pressed. A row is observed when it opens, mounted once on first sight, and released when it closes.
+	 */
+	private observer?: IntersectionObserver;
 
 	constructor(leaf: WorkspaceLeaf, private readonly plugin: DownlinkPlugin) {
 		super(leaf);
@@ -115,6 +140,18 @@ export class ReviewUpdatesView extends ItemView {
 
 	async onOpen(): Promise<void> {
 		this.contentEl.addClass('downlink-review-view');
+		this.observer = new IntersectionObserver(
+			(entries) => {
+				for (const entry of entries) {
+					if (!entry.isIntersecting) continue;
+					const row = this.rows.find((candidate) => candidate.diffEl === entry.target);
+					if (row) this.mountMedia(row);
+				}
+			},
+			// The view's own scroll container, so "on screen" means inside this tab rather than inside the
+			// window — a row scrolled past the tab's edge is not in sight.
+			{ root: this.contentEl },
+		);
 		this.render();
 
 		const scheduleRender = debounce(
@@ -129,6 +166,14 @@ export class ReviewUpdatesView extends ItemView {
 			true,
 		);
 		this.registerEvent(this.plugin.events.on('data-changed', scheduleRender));
+	}
+
+	async onClose(): Promise<void> {
+		// No player outlives the tab: a stream still running from a closed review is the one thing here
+		// a reader couldn't find to stop.
+		this.disposeAllMedia();
+		this.observer?.disconnect();
+		this.observer = undefined;
 	}
 
 	/**
@@ -188,6 +233,8 @@ export class ReviewUpdatesView extends ItemView {
 
 	private render(): void {
 		const container = this.contentEl;
+		// Before the rows go, so nothing keeps playing under a list that no longer holds it.
+		this.disposeAllMedia();
 		container.empty();
 		this.rows = [];
 		this.applyEl = undefined;
@@ -212,8 +259,9 @@ export class ReviewUpdatesView extends ItemView {
 				cls: 'downlink-review-empty',
 				text:
 					'Nothing to review. When a publisher rewrites a description, edits an episode’s chapters, ' +
-					'replaces a transcript, or changes a feed’s markup, the change is listed here — and nothing ' +
-					'is written to your notes until you accept it.',
+					'replaces a transcript, or changes a feed’s markup — or Downlink works out which YouTube ' +
+					'video is which episode — the change is listed here, and nothing is written to your notes ' +
+					'until you accept it.',
 			});
 			container.createDiv({
 				cls: 'downlink-review-empty-note',
@@ -446,7 +494,13 @@ export class ReviewUpdatesView extends ItemView {
 		const acceptEl = this.renderVerdictButton(verdicts, 'is-accept', 'check', 'Accept this update');
 		const declineEl = this.renderVerdictButton(verdicts, 'is-decline', 'x', 'Decline this update');
 
-		const diffEl = rowEl.createDiv({ cls: 'downlink-review-diff' });
+		// The reason a row is here, for the one kind whose row has to explain itself: a diff says what
+		// would change, but a suggested link is a claim, and the claim's evidence is what's being judged.
+		if (update.detail) rowEl.createDiv({ cls: 'downlink-review-item-detail', text: update.detail });
+
+		// A comparison row gets a host of its own kind: the diff's class carries the two-column grid and the
+		// monospace, neither of which a comparison wants. setExpanded hides either by property.
+		const diffEl = rowEl.createDiv({ cls: update.compare ? 'downlink-review-compare' : 'downlink-review-diff' });
 		diffEl.hidden = true;
 
 		const row: ReviewRow = {
@@ -462,7 +516,12 @@ export class ReviewUpdatesView extends ItemView {
 		};
 		this.rows.push(row);
 
-		summaryEl.setText(this.renderDiff(diffEl, update));
+		if (update.compare) {
+			summaryEl.setText(update.summary ?? '');
+			this.renderComparison(diffEl, row, update.compare);
+		} else {
+			summaryEl.setText(update.summary ?? this.renderDiff(diffEl, update));
+		}
 
 		disclosureEl.addEventListener('click', () => this.setExpanded(row, !row.expanded));
 		// Each verdict toggles, so a mis-click returns the row to undecided rather than needing a third
@@ -498,7 +557,10 @@ export class ReviewUpdatesView extends ItemView {
 			// nothing but empty cells reads as a note whose section was emptied.
 			text: update.current === undefined ? 'Not in your vault yet' : 'In your vault',
 		});
-		host.createDiv({ cls: 'downlink-review-diff-head', text: 'New from source' });
+		host.createDiv({
+			cls: 'downlink-review-diff-head',
+			text: (this.collection ? updateAction(this.collection.kind).incomingLabel : undefined) ?? 'New from source',
+		});
 
 		let drawn = 0;
 		let hidden = 0;
@@ -550,12 +612,157 @@ export class ReviewUpdatesView extends ItemView {
 		el.createSpan({ cls: 'downlink-review-diff-text', text: cell.text });
 	}
 
+	/**
+	 * Draws a comparison in place of a diff: the two notes' facts read across, the evidence row marked,
+	 * and a cell per side for the recordings — left empty here, see mountMedia.
+	 *
+	 * Three grid columns — label, video, episode — with the cells appended in row order, the diff's own
+	 * arrangement: a value that wraps takes its row down with it, so the two sides can never drift.
+	 */
+	private renderComparison(host: HTMLElement, row: ReviewRow, compare: UpdateComparison): void {
+		host.createDiv({ cls: 'downlink-review-compare-corner' });
+		this.renderComparisonHead(host, compare.left);
+		this.renderComparisonHead(host, compare.right);
+
+		if (compare.left.media || compare.right.media) {
+			host.createDiv({ cls: 'downlink-review-compare-corner' });
+			row.mediaHosts = {
+				left: host.createDiv({ cls: 'downlink-review-compare-media' }),
+				right: host.createDiv({ cls: 'downlink-review-compare-media' }),
+			};
+		}
+
+		for (const fact of compare.rows) {
+			const evidence = fact.evidence ? ' is-evidence' : '';
+			host.createDiv({ cls: `downlink-review-compare-label${evidence}`, text: fact.label });
+			this.renderComparisonCell(host, fact.left, compare.left, evidence);
+			this.renderComparisonCell(host, fact.right, compare.right, evidence);
+		}
+	}
+
+	/** The kind line over a column, and the note's title as a link into it. */
+	private renderComparisonHead(host: HTMLElement, side: ComparisonSide): void {
+		const head = host.createDiv({ cls: 'downlink-review-compare-head' });
+		head.createDiv({ cls: 'downlink-review-compare-kind', text: side.kind });
+		// `internal-link` for core's own link styling, the way Preview's meta rows read; the click still
+		// has to be wired here, since core's delegated handler runs only on rendered-markdown containers.
+		const link = head.createEl('a', {
+			cls: 'internal-link downlink-review-compare-title',
+			text: side.title,
+			href: side.path,
+		});
+		// An empty sourcePath, as the dashboard passes: the target is a full vault path, so there is no
+		// note for it to be relative to.
+		onLinkClick(link, (pane) => void this.app.workspace.openLinkText(side.path, '', pane));
+		onInternalLinkContextMenu(link, this.app, { target: side.path, sourcePath: '' });
+	}
+
+	private renderComparisonCell(
+		host: HTMLElement,
+		value: ComparisonValue | undefined,
+		side: ComparisonSide,
+		evidence: string,
+	): void {
+		// The narrow-pane layout stacks the two sides and names each cell's side off this attribute.
+		const cell = host.createDiv({ cls: `downlink-review-compare-cell${evidence}`, attr: { 'data-side': side.kind } });
+		if (!value) {
+			// Said, faintly, rather than left blank: an empty cell in a row of facts reads as a gap.
+			cell.addClass('is-absent');
+			cell.setText('—');
+			return;
+		}
+		const url = httpUrl(value.url);
+		if (!url) {
+			cell.setText(value.text);
+			return;
+		}
+		// A real anchor, so left and middle click work natively; only the right button needs wiring.
+		const anchor = cell.createEl('a', {
+			cls: 'external-link',
+			text: value.text,
+			attr: { href: url, target: '_blank', rel: 'noopener', title: url },
+		});
+		onExternalLinkContextMenu(anchor, this.app, url);
+	}
+
+	/** Puts the recordings into an open row that has scrolled into view. Once per open: a second sight of
+	 *  a mounted row is a no-op, and collapsing is what unmounts. */
+	private mountMedia(row: ReviewRow): void {
+		const compare = row.update.compare;
+		const hosts = row.mediaHosts;
+		if (!compare || !hosts || row.disposeMedia || !row.expanded) return;
+		this.observer?.unobserve(row.diffEl);
+
+		const disposers: (() => void)[] = [];
+		for (const [side, host] of [
+			[compare.left, hosts.left],
+			[compare.right, hosts.right],
+		] as const) {
+			const media = side.media;
+			if (!media) continue;
+			if (media.kind === 'youtube') {
+				// The same stage Preview embeds into, so the two sides are the same size on screen.
+				const stage = host.createDiv({ cls: 'downlink-preview-stage' });
+				renderYouTubeEmbed(stage, media.videoId);
+				disposers.push(() => stage.remove());
+				continue;
+			}
+			const tracks = selectPlaybackTracks(media.episode, {
+				preferStandardVideoOverHls: this.plugin.settings.preferStandardVideoOverHls,
+			});
+			const kind = resolveTrackKind(tracks, DEFAULT_TRACK);
+			if (!kind) continue;
+			// Preview's own player, minus what only the panel wants of it: no playhead listener (there is no
+			// chapter list here), no lock to set on play, no interval menu writing settings.
+			const player = new MediaPlayer(host, {
+				onFallback: (reason) => new Notice(`Downlink: ${reason}`),
+				skipIntervals: () => ({
+					back: this.plugin.settings.skipBackSeconds,
+					forward: this.plugin.settings.skipForwardSeconds,
+				}),
+			});
+			if (media.posterUrl) {
+				// Its own class rather than Preview's stage-art one: that class carries the zoom cursor for
+				// a click renderArtwork wires to the lightbox, and nothing is wired here — the cover is a
+				// picture for the audio stage, not a control. The sizing is shared in styles.css.
+				player.posterHostEl.createEl('img', {
+					cls: 'downlink-review-compare-poster',
+					attr: { src: media.posterUrl, alt: side.title },
+				});
+			}
+			player.load(tracks, kind);
+			disposers.push(() => player.destroy());
+		}
+
+		row.disposeMedia = () => {
+			for (const dispose of disposers) dispose();
+			row.disposeMedia = undefined;
+		};
+	}
+
+	private disposeRowMedia(row: ReviewRow): void {
+		this.observer?.unobserve(row.diffEl);
+		row.disposeMedia?.();
+	}
+
+	/** Before the rows are thrown away — a re-render, or the view closing — so no player outlives its row. */
+	private disposeAllMedia(): void {
+		for (const row of this.rows) this.disposeRowMedia(row);
+	}
+
 	private setExpanded(row: ReviewRow, expanded: boolean): void {
 		row.expanded = expanded;
 		// Hidden rather than rebuilt, so reopening a row costs nothing and the diff is computed once.
 		row.diffEl.hidden = !expanded;
 		row.disclosureEl.setAttribute('aria-expanded', String(expanded));
 		setIcon(row.chevronEl, expanded ? 'chevron-down' : 'chevron-right');
+
+		// Media follows the row's open state, one direction each way: opening puts the row in front of the
+		// observer, which mounts on sight; closing tears down at once, so a stream never plays on from
+		// under a collapsed row.
+		if (!row.mediaHosts) return;
+		if (expanded) this.observer?.observe(row.diffEl);
+		else this.disposeRowMedia(row);
 	}
 
 	private setVerdict(row: ReviewRow, verdict: Verdict): void {
@@ -578,13 +785,23 @@ export class ReviewUpdatesView extends ItemView {
 		return this.rows.filter((row) => row.verdict === 'accepted');
 	}
 
+	/** Declined rows the kind records a decline for — the only ones a decline does anything to. */
+	private dismissed(): ReviewRow[] {
+		return this.rows.filter((row) => row.verdict === 'declined' && row.update.decline !== undefined);
+	}
+
 	private syncApplyState(): void {
 		const count = this.accepted().length;
+		const dismissed = this.dismissed().length;
 
 		this.countEl?.setText(`${count} of ${this.rows.length} accepted`);
 		if (!this.applyEl) return;
-		this.applyEl.setText(count === 0 ? 'Apply updates' : `Apply ${count} ${plural(count, 'update', 'updates')}`);
-		this.applyEl.disabled = count === 0;
+		// A decline that is recorded is a decision the button has to be able to carry on its own: a
+		// reader who declines every suggested link has nothing to accept and still needs to be done.
+		if (count > 0) this.applyEl.setText(`Apply ${count} ${plural(count, 'update', 'updates')}`);
+		else if (dismissed > 0) this.applyEl.setText(`Dismiss ${dismissed} ${plural(dismissed, 'suggestion', 'suggestions')}`);
+		else this.applyEl.setText('Apply updates');
+		this.applyEl.disabled = count + dismissed === 0;
 	}
 
 	/**
@@ -598,7 +815,8 @@ export class ReviewUpdatesView extends ItemView {
 	 */
 	private async apply(): Promise<void> {
 		const accepted = this.accepted();
-		if (accepted.length === 0 || !this.collection) return;
+		const dismissed = this.dismissed();
+		if (accepted.length + dismissed.length === 0 || !this.collection) return;
 
 		if (this.applyEl) {
 			this.applyEl.disabled = true;
@@ -606,10 +824,17 @@ export class ReviewUpdatesView extends ItemView {
 		}
 
 		const applied = new Set(accepted.map((row) => row.update));
-		const updated = await applyUpdates(this.plugin, [...applied]);
-		new Notice(updateAction(this.collection.kind).done(updated, [...applied].map((update) => update.entry)));
+		// A recorded decline is dealt with as finally as an accept, so those rows go too.
+		const settled = new Set(dismissed.map((row) => row.update));
+		const updated = await applyUpdates(this.plugin, [...applied], [...settled]);
+		if (updated > 0) {
+			new Notice(updateAction(this.collection.kind).done(updated, [...applied].map((update) => update.entry)));
+		}
+		if (settled.size > 0) {
+			new Notice(`Downlink: dismissed ${settled.size} suggested ${plural(settled.size, 'link', 'links')}.`);
+		}
 
-		const remaining = this.collection.updates.filter((update) => !applied.has(update));
+		const remaining = this.collection.updates.filter((update) => !applied.has(update) && !settled.has(update));
 		if (remaining.length === 0) {
 			this.load(undefined);
 			return;

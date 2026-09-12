@@ -18,7 +18,8 @@
 // - **Declining costs nothing and is never final.** An update left out of the accepted list is simply
 //   not written. Its two hashes stay divergent, so it's still counted and still offered next time.
 //   There is deliberately no "declined" flag anywhere — the divergence *is* the record (see CLAUDE.md),
-//   and a second record could disagree with it. Decline means "not now".
+//   and a second record could disagree with it. Decline means "not now". The one exception is a
+//   suggested video↔episode link, which has no divergence behind it; PendingUpdate.decline says why.
 // - **Accepting cannot be undone by Downlink.** Nothing is cached between detection and apply — all
 //   three kinds re-fetch on demand precisely to keep kilobytes of feed text out of data.json — so once
 //   a section is replaced, the text that was there is gone and Downlink holds no copy. That's why
@@ -30,12 +31,55 @@
 
 import { TFile } from 'obsidian';
 import DownlinkPlugin from '../main';
-import { DownlinkFeed, DownlinkManifestEntry } from '../types';
+import { DownlinkFeed, DownlinkManifestEntry, PodcastEpisode } from '../types';
 import { folderNoteTitle } from './folder-note';
 import { replaceSection } from './note-sections';
 
 /** Which piece of a note an update is about. Only the modal's wording turns on this. */
-export type DownlinkUpdateKind = 'description' | 'chapters' | 'xml' | 'transcript' | 'base';
+export type DownlinkUpdateKind = 'description' | 'chapters' | 'xml' | 'transcript' | 'base' | 'links';
+
+/** A fact shown on one side of a comparison. A `url` renders the text as a link out. */
+export interface ComparisonValue {
+	text: string;
+	url?: string;
+}
+
+/** One row of a comparison: a label and the two notes' answers. `evidence` marks the row the
+ *  suggestion actually rests on, so the reason under the title points at something on screen. */
+export interface ComparisonRow {
+	label: string;
+	left?: ComparisonValue;
+	right?: ComparisonValue;
+	evidence?: boolean;
+}
+
+/** What one side can play. A YouTube video is its embed; an episode is Preview's own player over the
+ *  tracks its note publishes, with a cover for the audio stage. */
+export type ComparisonMedia =
+	| { kind: 'youtube'; videoId: string }
+	| { kind: 'episode'; episode: PodcastEpisode; posterUrl?: string };
+
+export interface ComparisonSide {
+	/** The kind line over the column — "YouTube video", "Podcast episode". */
+	kind: string;
+	title: string;
+	/** The note's path, so the title links to it. */
+	path: string;
+	media?: ComparisonMedia;
+}
+
+/**
+ * Two notes side by side, for a row that is a claim about a pair rather than a change to one.
+ *
+ * A diff answers "what would this note hold afterwards"; a suggested link is answered by "are these
+ * the same recording", which is the two notes' facts read across and, where the reader wants to be
+ * sure, the two recordings played. The rows are fixed per kind and the evidence row is marked.
+ */
+export interface UpdateComparison {
+	left: ComparisonSide;
+	right: ComparisonSide;
+	rows: ComparisonRow[];
+}
 
 /** One note's pending change, resolved far enough to be shown but not yet written. */
 export interface PendingUpdate {
@@ -59,6 +103,27 @@ export interface PendingUpdate {
 	 * write to make. applyUpdates awaits it either way.
 	 */
 	commit: () => void | Promise<void>;
+	/** A line under the title saying why this row is here — the evidence behind a suggested link. Only
+	 *  the links kind has one; a diff explains itself. */
+	detail?: string;
+	/**
+	 * Writes the update, for a kind whose write isn't a section replace — a link goes into frontmatter.
+	 * Absent means replaceSection with `heading` and `incoming`, which is every other kind.
+	 */
+	apply?: () => Promise<void>;
+	/**
+	 * Records a decline, for the one kind where declining has to be remembered.
+	 *
+	 * Every other kind's record is a divergence between what a source publishes and what the note holds,
+	 * and a decline leaves it standing — "not now", see the header. A suggested link is Downlink's own
+	 * inference, with nothing diverging behind it, so a decline that wasn't recorded would be offered
+	 * again on every refresh, forever. The record is the stamp the pass already honours as "settled".
+	 */
+	decline?: () => Promise<void>;
+	/** What the row's head says in place of a diff's `+n -m` — the evidence in two words. */
+	summary?: string;
+	/** Drawn instead of a diff when present. See UpdateComparison. */
+	compare?: UpdateComparison;
 }
 
 /**
@@ -144,15 +209,29 @@ export async function finishCollection(plugin: DownlinkPlugin, collection: Updat
  * Updates left out are left *entirely* alone — not marked, not remembered, not suppressed. They stay
  * divergent, stay counted, and are offered again the next time the button is pressed.
  */
-export async function applyUpdates(plugin: DownlinkPlugin, updates: PendingUpdate[]): Promise<number> {
+export async function applyUpdates(
+	plugin: DownlinkPlugin,
+	accepted: PendingUpdate[],
+	declined: PendingUpdate[] = [],
+): Promise<number> {
 	let updated = 0;
 
-	for (const update of updates) {
-		await replaceSection(plugin, update.file, update.heading, update.incoming);
+	for (const update of accepted) {
+		if (update.apply) await update.apply();
+		else await replaceSection(plugin, update.file, update.heading, update.incoming);
 		await update.commit();
 		updated++;
 	}
 
-	if (updated > 0) await plugin.manifestStore.save();
+	// Only a kind that records a decline has anything to do here. For every other kind a declined row
+	// is simply not in `accepted`, and that is the whole of declining.
+	let settled = 0;
+	for (const update of declined) {
+		if (!update.decline) continue;
+		await update.decline();
+		settled++;
+	}
+
+	if (updated + settled > 0) await plugin.manifestStore.save();
 	return updated;
 }

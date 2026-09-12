@@ -11,6 +11,7 @@ import { TRANSCRIPT_HEADING, TranscriptCue, parseTranscriptSection } from '../fe
 import { DESCRIPTION_HEADING, SHOW_NOTES_HEADING } from '../feeds/description-sync';
 import { readSection } from '../feeds/note-sections';
 import { httpUrl } from '../utils/urls';
+import { playbackEpisodeFromFrontmatter } from '../utils/enclosure-selection';
 import { CONTENT_KINDS } from './content-kind';
 import { formatCountry, formatDate, text } from './format';
 import {
@@ -75,15 +76,7 @@ export function syncNoteToPreview(plugin: DownlinkPlugin, file: TFile): void {
 			// read here for the same reason the cover is, and once for both.
 			const showFm = feed ? getChannelFrontmatter(plugin, feed) : undefined;
 			view.loadEpisode(
-				{
-					title: String(fm.title ?? file.basename),
-					guid: (fm.guid as string | undefined) ?? '',
-					enclosureUrl: fm['enclosure-url'] as string | undefined,
-					enclosureType: fm['enclosure-type'] as string | undefined,
-					imageUrl: fm['image-url'] as string | undefined,
-					alternateEnclosures: parseAlternateEnclosures(fm),
-					transcripts: [],
-				},
+				playbackEpisodeFromFrontmatter(fm, String(fm.title ?? file.basename)),
 				{
 					channelImageUrl: text(showFm?.['image-url']),
 					kind,
@@ -755,22 +748,4 @@ function getChannelFrontmatter(plugin: DownlinkPlugin, feed: DownlinkFeed): Reco
 
 function getChannelFrontmatterField(plugin: DownlinkPlugin, feed: DownlinkFeed, key: string): string | undefined {
 	return text(getChannelFrontmatter(plugin, feed)?.[key]);
-}
-
-/** Reads the index-aligned alternate-enclosure-type/-url Lists back into structured pairs
- *  (mirrors the flattening refresh-feed.ts does when writing them). */
-function parseAlternateEnclosures(fm: Record<string, unknown>): { type: string; sources: string[] }[] {
-	const types = fm['alternate-enclosure-type'];
-	const urls = fm['alternate-enclosure-url'];
-	if (!Array.isArray(types) || !Array.isArray(urls)) return [];
-
-	const result: { type: string; sources: string[] }[] = [];
-	for (let i = 0; i < types.length; i++) {
-		const type = types[i] as unknown;
-		const url = urls[i] as unknown;
-		if (typeof type === 'string' && typeof url === 'string' && type.length > 0 && url.length > 0) {
-			result.push({ type, sources: [url] });
-		}
-	}
-	return result;
 }

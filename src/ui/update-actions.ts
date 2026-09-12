@@ -15,6 +15,7 @@ import { collectChapterUpdates, pendingChapterUpdates } from '../feeds/chapter-s
 import { collectTranscriptUpdates, pendingTranscriptUpdates } from '../feeds/transcript-sync';
 import { collectXmlUpdates, pendingXmlUpdates } from '../feeds/xml-section';
 import { collectBaseUpdates, pendingBaseUpdates } from '../feeds/folder-note-base';
+import { collectEpisodeLinkUpdates, pendingEpisodeLinkUpdates } from '../feeds/episode-link-review';
 import { DownlinkUpdateKind, UpdateCollection } from '../feeds/pending-updates';
 
 export interface UpdateAction {
@@ -44,13 +45,19 @@ export interface UpdateAction {
 	/** Takes the entries that were actually written, so the description kind can name the section it
 	 *  just replaced the way its button did — "show notes" where episodes were in the set. */
 	done: (updated: number, entries: DownlinkManifestEntry[]) => string;
+	/** The button and index-row label, for a kind whose verb isn't "update" — "Link videos (7)".
+	 *  Absent means `Update <plural> (n)`. */
+	label?: (count: number) => string;
+	/** What the diff's right-hand column is headed, for a kind whose incoming text isn't a source's.
+	 *  Absent means "New from source". */
+	incomingLabel?: string;
 }
 
 function countable(noun: string, count: number): string {
 	return count === 1 ? noun : `${noun}s`;
 }
 
-/** The five kinds, in the order the dashboard draws their buttons and a refresh writes their sections. */
+/** The six kinds, in the order the dashboard draws their buttons and a refresh writes their sections. */
 export const UPDATE_ACTIONS: UpdateAction[] = [
 	{
 		kind: 'description',
@@ -107,6 +114,21 @@ export const UPDATE_ACTIONS: UpdateAction[] = [
 		nothing: 'Downlink: nothing to update — every Bases block is current.',
 		done: (updated) => `Downlink: updated Bases blocks on ${updated} ${countable('note', updated)}.`,
 	},
+	{
+		kind: 'links',
+		pending: pendingEpisodeLinkUpdates,
+		collect: collectEpisodeLinkUpdates,
+		status: (count) =>
+			`Downlink has worked out which episode ${count} ${countable('video', count)} ${count === 1 ? 'is' : 'are'}, ` +
+			'from evidence short of the publisher saying so. Nothing is written until you accept it, and a ' +
+			'declined suggestion is not offered again.',
+		noun: () => 'video links',
+		plural: () => 'video links',
+		nothing: 'Downlink: nothing to link — every suggestion has been settled.',
+		done: (updated) => `Downlink: linked ${updated} ${countable('video', updated)} to ${updated === 1 ? 'its episode' : 'their episodes'}.`,
+		label: (count) => `Link videos (${count})`,
+		incomingLabel: 'Suggested link',
+	},
 ];
 
 /** The action for a kind. Every kind has one, so a `find` that could miss would hide a kind added to the
@@ -119,7 +141,7 @@ export function updateAction(kind: DownlinkUpdateKind): UpdateAction {
 
 /** What the button and the index row say — "Update chapters (25)". */
 export function updateActionLabel(action: UpdateAction, entries: DownlinkManifestEntry[]): string {
-	return `Update ${action.plural(entries, entries.length)} (${entries.length})`;
+	return action.label?.(entries.length) ?? `Update ${action.plural(entries, entries.length)} (${entries.length})`;
 }
 
 /** One kind's outstanding work on one feed. */
