@@ -190,10 +190,11 @@ interface ApiPlaylistItem {
 		/** "enabled" once a creator has marked the playlist as a podcast, "disabled"/"unspecified"
 		 *  otherwise. Absent on any response where the status part wasn't returned. */
 		podcastStatus?: string;
-		// TODO(youtube-series): YouTube Studio lets YPP creators mark a playlist as a *series* with
+		// TODO(youtube-shows): YouTube Studio lets a creator add *show features* to a playlist —
 		// seasons and episodes, which is the same shape Downlink already models for podcast episodes
-		// (season-number / episode-number). No API field appears to expose it yet. If one shows up on
-		// this resource it costs no extra quota — `status` is already requested here. See ROADMAP.md.
+		// (season-number / episode-number). No API field exposes it yet: checked 2026-09-12, nothing on
+		// playlists, playlistItems or videos. If one shows up on this resource it costs no extra quota —
+		// `status` is already requested here. See ROADMAP.md.
 	};
 }
 

@@ -15,26 +15,70 @@ started. **Blocked on upstream** work can't begin no matter how much time it's g
 
 ## Blocked on upstream
 
-### YouTube series — seasons and episodes
+### YouTube Shows — seasons and episodes
 
-YouTube now lets creators in the YouTube Partner Program mark a playlist as a **series** in YouTube
-Studio, organized into **seasons** and **episodes**. That's exactly the structure Downlink already
-models for podcasts (`season-number`, `episode-number`, `episode-type` on episode notes), so a
-YouTube series should land in the same shape and be usable in the same Bases views — one column set
-across both mediums, which is the whole reason those keys are named generically.
+YouTube channels now carry a **Shows** tab beside Videos, Shorts and Playlists, and a show is
+organized into **seasons** and **episodes** — badged `S1:E12`, listed under "Season 1", "12
+episodes". That's exactly the structure Downlink already models for podcasts (`season-number`,
+`episode-number`, `episode-type` on episode notes), so a show should land in the same shape and be
+usable in the same Bases views — one column set across both mediums, which is the whole reason those
+keys are named generically.
 
-**Why not yet:** as far as we know these fields are not exposed by the YouTube Data API. The
-designation is settable in Studio but doesn't appear to come back on `playlists.list`, and there's
-no series resource to query.
+**What a Show is:** a playlist with show features added. In YouTube Studio a creator either picks
+Create → **New show**, or opens an existing playlist under Content → Playlists and chooses **Add
+show features** — the same gesture as **Add podcast features**, one menu item apart. Every video in
+the playlist becomes an episode of Season 1; a season number is then set **per video**; episode
+numbers are **assigned automatically by publish date** unless the source playlist is reordered by
+hand; and the show is **non-serial** (episodes in any order, listed newest first — the default) or
+**serial** (listed oldest first). Eligibility is editorial guidance in the help article — a
+consistent story or topic, a consistent look, high-quality video and sound — and Shows appear in no
+tier of YouTube's feature-access table; nothing published says the Partner Program is required. See
+[Create shows from your videos](https://support.google.com/youtube/answer/16590581). Verified
+against Morning Brew's *Out There with Macy Gilliam*, which resolves to
+`youtube.com/playlist?list=PLflRwNbXC3ZchTO_f6yF9lJXnudZjvM4d` — a plain `PL…` playlist id.
+
+**How it relates to podcasts:** it is the podcast checkbox's shape with more structure, and a
+*separate* designation. A podcast is still a playlist with `status.podcastStatus` set — its own
+Studio path ([Create a podcast in YouTube
+Studio](https://support.google.com/youtube/answer/12751636)) and its own feature tier — and the
+older "Set as official series for this playlist" flag (series playlists) is a third. Neither help
+article mentions the other, and whether one playlist can carry both isn't published; don't assume
+either way.
+
+**What Downlink already does with one:** ingests it. Because a show *is* a playlist,
+`playlists.list` returns it and `syncPlaylists` writes it as an ordinary `youtube-playlist` note —
+title, description, cover, `published`, `item-count` and the `videos` list — so the vault already
+holds the show as a container with its episodes linked. What it can't hold is the show designation,
+the season numbers, the episode numbers and the serial flag.
+
+**Why not yet:** the Data API exposes none of that. Checked 2026-09-12 against the `playlists`
+resource (only `status.podcastStatus`), `playlistItems` (`snippet.position`, nothing episodic),
+every part of `videos`, and `channels`; the revision history's newest entry was 2026-09-11, and no
+2025 or 2026 entry mentions shows, seasons, episodes or series. The private web API the site itself
+uses does know the concept (a `showRenderer`, the `/shows` tab), and reading it is refused for the
+reason the `timedtext` scrape is: it violates YouTube's ToS, breaks whenever the markup moves, and
+is a catalog-review risk.
 
 **What to check when revisiting:** the `status` and `contentDetails` parts of `playlists.list` —
-Downlink already requests `status` there for `podcastStatus` (see `fetchChannelPlaylists`), so
-series fields appearing on that resource would cost **no additional quota**, since quota is charged
-per call rather than per part. Also worth watching for a new part or a separate resource, and for
-whether season/episode numbers arrive on `playlistItems` rather than on the playlist itself.
+Downlink already requests `status` there for `podcastStatus` (see `fetchChannelPlaylists`), so show
+fields appearing on that resource would cost **no additional quota**, since quota is charged per
+call rather than per part. Also a new part or a separate `shows` resource, `playlistItems.snippet`
+gaining season or episode fields, and the revision history. And the one probe a docs check can't
+make: a live
+`playlists.list?id=PLflRwNbXC3ZchTO_f6yF9lJXnudZjvM4d&part=snippet,status,contentDetails` (1 unit),
+to see whether an undocumented field rides along.
 
-**Where it lands:** playlist notes gain the series designation alongside `is-podcast`; video notes
-in a series gain `season-number` / `episode-number`, matching podcast episodes exactly.
+**Where it lands:** the playlist note gains the show designation beside `is-podcast`, written by the
+same rule — set-or-delete, and no key at all when YouTube didn't say, as `parsePodcastStatus` does.
+Video notes in a show gain `season-number` / `episode-number`, matching podcast episodes exactly.
+`playlistItems.snippet.position` is free on the enumeration call `fetchPlaylistVideoIds` already
+makes and is the natural source of episode order — but **only once a show flag exists**: a position
+in an arbitrary playlist is not an episode number (the Playlist view entry below has the same gap
+from the other side). Subfolders then take the podcast branch in `createItemNote`, and
+`isStructureFolderName` already accepts `Season N`. One question to settle before filing a video by
+season: whether a video can be an episode of two shows. Series playlists forbade it; if Shows allow
+it, `Season N/` isn't well-defined for a video, and the designation stays on the playlist note
+alone.
 
 ### Subfolders for YouTube channels
 
@@ -55,10 +99,10 @@ means every channel folder now holds the channel's whole library, which is verba
 Episode subfolders section exists to solve: *"a thousand sibling notes in one folder, where every
 episode is a peer of every other and there is nothing to scroll past."* The honest resolution is to
 offer YouTube `Year / None` and hide Season the way the network picker is hidden for a channel, rather
-than to keep waiting on a series field that may never ship. `years` already works for a video
+than to keep waiting on a Shows field that may never ship. `years` already works for a video
 unchanged.
 
-**What unblocks it:** the YouTube series work above. Once a video in a series carries
+**What unblocks it:** the YouTube Shows work above. Once a video in a show carries
 `season-number`, the same vocabulary covers both mediums and the pickers stop needing a medium
 check at all.
 

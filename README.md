@@ -225,7 +225,7 @@ See [ROADMAP.md](./ROADMAP.md) for what's planned and what each item is waiting 
 
 Highlights:
 - **Podcasting** — `<podcast:podping>` live notifications, `<podcast:publisher>` networks (including subscribing to a whole network from one publisher feed)
-- **YouTube** — series with seasons and episodes, once the Data API exposes them
+- **YouTube** — Shows with seasons and episodes, once the Data API exposes them
 - **Views** — per-channel dashboards, a playlists view
 - **Playback** — optional local downloads; Preview playing a linked YouTube video as an episode's video track
 - **More feed types** — Twitch, Vimeo, PeerTube, Ghost, Substack, beehiiv, press releases, the Federal Register, academic journals

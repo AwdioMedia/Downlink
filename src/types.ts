@@ -494,7 +494,7 @@ export type DownlinkFeedSort = 'name-asc' | 'name-desc' | 'added-desc' | 'added-
  * orders that list; this shortens it.
  *
  * Podcasts only. A YouTube channel has the same problem, but `seasons` has no equivalent there until
- * the Data API exposes series — see ROADMAP.md. The labels these values carry live in
+ * the Data API exposes Shows — see ROADMAP.md. The labels these values carry live in
  * SUBFOLDER_STRUCTURE_OPTIONS (src/feeds/subfolders.ts), which is the one place they're spelled.
  */
 export type DownlinkSubfolderStructure = 'seasons' | 'years' | 'flat';
