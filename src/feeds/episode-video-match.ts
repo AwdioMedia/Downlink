@@ -10,8 +10,10 @@
 // The evidence, strongest first:
 //
 // - **4 — the publisher named the video.** The episode's `link`, `guid` or `alternate-enclosure-url`
-//   carries the video id — Content Piggies puts the YouTube URL in `<link>`. No window, no duration:
-//   the feed said so. A video id two or more episodes carry is a show page, not evidence.
+//   carries the video id — Content Piggies puts the YouTube URL in `<link>`. No window: the feed said
+//   so. But the duration check applies — Primary Technology's "CES 2026 Highlights" names the 12-minute
+//   LIVE special from the show floor in its `<link>`, a related video, and only the runtime says so.
+//   A video id two or more episodes carry is a show page, not evidence.
 // - **3 — the titles are equal**, inside the published window and the duration slack. Two episodes
 //   of one show with one title inside two weeks is the "Part 1" / "Part 2" case, which the tiebreak
 //   refuses rather than guesses.
@@ -356,14 +358,22 @@ function score(video: PreparedVideo, episode: PreparedEpisode, ctx: MatchContext
 	const facts = episode.candidate;
 	const named = !ctx.sharedVideoIds.has(videoId);
 
-	// The publisher named the video. No window, no duration — the feed said so.
-	if (named && facts.frontmatterVideoIds.has(videoId)) return { strength: 4, evidence: 'publisher-id' };
+	const live = video.candidate.liveEndedAt !== undefined;
+
+	// The publisher named the video. No window — the feed said so — but the runtimes still have to
+	// agree: a <link> at a video a quarter the episode's length names a related recording, not this one.
+	if (
+		named &&
+		facts.frontmatterVideoIds.has(videoId) &&
+		durationsAgree(video.candidate.durationSeconds, facts.durationSeconds, live)
+	) {
+		return { strength: 4, evidence: 'publisher-id' };
+	}
 
 	// Everything below is inferred: a short is never an episode, an episode another video already
 	// links to is spoken for, and the pair has to have been published together and run about as long.
 	if (video.candidate.isShort || ctx.linkedEpisodeIds.has(facts.id)) return undefined;
 	if (!withinWindow(video.candidate.publishedAt, facts.publishedAt)) return undefined;
-	const live = video.candidate.liveEndedAt !== undefined;
 	if (!durationsAgree(video.candidate.durationSeconds, facts.durationSeconds, live)) return undefined;
 
 	if (video.titleKey.length > 0 && video.titleKey === episode.titleKey) return { strength: 3, evidence: 'equal-title' };

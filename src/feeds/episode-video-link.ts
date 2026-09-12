@@ -21,7 +21,7 @@
 //
 // **A refresh writes only what can't be argued with; the rest is a suggestion.** The matcher ranks
 // its evidence (episode-video-match.ts), and a match at AUTO_LINK_STRENGTH or above — the publisher
-// naming the video, or an equal title — is written here. Anything inferred is recorded on the video's
+// naming the video at a runtime that agrees, or an equal title — is written here. Anything inferred is recorded on the video's
 // manifest entry as `episodeSuggestion` and offered by Downlink Review with its reason
 // (episode-link-review.ts), whose Accept comes back through `writeEpisodeLink` so the two writers land
 // byte-identical, and whose Decline stamps the entry keyless — the state a hand-removed link already
