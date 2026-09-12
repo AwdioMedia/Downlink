@@ -192,6 +192,15 @@ listener who wants the Spanish transcript of an English show. That's a setting, 
 someone to actually want it rather than for any technical reason — the selection rule already takes
 the language as a parameter.
 
+### YouTube captions: what's deferred
+
+Caption ingestion (see CLAUDE.md, "YouTube captions, and the account behind them") shipped with the user's own OAuth client and a bounded, never-re-polled pass. Each of these was considered and left out:
+
+- **A Downlink-hosted OAuth client**, so a user connects with one click and sees Downlink's own consent screen rather than creating a client of their own. The seam is built (`YouTubeTokenBroker`); what's missing is everything around it. Google's OAuth policy forbids committing client credentials to a public repository, so the secret would live in a Cloudflare Worker like the Podcast Index key — one that sees every user's refresh token on every hourly refresh, a heavier claim than forwarding a search term. The sensitive scope needs Google's app verification (brand verification, then sensitive-scope review: a verified domain, a privacy policy on it, a demo video of the consent flow, a written scope justification; typically days to a few weeks), and until then only test users added by email can connect, with tokens expiring every 7 days. And YouTube charges quota to the client's project, so every user's captions would draw on one 10,000-unit pool — 40 videos a day across everyone — until a quota extension is granted after a compliance audit, which reviews how the app stores YouTube data against Developer Policy III.E.4's 30-day cap. Downlink's permanent local archive is the question that audit would put on the table. Build it only with verification and a grant in hand.
+- **Creator edits and the auto-generated → creator upgrade.** A track corrected on YouTube, or a creator uploading a real track over the auto-generated one Downlink already ingested, is never noticed: re-checking costs 50 units a video and re-downloading 200, and a 500-video channel re-checked weekly would be 25,000 units a week. The shape it would take is the `transcript` review kind opened to YouTube feeds, with a per-feed "Re-check captions" button in the Reorganize/Relink mould that lists the auto-generated-only videos within the same budget and offers a found creator track as a diff. Needs a cheaper change signal first; `captions.list`'s `lastUpdated` is one, but reading it is the 50 units.
+- **Several accounts, brand channels, and per-device connections.** One connected account per vault today. A manager of several channels — each a brand account, so each its own sign-in — connects them one at a time, and the connection lives on the device that made it (the record syncs, the token doesn't). A list of accounts keyed by channel id, and a "connect on this device" step per machine, would remove both limits.
+- **`onBehalfOfContentOwner`** for CMS users acting for a content owner. Both caption endpoints accept it; nothing here sends it.
+
 ### Filtering shorts out of a channel's library
 
 `README.md` once advertised "choose to include shorts" and nothing implemented it. Half of it exists

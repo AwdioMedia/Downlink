@@ -20,6 +20,8 @@ import {
 	withSuggestions,
 } from '../feeds/podcast-playlist-link';
 import { needsLibraryWalk } from '../feeds/youtube-library';
+import { CAPTIONS_PER_REFRESH, CaptionsGate, captionStatusLine, captionsGate } from '../feeds/caption-sync';
+import { accountLabel } from '../feeds/youtube-oauth';
 import { promptPlaylistLinks, promptPodcastLinks } from './link-podcast-modal';
 import { UPDATE_KINDS, storedUpdateMode, updateModeChoices, updateModeFor } from '../feeds/update-mode';
 import { DownlinkFeed, DownlinkSubfolderStructure, DownlinkUpdateMode } from '../types';
@@ -29,6 +31,23 @@ import { DownlinkFeed, DownlinkSubfolderStructure, DownlinkUpdateMode } from '..
 // it following the default when the default later changes. There's no "Use default" row and no
 // sentinel value: a separate row for inherit duplicated the option it pointed at, and the difference
 // between the two was invisible in a dropdown. See `subfolderStructureChoices`.
+
+/** Why captions can't be switched on for a feed, in the words the warning line uses. */
+function captionsRefusal(gate: CaptionsGate): string {
+	if (gate.ok) return '';
+	switch (gate.reason) {
+		case 'client-missing':
+			return 'Enter an OAuth client ID and link its secret in Downlink’s settings, then connect the account that manages this channel.';
+		case 'no-account':
+			return 'Connect the YouTube account that manages this channel in Downlink’s settings.';
+		case 'secret-missing':
+			return `This device's keychain has no entry for ${gate.account ? accountLabel(gate.account) : 'the connected account'} — reconnect in Downlink's settings.`;
+		case 'other-channel':
+			return `Connected as ${gate.account ? accountLabel(gate.account) : 'another account'}, which doesn't manage this channel. YouTube serves a video's captions only to the account that manages it.`;
+		case 'off':
+			return '';
+	}
+}
 
 export class FeedSettingsModal extends Modal {
 	constructor(app: App, private readonly plugin: DownlinkPlugin, private readonly feedId: string) {
@@ -110,6 +129,7 @@ export class FeedSettingsModal extends Modal {
 		} else {
 			this.addPodcastLinkSetting(contentEl, feed);
 			this.addRereadLibrarySetting(contentEl, feed);
+			this.addCaptionsSetting(contentEl, feed);
 		}
 
 		this.addUpdateModeSettings(contentEl, feed);
@@ -288,6 +308,47 @@ export class FeedSettingsModal extends Modal {
 				text: 'This channel’s library hasn’t been read yet — the next refresh will read it.',
 			});
 		}
+	}
+
+	/**
+	 * Whether this channel's caption tracks are ingested as transcripts — see src/feeds/caption-sync.ts.
+	 *
+	 * Offered only where it can work: the connected account has to manage this channel, since YouTube
+	 * serves a video's captions to nobody else. Why it can't is said in a warning line rather than a
+	 * tooltip, for the reason the rows above give, and the status line under the description is read
+	 * off the manifest, so drawing it costs nothing.
+	 */
+	private addCaptionsSetting(contentEl: HTMLElement, feed: DownlinkFeed): void {
+		const gate = captionsGate(this.plugin, feed, { ignoreSwitch: true });
+
+		new Setting(contentEl)
+			.setName('Captions')
+			.setDesc(
+				createFragment((desc) => {
+					desc.appendText(
+						`Ingest each video's caption track as a transcript, newest first, ${CAPTIONS_PER_REFRESH} videos per ` +
+							'refresh — refresh again to continue. Costs 250 units of YouTube quota per video: 50 to list its ' +
+							'tracks and 200 to download one. A track the creator uploaded is preferred; auto-generated tracks ' +
+							'follow the vault-wide setting.',
+					);
+					desc.createEl('br');
+					desc.appendText(captionStatusLine(this.plugin, feed));
+					if (!gate.ok) {
+						desc.createEl('br');
+						desc.createSpan({ cls: 'downlink-setting-warning', text: captionsRefusal(gate) });
+					}
+				}),
+			)
+			.addToggle((toggle) =>
+				toggle
+					.setValue(feed.ingestCaptions === true)
+					.setDisabled(!gate.ok)
+					.onChange(async (value) => {
+						if (value) feed.ingestCaptions = true;
+						else delete feed.ingestCaptions;
+						await this.plugin.feedRegistry.update(feed);
+					}),
+			);
 	}
 
 	/**

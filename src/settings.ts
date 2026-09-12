@@ -1,5 +1,7 @@
-import { App, Notice, PluginSettingTab, SecretComponent, Setting } from 'obsidian';
+import { App, Notice, PluginSettingTab, SecretComponent, Setting, moment } from 'obsidian';
 import DownlinkPlugin from './main';
+import { accountLabel, disconnectYouTubeAccount, youtubeAccountState } from './feeds/youtube-oauth';
+import { connectYouTubeAccount } from './ui/youtube-connect-modal';
 import { REFRESH_INTERVAL_OPTIONS } from './feeds/refresh-scheduler';
 // The player owns the list, the way refresh-scheduler owns the refresh intervals: the same four values
 // fill this dropdown and the menu on the jump buttons themselves, so neither can drift from the other.
@@ -11,7 +13,7 @@ import { SUBFOLDER_STRUCTURE_OPTIONS } from './feeds/subfolders';
 // Same arrangement again: update-mode.ts owns the two modes and the descriptor list, so this tab and
 // the feed settings modal build their controls from one place and can't offer different things.
 import { UPDATE_KINDS, UPDATE_MODE_OPTIONS } from './feeds/update-mode';
-import { DownlinkFeedSort, DownlinkSubfolderStructure, DownlinkUpdateMode } from './types';
+import { DownlinkFeedSort, DownlinkSubfolderStructure, DownlinkUpdateMode, DownlinkYouTubeAccount } from './types';
 
 export interface DownlinkSettings {
 	preferStandardVideoOverHls: boolean;
@@ -104,6 +106,29 @@ export interface DownlinkSettings {
 	 */
 	youtubeDailyQuota: number;
 	/**
+	 * The OAuth 2.0 client ID Downlink connects to YouTube with, for caption ingestion — the user's own
+	 * Desktop-app client, created in the same Google Cloud project as their API key. Public by nature (it
+	 * is in every authorization URL), which is why it lives here and the client secret does not. See
+	 * src/feeds/youtube-oauth.ts for why the client is the user's rather than Downlink's.
+	 */
+	youtubeOAuthClientId: string;
+	/**
+	 * ID of the keychain secret holding that client's secret — a reference, never the secret, exactly as
+	 * `youtubeApiKeySecretId` is. Google requires it at the token endpoint for Desktop clients even with
+	 * PKCE, which is the only reason it is stored at all.
+	 */
+	youtubeOAuthClientSecretId: string;
+	/** The connected YouTube account, once there is one. See DownlinkYouTubeAccount. */
+	youtubeAccount?: DownlinkYouTubeAccount;
+	/**
+	 * Whether a video with no creator-provided caption track falls back to YouTube's auto-generated one.
+	 *
+	 * On by default, because that is the only track most channels have. Off is for a channel manager who
+	 * wants the transcript section to be something they wrote — and it spares the 50-unit listing for
+	 * every video whose `has-captions` is false, the API's word that no creator track exists.
+	 */
+	youtubeAutoCaptions: boolean;
+	/**
 	 * Whether a note's *modified* date is stamped with its item's publication date too.
 	 *
 	 * The fallback for platforms that can't set a creation date — Linux, in practice. Off by default,
@@ -190,6 +215,9 @@ export const DEFAULT_SETTINGS: DownlinkSettings = {
 	feedSort: 'name-asc',
 	youtubeApiKeySecretId: '',
 	youtubeDailyQuota: 10000,
+	youtubeOAuthClientId: '',
+	youtubeOAuthClientSecretId: '',
+	youtubeAutoCaptions: true,
 	setModifiedDateFromPublished: false,
 	embedSourceXml: true,
 	embedTranscripts: true,
@@ -276,70 +304,21 @@ export class DownlinkSettingTab extends PluginSettingTab {
 
 		new Setting(containerEl).setName('YouTube').setHeading();
 
-		const linkedSecretId = this.plugin.settings.youtubeApiKeySecretId;
-		const hasSecrets = (this.app.secretStorage?.listSecrets() ?? []).length > 0;
-
-		const apiKeySetting = new Setting(containerEl).setName('Data API key').setDesc(
-			createFragment((desc) => {
-				desc.appendText(
-					'Required to add or refresh YouTube channels. Downlink uses it to read channel ' +
-						'metadata (avatar, handle, description, subscriber and video counts) that ' +
-						"YouTube's public RSS feed doesn't carry. Create a key in the Google Cloud " +
-						'console with the YouTube Data API v3 enabled, then store it under ' +
-						'Settings → Keychain and link it here.',
-				);
-				if (!hasSecrets) {
-					desc.createEl('br');
-					desc.createSpan({
-						cls: 'downlink-setting-warning',
-						text: 'No API keys found in your keychain. Add your key under Settings → Keychain, then return here to link it.',
-					});
-				} else if (linkedSecretId) {
-					// Named explicitly because the control only shows the masked value — without this
-					// there's no way to tell which keychain entry a vault is pointed at, which matters
-					// as soon as a user keeps more than one key (personal vs. work project).
-					desc.createEl('br');
-					desc.appendText('Linked to keychain secret ');
-					desc.createEl('code', { text: linkedSecretId });
-					desc.appendText('.');
-				}
-			}),
-		);
-
-		if (!hasSecrets) {
-			// Deliberately not a SecretComponent. Its button jumps straight to Obsidian's "Add
-			// secret" dialog when the keychain is empty, which drops the user into a create form
-			// they didn't ask for; linking is meant to be a choice among keys they already hold.
-			// Send them to the keychain instead, where creating a secret is the obvious action.
-			apiKeySetting.addButton((button) =>
-				button.setButtonText('Open keychain').onClick(() => this.openKeychainSettings()),
-			);
-		} else {
-			// Obsidian's own keychain control: it renders the masked value with a reveal toggle, an
-			// unlink button, and a picker over the vault's existing secrets. Attached via
-			// addComponent since Setting has no addSecret() builder.
-			apiKeySetting.addComponent((el) => {
-				const secret = new SecretComponent(this.app, el)
-					.setValue(linkedSecretId)
-					// The declared callback type is (value: string), but the component passes null
-					// when the user unlinks via the X — hence the wider parameter type here.
-					.onChange((secretId: string | null) => {
-						this.plugin.settings.youtubeApiKeySecretId = secretId ?? '';
-						// Re-render so the description above tracks the change; the component itself
-						// has already repainted its own masked value by this point.
-						void this.plugin.saveSettings().then(() => this.display());
-					});
-
-				// Obsidian labels the button "Link..." — the ellipsis is its convention for "opens a
-				// dialog", but the button is relabelled by touching its DOM because SecretComponent
-				// exposes no way to set it. Matched on the trailing ellipsis rather than the whole
-				// label, so the "Change" state (no ellipsis) and other locales pass through untouched.
-				const buttonEl = el.querySelector('button');
-				if (buttonEl?.textContent) buttonEl.textContent = buttonEl.textContent.replace(/(\.\.\.|…)$/, '');
-
-				return secret;
-			});
-		}
+		this.addKeychainLinkSetting(containerEl, {
+			name: 'Data API key',
+			desc:
+				'Required to add or refresh YouTube channels. Downlink uses it to read channel ' +
+				'metadata (avatar, handle, description, subscriber and video counts) that ' +
+				"YouTube's public RSS feed doesn't carry. Create a key in the Google Cloud " +
+				'console with the YouTube Data API v3 enabled, then store it under ' +
+				'Settings → Keychain and link it here.',
+			emptyWarning:
+				'No API keys found in your keychain. Add your key under Settings → Keychain, then return here to link it.',
+			secretId: this.plugin.settings.youtubeApiKeySecretId,
+			apply: (secretId) => {
+				this.plugin.settings.youtubeApiKeySecretId = secretId;
+			},
+		});
 
 		new Setting(containerEl)
 			.setName('Daily quota')
@@ -362,6 +341,8 @@ export class DownlinkSettingTab extends PluginSettingTab {
 						await this.plugin.saveSettings();
 					}),
 			);
+
+		this.addYouTubeAccountSettings(containerEl);
 
 		new Setting(containerEl).setName('Advanced').setHeading();
 
@@ -579,6 +560,204 @@ export class DownlinkSettingTab extends PluginSettingTab {
 					this.plugin.refreshPreviewSkipIntervals();
 				});
 			});
+	}
+
+	/**
+	 * A row that links one keychain secret — the API key's row, and the OAuth client secret's, built
+	 * from one place so the two can't drift. Three SecretComponent facts it depends on, verified
+	 * against obsidian-1.13.6.asar: its value is the secret's **ID**, not the secret; `onChange` passes
+	 * **null** when the user unlinks via the X, despite being declared `(value: string)`; and its button
+	 * opens Obsidian's "Add secret" create dialog when the keychain is empty, which is why an empty
+	 * keychain gets an "Open keychain" button instead — linking is a choice among secrets the user
+	 * already holds, never a create form they didn't ask for.
+	 */
+	private addKeychainLinkSetting(
+		containerEl: HTMLElement,
+		options: { name: string; desc: string; secretId: string; emptyWarning: string; apply: (secretId: string) => void },
+	): void {
+		const hasSecrets = (this.app.secretStorage?.listSecrets() ?? []).length > 0;
+
+		const setting = new Setting(containerEl).setName(options.name).setDesc(
+			createFragment((desc) => {
+				desc.appendText(options.desc);
+				if (!hasSecrets) {
+					desc.createEl('br');
+					desc.createSpan({ cls: 'downlink-setting-warning', text: options.emptyWarning });
+				} else if (options.secretId) {
+					// Named explicitly because the control only shows the masked value — without this
+					// there's no way to tell which keychain entry a vault is pointed at, which matters
+					// as soon as a user keeps more than one key (personal vs. work project).
+					desc.createEl('br');
+					desc.appendText('Linked to keychain secret ');
+					desc.createEl('code', { text: options.secretId });
+					desc.appendText('.');
+				}
+			}),
+		);
+
+		if (!hasSecrets) {
+			setting.addButton((button) => button.setButtonText('Open keychain').onClick(() => this.openKeychainSettings()));
+			return;
+		}
+
+		// Obsidian's own keychain control: it renders the masked value with a reveal toggle, an unlink
+		// button, and a picker over the vault's existing secrets. Attached via addComponent since
+		// Setting has no addSecret() builder.
+		setting.addComponent((el) => {
+			const secret = new SecretComponent(this.app, el)
+				.setValue(options.secretId)
+				.onChange((secretId: string | null) => {
+					options.apply(secretId ?? '');
+					// Re-render so the description above tracks the change; the component itself has
+					// already repainted its own masked value by this point.
+					void this.plugin.saveSettings().then(() => this.display());
+				});
+
+			// Obsidian labels the button "Link..." — the ellipsis is its convention for "opens a dialog",
+			// but the button is relabelled by touching its DOM because SecretComponent exposes no way to
+			// set it. Matched on the trailing ellipsis rather than the whole label, so the "Change" state
+			// (no ellipsis) and other locales pass through untouched.
+			const buttonEl = el.querySelector('button');
+			if (buttonEl?.textContent) buttonEl.textContent = buttonEl.textContent.replace(/(\.\.\.|…)$/, '');
+
+			return secret;
+		});
+	}
+
+	/**
+	 * The account behind caption ingestion — see src/feeds/youtube-oauth.ts for why it is the user's own
+	 * OAuth client rather than Downlink's, and CLAUDE.md for the rest.
+	 *
+	 * Two rows for the client and one for the connection, then the one caption choice that is vault-wide.
+	 * The client id is a plain text field because it is public — it is in every sign-in URL — where the
+	 * secret goes through the keychain exactly as the API key does. The connection row reads
+	 * `youtubeAccountState` and says what to do in each state in a warning line rather than a tooltip: a
+	 * disabled button fires no hover in Chromium.
+	 */
+	private addYouTubeAccountSettings(containerEl: HTMLElement): void {
+		new Setting(containerEl)
+			.setName('OAuth client ID')
+			.setDesc(
+				createFragment((desc) => {
+					desc.appendText(
+						'Lets Downlink read the caption tracks of channels you manage, as transcripts. In the same Google ' +
+							'Cloud project as your API key, create an OAuth client of type “Desktop app”, paste its client ID ' +
+							'here, and store its client secret under Settings → Keychain. Step by step: ',
+					);
+					desc.createEl('a', { text: 'docs.downlink.io', href: 'https://docs.downlink.io' });
+					desc.appendText('.');
+				}),
+			)
+			.addText((text) =>
+				text
+					.setPlaceholder('….apps.googleusercontent.com')
+					.setValue(this.plugin.settings.youtubeOAuthClientId)
+					.onChange(async (value) => {
+						this.plugin.settings.youtubeOAuthClientId = value.trim();
+						await this.plugin.saveSettings();
+					}),
+			);
+
+		this.addKeychainLinkSetting(containerEl, {
+			name: 'OAuth client secret',
+			desc:
+				'The client secret Google shows beside that client ID. Google requires it even with PKCE; it stays in ' +
+				'your keychain and is read only at the moment of use.',
+			emptyWarning:
+				'No secrets found in your keychain. Add the client secret under Settings → Keychain, then return here to link it.',
+			secretId: this.plugin.settings.youtubeOAuthClientSecretId,
+			apply: (secretId) => {
+				this.plugin.settings.youtubeOAuthClientSecretId = secretId;
+			},
+		});
+
+		const state = youtubeAccountState(this.plugin);
+		const connect = async (): Promise<void> => {
+			await connectYouTubeAccount(this.plugin);
+			this.display();
+		};
+		const disconnect = async (): Promise<void> => {
+			await disconnectYouTubeAccount(this.plugin);
+			new Notice('Downlink: YouTube account disconnected.');
+			this.display();
+		};
+
+		const account = new Setting(containerEl).setName('YouTube account').setDesc(
+			createFragment((desc) => {
+				desc.appendText(
+					'The Google account that manages your channel. Downlink only ever reads captions with it, though ' +
+						"Google's consent screen describes the permission more broadly. While your consent screen is in " +
+						'“Testing”, Google expires the connection every 7 days; publishing it stops that, and needs no ' +
+						'verification for your own use.',
+				);
+				switch (state.state) {
+					case 'client-missing':
+						desc.createEl('br');
+						desc.createSpan({
+							cls: 'downlink-setting-warning',
+							text: 'Enter an OAuth client ID and link its secret above to connect.',
+						});
+						break;
+					case 'none':
+						break;
+					case 'connected':
+						desc.createEl('br');
+						desc.appendText(
+							`Connected as ${accountLabel(state.account)} (${state.account.title}) since ` +
+								`${moment(state.account.connectedAt).format('LL')}.`,
+						);
+						break;
+					case 'expired':
+						desc.createEl('br');
+						desc.createSpan({
+							cls: 'downlink-setting-warning',
+							text:
+								`Google no longer accepts the connection to ${accountLabel(state.account)} — it was revoked, or it ` +
+								'expired. Reconnect to carry on ingesting captions.',
+						});
+						break;
+					case 'secret-missing':
+						desc.createEl('br');
+						desc.createSpan({
+							cls: 'downlink-setting-warning',
+							text:
+								`This device's keychain has no entry for ${accountLabel(state.account)} — connections are per ` +
+								'device. Reconnect here to ingest captions on this device.',
+						});
+						break;
+				}
+			}),
+		);
+
+		if (state.state === 'client-missing' || state.state === 'none') {
+			account.addButton((button) =>
+				button
+					.setButtonText('Connect')
+					.setCta()
+					.setDisabled(state.state === 'client-missing')
+					.onClick(() => void connect()),
+			);
+		} else {
+			if (state.state !== 'connected') {
+				account.addButton((button) => button.setButtonText('Reconnect').setCta().onClick(() => void connect()));
+			}
+			account.addButton((button) => button.setButtonText('Disconnect').setWarning().onClick(() => void disconnect()));
+		}
+
+		new Setting(containerEl)
+			.setName('Auto-generated captions')
+			.setDesc(
+				'When a video has no caption track uploaded by its creator, ingest YouTube’s auto-generated one ' +
+					'instead. Turned off, such videos are skipped — and videos YouTube flags as having no captions ' +
+					'aren’t even listed, which saves 50 units each. Captions are ingested only for channels that ' +
+					'have it switched on in their own settings.',
+			)
+			.addToggle((toggle) =>
+				toggle.setValue(this.plugin.settings.youtubeAutoCaptions).onChange(async (value) => {
+					this.plugin.settings.youtubeAutoCaptions = value;
+					await this.plugin.saveSettings();
+				}),
+			);
 	}
 
 	/**

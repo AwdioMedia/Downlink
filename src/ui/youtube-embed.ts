@@ -11,10 +11,24 @@ export function renderYouTubeEmbed(stageEl: HTMLElement, videoId: string): HTMLI
 	return stageEl.createEl('iframe', {
 		cls: 'downlink-preview-youtube-embed',
 		attr: {
-			src: `https://www.youtube.com/embed/${videoId}`,
+			src: youtubeEmbedUrl(videoId),
 			allow: 'accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share',
 			allowfullscreen: 'true',
 			frameborder: '0',
 		},
 	});
+}
+
+/**
+ * The embed's URL, with the two *documented* embed parameters Preview uses. `start` is how a
+ * transcript paragraph seeks a YouTube video: the iframe is reloaded at that second, which is the
+ * same thing a timestamp link on youtube.com does, and asks nothing of the iframe API the panel
+ * refuses to drive. Whole seconds, because that's what the parameter takes.
+ */
+export function youtubeEmbedUrl(videoId: string, options: { start?: number; autoplay?: boolean } = {}): string {
+	const params = new URLSearchParams();
+	if (options.start !== undefined && options.start > 0) params.set('start', String(Math.floor(options.start)));
+	if (options.autoplay) params.set('autoplay', '1');
+	const query = params.toString();
+	return `https://www.youtube.com/embed/${videoId}${query ? `?${query}` : ''}`;
 }

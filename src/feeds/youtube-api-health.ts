@@ -4,9 +4,11 @@
 // activity event that ages out after fifty — so this is the one place either is recorded.
 //
 // The tally is exact rather than an estimate. Every YouTube request Downlink makes goes through a
-// single function (listPage in youtube-api.ts), and every endpoint it uses — channels, videos,
-// playlists, playlistItems, videoCategories — costs one unit per call whatever parts are asked for.
-// So counting calls is counting units.
+// single function (apiRequest in youtube-api.ts), which is told what each call costs: one unit per
+// call for the ingestion endpoints — channels, videos, playlists, playlistItems, videoCategories —
+// whatever parts are asked for, and the three priced exceptions state their own cost at the call:
+// search.list (100), captions.list (50), captions.download (200). Only calls that succeeded are
+// counted, which is the one way this can read low: Google bills a refused request too.
 //
 // NEVER record a request URL here: it carries the API key, and data.json is unencrypted and syncs
 // with the vault. Only the API's own error.message is kept, which is the same rule youtube-api.ts
@@ -24,8 +26,12 @@ import { debounce } from 'obsidian';
  * reading `fetchChapters` already gives a 4xx — an answer, not an outage — and it's why this kind
  * never reaches the health record: a tile reading "Failing" because a channel hasn't published
  * anything tells the user the opposite of the truth.
+ *
+ * `auth` is the account's counterpart to `key`: YouTube no longer accepts the OAuth bearer token
+ * Downlink sent — expired, revoked, or never granted the scope — and the fix is reconnecting in
+ * settings, which is why the dashboard tile makes it a click target. See src/feeds/youtube-oauth.ts.
  */
-export type YouTubeApiErrorKind = 'quota' | 'key' | 'access' | 'network' | 'notFound' | 'unknown';
+export type YouTubeApiErrorKind = 'quota' | 'key' | 'access' | 'auth' | 'network' | 'notFound' | 'unknown';
 
 export interface YouTubeApiFailure {
 	at: string;

@@ -33,6 +33,8 @@ Downlink transforms RSS feeds (podcasts, YouTube, blogs, etc.) into a local know
   where your episodes already point at the videos
 - a video in a linked podcast playlist links to the episode it is, so the pair shares one edge in the graph
   and one row in Bases
+- the caption tracks of channels you manage, ingested as transcripts — connected through your own Google
+  Cloud OAuth client, so your quota and your credentials stay yours
 
 # Open Podcasting
 Downlink is built for the open podcast ecosystem: an RSS URL is all it ever needs, no account is
@@ -95,6 +97,7 @@ Create a local repository of content metadata.
 ## 2.2 YouTube Channel Managers
 - Easily search your channel outside of YouTube and YouTube Studio
 - Build easily searchable local KMS of your already published content
+- Ingest your videos' caption tracks as searchable transcripts
 
 ## 2.3 Individuals
 - Take notes on podcasts, YouTube videos, and more.
@@ -175,6 +178,11 @@ Every folder note Downlink writes — a network's, a show's, a channel's, its `P
 > A YouTube Data API v3 key is required to add or refresh any YouTube channel. YouTube's public RSS feed carries almost nothing — a title, a channel URL, and the 15 most recent videos — with no avatar, handle, description, country, or subscriber/video/view counts. Downlink reads all of that from the Data API, keeps using the RSS feed as the cheap signal for when new videos appear, and reads the channel's whole uploads list, so your vault holds the back catalogue rather than just the last fortnight. That happens when you add the channel, and again only if Downlink notices that the RSS feed has moved on past what your vault has — a channel that published more than about fifteen videos while your vault was closed, which the 15-entry feed can no longer account for. It costs about 90 units of a 10,000-unit daily quota for a 2,000-video channel; every refresh afterwards costs 2 — and once a week a refresh re-reads the channel's older descriptions at 1 unit per 50 videos, so an edit to a video the RSS feed no longer carries still shows up in Downlink Review.
 > Your key is stored in Obsidian's own encrypted keychain (**Settings → Keychain**), not by Downlink. Downlink's settings pane only links to it, so the key never lands in a plugin config file or syncs with your vault.
 > Refer to https://docs.downlink.io for setup help.
+
+**Can Downlink ingest my channel's captions?**
+> Yes, for channels you manage. YouTube serves a video's caption tracks only to the account that manages it, and only over OAuth, so this needs a sign-in rather than a key. Downlink connects through **your own** OAuth client: in the Google Cloud project that already holds your API key, create an OAuth client of type "Desktop app", paste its client ID into **Settings → Downlink → YouTube**, store its client secret under **Settings → Keychain** and link it, then press **Connect** and sign in as the account (or brand account) that owns the channel. The step-by-step is at https://docs.downlink.io. Your client, your quota, your credentials: the refresh token Google issues lives in your keychain on that device, and Downlink runs no server in the middle.
+> Then switch **Captions** on in the channel's own settings. Each refresh ingests the caption tracks of up to 20 videos, newest first, into a `# Transcript` section on the video's note — a track the creator uploaded first, YouTube's auto-generated one as a fallback you can turn off — and picks up where it left off next time. It costs 250 units of your daily quota per video (50 to list a video's tracks, 200 to download one), which is why it's bounded; a 300-video channel takes about fifteen refreshes.
+> Two things to know. While your Google consent screen is in "Testing", Google expires the connection every 7 days and Downlink asks you to reconnect; publishing the consent screen stops that and needs no verification for your own use. And a caption is downloaded once and never re-checked, so a track you edit on YouTube afterwards stays as it was ingested — the note is the record.
 
 **Do I need a Podcast Index API key?**
 > No. You used to, and now you don't.

@@ -38,6 +38,7 @@ import { FEED_ICONS } from './file-explorer';
 import { openPluginSettings } from './plugin-settings';
 import { downlinkDiskUsage } from './downlink-disk-usage';
 import { formatBytes } from './format';
+import { accountLabel } from '../feeds/youtube-oauth';
 import { DownlinkFeed, DownlinkFeedSort, DownlinkFeedType } from '../types';
 import logoDataUrl from '../../media/logo.png';
 
@@ -54,6 +55,7 @@ const YOUTUBE_ERROR_STATUS: Record<YouTubeApiErrorKind, string> = {
 	quota: 'Quota exhausted',
 	key: 'Key rejected',
 	access: 'Access refused',
+	auth: 'Reconnect account',
 	network: 'Unreachable',
 	// Never actually reported: listPage keeps a notFound off the health record, because a playlist
 	// that doesn't exist says nothing about whether the API is working. Here because the map is
@@ -342,9 +344,10 @@ export class DownlinkDashboardView extends ItemView {
 	 *
 	 * Two facts in one tile because neither is worth a tile alone: a spend with no status doesn't say
 	 * whether the calls behind it succeeded, and a status with no spend doesn't say how close the next
-	 * refresh is to being refused. The numerator is exact — every request Downlink makes costs one
-	 * unit, tallied in youtube-api-health.ts — and the denominator is the `youtubeDailyQuota` setting,
-	 * since the API never reports a project's real limit.
+	 * refresh is to being refused. The numerator is exact — every call states its own cost to
+	 * youtube-api-health.ts: one unit on the ingestion path, 100 for a search, 50 and 200 for the two
+	 * caption calls — and the denominator is the `youtubeDailyQuota` setting, since the API never
+	 * reports a project's real limit.
 	 *
 	 * Drawn only once there's something for it to be about: a vault with no YouTube feeds and no
 	 * linked key gets three tiles rather than a fourth reporting on a service it doesn't use. Same
@@ -365,12 +368,17 @@ export class DownlinkDashboardView extends ItemView {
 		const quota = this.plugin.settings.youtubeDailyQuota;
 		// "units", spelled out, because a bare "14 / 10,000" says how much of something has gone
 		// without ever saying of what. They're Google's own accounting: every call Downlink makes on
-		// the ingestion path costs 1 and a search costs 100, against a daily grant.
+		// the ingestion path costs 1, a search 100, listing a video's captions 50 and downloading one
+		// 200, against a daily grant.
 		const spend = `${unitsUsed.toLocaleString()} / ${quota.toLocaleString()} units`;
 
 		// An error only stands until something works: a call that got through clears it, so a stored
 		// failure older than the last success is one that has already been answered.
 		const failing = lastError && (!lastSuccessAt || lastError.at > lastSuccessAt) ? lastError : undefined;
+		// The connected account's refresh token was refused — see youtube-oauth.ts. A settings flag rather
+		// than an API failure, so it outlives the next successful key call, which would clear `failing`.
+		const account = this.plugin.settings.youtubeAccount;
+		const reconnect = account?.needsReconnect === true ? account : undefined;
 
 		let value = spend;
 		// The status line reports the *service*, so it's only drawn where a call has actually been made
@@ -401,7 +409,13 @@ export class DownlinkDashboardView extends ItemView {
 			// The API's own message, which is where the actionable detail is. Never a URL — it would
 			// carry the key; see src/feeds/youtube-api.ts.
 			fix = failing.message;
-			if (failing.kind === 'key' || failing.kind === 'access') fix += '\nClick to open Downlink settings.';
+			if (failing.kind === 'key' || failing.kind === 'access' || failing.kind === 'auth') {
+				fix += '\nClick to open Downlink settings.';
+			}
+		} else if (reconnect) {
+			status = YOUTUBE_ERROR_STATUS.auth;
+			tone = 'warning';
+			fix = `Google no longer accepts Downlink's connection to ${accountLabel(reconnect)}. Click to reconnect in Downlink settings.`;
 		}
 
 		const { tile } = this.renderStatTile(container, 'YouTube API', value);
@@ -417,7 +431,14 @@ export class DownlinkDashboardView extends ItemView {
 
 		// Clickable only where settings are the answer. A quota that's run out or a network that's
 		// down isn't fixed in there, and a tile that opens settings for those teaches the wrong thing.
-		if (!secretId || secretMissing || failing?.kind === 'key' || failing?.kind === 'access') {
+		if (
+			!secretId ||
+			secretMissing ||
+			failing?.kind === 'key' ||
+			failing?.kind === 'access' ||
+			failing?.kind === 'auth' ||
+			reconnect !== undefined
+		) {
 			tile.addClass('downlink-stat-tile-actionable');
 			tile.setAttr('role', 'button');
 			tile.tabIndex = 0;

@@ -72,6 +72,7 @@ import {
 } from './youtube-library';
 import { syncShorts } from './youtube-shorts';
 import { descriptionSweepDue, sweepYouTubeDescriptions } from './youtube-description-sweep';
+import { CaptionSyncSummary, captionsSentence, syncYouTubeCaptions } from './caption-sync';
 import { baseSection, ensureBaseCssClass, seedBaseSection, syncBaseSection } from './folder-note-base';
 import { syncEpisodeLinks } from './episode-video-link';
 import { ProgressNotice } from '../ui/progress-notice';
@@ -215,6 +216,7 @@ export async function refreshFeed(
 		 * src/feeds/youtube-description-sweep.ts for why that slot and no other.
 		 */
 		let descriptionSweep: (() => Promise<void>) | undefined;
+		let captionSync: (() => Promise<CaptionSyncSummary | undefined>) | undefined;
 		/** What the YouTube branch's uploads-playlist walk did, if anything. Podcast feeds never walk. */
 		let library: LibraryWalkResult = { videos: [], walked: false, complete: false, firstWalk: false };
 		/**
@@ -320,6 +322,12 @@ export async function refreshFeed(
 				const seen = new Set(items.map((item) => (item as YouTubeVideo).videoId));
 				descriptionSweep = () => sweepYouTubeDescriptions(plugin, feed, apiKey, entryBySourceId, seen, progress);
 			}
+			// Captions, for a channel that has asked for them — see caption-sync.ts. Deferred past the item
+			// loop like the sweep, so the newest videos it is about to create are candidates.
+			if (feed.ingestCaptions === true) {
+				const videos = items as YouTubeVideo[];
+				captionSync = () => syncYouTubeCaptions(plugin, feed, { items: videos, progress });
+			}
 		}
 
 		// Every item gets its frontmatter re-synced on every refresh (a corrected <link>, an
@@ -367,6 +375,19 @@ export async function refreshFeed(
 				await descriptionSweep();
 			} catch (error) {
 				console.error('[Downlink] Failed to check the back catalogue for description changes:', error);
+			}
+		}
+
+		// Captions append a section and never replace one, so nothing here slices at a cache offset; it
+		// still runs before syncShorts, which renames the very notes it would be writing into. Its own
+		// catch, so a refused quota or an expired connection can't report a refresh that ingested every
+		// video as failed — the summary carries the reason into the Notice instead.
+		let captions: CaptionSyncSummary | undefined;
+		if (captionSync) {
+			try {
+				captions = await captionSync();
+			} catch (error) {
+				console.error('[Downlink] Failed to ingest captions:', error);
 			}
 		}
 
@@ -437,6 +458,14 @@ export async function refreshFeed(
 						: `Caught up past the feed's window — added ${newItemCount} new item${newItemCount === 1 ? '' : 's'}`,
 			});
 		}
+		if (captions && captions.ingested > 0) {
+			await plugin.activityLog.record({
+				feedId: feed.feedId,
+				feedTitle: feed.title,
+				type: 'captions-added',
+				message: `Added transcripts from YouTube captions to ${captions.ingested} video${captions.ingested === 1 ? '' : 's'}`,
+			});
+		}
 
 		// The window had moved past videos the vault hadn't got, so the library was read again rather than
 		// those videos being lost — which has to be said, because a hundred notes arriving on a channel
@@ -456,7 +485,7 @@ export async function refreshFeed(
 				? ` YouTube's feed server answered HTTP ${source.outage.status}, so the channel was read through the Data API instead.`
 				: '';
 		new Notice(
-			`Downlink: "${feed.title}" refreshed — added ${newItemCount} new item(s).${caughtUp}${incomplete}${viaApi}`,
+			`Downlink: "${feed.title}" refreshed — added ${newItemCount} new item(s).${caughtUp}${incomplete}${viaApi}${captionsSentence(captions)}`,
 		);
 	} catch (error) {
 		feed.lastRefreshError = error instanceof Error ? error.message : String(error);

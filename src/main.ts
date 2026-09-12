@@ -11,13 +11,22 @@ import { registerChannelNoteTabIcons } from './ui/channel-note-tab-icon';
 import { registerFolderNoteTitles } from './ui/folder-note-title';
 import { registerActiveNoteSync, syncNoteToPreview } from './ui/active-note-sync';
 import { promptStopMonitoring, registerChannelNoteDeleteGuard } from './ui/channel-note-delete-guard';
-import { DownlinkActivityLogData, DownlinkFeedRegistryData, DownlinkManifest, PodcastEpisode } from './types';
+import {
+	DownlinkActivityLogData,
+	DownlinkFeed,
+	DownlinkFeedRegistryData,
+	DownlinkManifest,
+	PodcastEpisode,
+} from './types';
 import { DEFAULT_SETTINGS, DownlinkSettings, DownlinkSettingTab } from './settings';
 import { DownlinkManifestStore } from './manifest';
 import { DownlinkFeedRegistry } from './feeds/feed-registry';
 import { DownlinkActivityLog } from './feeds/activity-log';
 import { DownlinkYouTubeApiHealth, YouTubeApiHealthData } from './feeds/youtube-api-health';
 import { setYouTubeApiReporter } from './feeds/youtube-api';
+import { clearYouTubeAccessToken } from './feeds/youtube-oauth';
+import { probeVideoCaptions } from './feeds/youtube-captions';
+import { resetIngestedCaptions } from './feeds/caption-sync';
 import { DownlinkPodcastIndexHealth } from './feeds/podcast-index-health';
 import { setPodcastIndexReporter } from './feeds/podcast-index';
 import { setDownlinkVersion } from './feeds/user-agent';
@@ -272,6 +281,35 @@ export default class DownlinkPlugin extends Plugin {
 			name: '[Dev] Load test episode (Audio + video)',
 			callback: () => this.loadTestEpisode(TEST_EPISODE_BOTH),
 		});
+		// Every caption track the active video has, and whether each downloads — the check the caption
+		// pass's rules were written against, run on the user's own channel. Console only; see
+		// probeVideoCaptions for the cost.
+		this.addCommand({
+			id: 'dev-probe-captions',
+			name: '[Dev] Probe captions for the active video note',
+			checkCallback: (checking) => {
+				const file = this.app.workspace.getActiveFile();
+				const entry = file ? this.manifestStore.getByPath(file.path) : undefined;
+				if (entry?.contentType !== 'youtube-video') return false;
+				if (!checking) void this.probeCaptions(entry.sourceId);
+				return true;
+			},
+		});
+		// Takes back every caption section the pass wrote for a channel and forgets what it recorded, so
+		// the next refresh ingests them again under whatever rule changed — see resetIngestedCaptions.
+		// Aimed by the active note: any of the channel's notes will do.
+		this.addCommand({
+			id: 'dev-reset-captions',
+			name: '[Dev] Reset ingested captions for the active channel',
+			checkCallback: (checking) => {
+				const file = this.app.workspace.getActiveFile();
+				const entry = file ? this.manifestStore.getByPath(file.path) : undefined;
+				const feed = entry ? this.feedRegistry.getByFeedUrl(entry.feedUrl) : undefined;
+				if (feed?.type !== 'youtube') return false;
+				if (!checking) void this.resetCaptions(feed);
+				return true;
+			},
+		});
 
 		this.addCommand({
 			id: 'repair-manifest',
@@ -324,6 +362,8 @@ export default class DownlinkPlugin extends Plugin {
 		setYouTubeApiReporter(undefined);
 		// Nothing to flush for this one: the record is in memory and goes with the plugin.
 		setPodcastIndexReporter(undefined);
+		// The access token closes over nothing, but a reload shouldn't inherit one either.
+		clearYouTubeAccessToken();
 	}
 
 	async loadPluginData(): Promise<DownlinkData> {
@@ -368,6 +408,34 @@ export default class DownlinkPlugin extends Plugin {
 
 	async saveSettings(): Promise<void> {
 		await this.savePluginData();
+	}
+
+	private async probeCaptions(videoId: string): Promise<void> {
+		new Notice(`Downlink: probing captions for ${videoId}…`);
+		try {
+			const lines = await probeVideoCaptions(this, videoId);
+			// debug rather than log: the plugin guidelines allow only warn, error and debug, and this is a
+			// probe rather than a warning. It shows under the console's "Verbose" level.
+			console.debug(`[Downlink] Caption probe for ${videoId}\n${lines.join('\n')}`);
+			new Notice(`Downlink: ${lines[0] ?? 'no answer'} — details in the developer console (Verbose level).`, 8000);
+		} catch (error) {
+			console.error('[Downlink] Caption probe failed:', error);
+			new Notice(`Downlink: caption probe failed — ${error instanceof Error ? error.message : String(error)}`, 10000);
+		}
+	}
+
+	private async resetCaptions(feed: DownlinkFeed): Promise<void> {
+		try {
+			const { sectionsRemoved, entriesReset } = await resetIngestedCaptions(this, feed);
+			new Notice(
+				`Downlink: reset captions for "${feed.title}" — removed ${sectionsRemoved} transcript section(s) and forgot ` +
+					`${entriesReset} video(s). The next refresh ingests them again.`,
+				10000,
+			);
+		} catch (error) {
+			console.error('[Downlink] Caption reset failed:', error);
+			new Notice(`Downlink: caption reset failed — ${error instanceof Error ? error.message : String(error)}`, 10000);
+		}
 	}
 
 	/** The manifest ids no repair may drop: each feed's own channel note, which the feed holds by id. */

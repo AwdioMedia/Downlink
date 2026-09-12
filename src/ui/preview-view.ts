@@ -36,7 +36,7 @@ import {
 	showInternalLinkMenu,
 } from './link-clicks';
 import { MediaPlayer, PlayheadPhase } from './media-player';
-import { renderYouTubeEmbed } from './youtube-embed';
+import { renderYouTubeEmbed, youtubeEmbedUrl } from './youtube-embed';
 import { TranscriptCue } from '../feeds/transcripts';
 
 export const PREVIEW_VIEW_TYPE = 'downlink-preview';
@@ -422,6 +422,17 @@ export class PreviewView extends ItemView {
 	 *  focus listener is the only one today. Cleared by resetView(), so nothing accumulates across
 	 *  loads the way a registerDomEvent() (which lives until the view unloads) would. */
 	private disposeMedia?: () => void;
+	/**
+	 * How the current load seeks, and whether it can report where it is.
+	 *
+	 * An episode's MediaPlayer does both. A YouTube embed can do the first — the iframe is reloaded at a
+	 * `start=` second, YouTube's own documented embed parameter — and never the second, since the panel
+	 * refuses to drive the iframe API (see loadYouTubeVideo). The chapter and transcript rows go through
+	 * these rather than the player directly, so a paragraph in a video note seeks the way a paragraph
+	 * in an episode note does, and the transcript pane can say up front that it won't follow.
+	 */
+	private seek?: (seconds: number) => void;
+	private playheadKnown = false;
 
 	constructor(leaf: WorkspaceLeaf, private plugin: DownlinkPlugin) {
 		super(leaf);
@@ -567,6 +578,11 @@ export class PreviewView extends ItemView {
 		}
 
 		this.resetView();
+
+		// Lazily, through the field: the player is rebuilt on a track switch or an HLS fallback, and a
+		// closure over the instance made here would seek the one that was torn down.
+		this.seek = (seconds) => this.mediaPlayer?.seekTo(seconds);
+		this.playheadKnown = true;
 
 		this.mediaPlayer = new MediaPlayer(this.mediaHostEl, {
 			onFallback: (reason) => new Notice(`Downlink: ${reason}`),
@@ -1178,7 +1194,7 @@ export class PreviewView extends ItemView {
 		rowEl.createSpan({ cls: 'downlink-preview-chapter-time', text: start });
 
 		const jump = (): void => {
-			this.mediaPlayer?.seekTo(chapter.startSeconds);
+			this.seek?.(chapter.startSeconds);
 			// Moved from the click rather than left to the `seeked` event it usually causes: an element
 			// that hasn't loaded yet takes the position as its default playback start and reports
 			// nothing until it does, which would leave the row the user just selected unlit.
@@ -1252,6 +1268,14 @@ export class PreviewView extends ItemView {
 				cls: 'downlink-preview-transcript-untimed',
 				text: 'This transcript has no timecodes, so it doesn’t follow playback.',
 			});
+		} else if (!this.playheadKnown) {
+			// A YouTube video: the rows can seek (the embed reloads at the paragraph) but nothing reports
+			// where the player is, so the highlight stays on the paragraph last chosen. Said in words for
+			// the reason the untimed line is — a tab that quietly doesn't follow reads as broken.
+			paneEl.createDiv({
+				cls: 'downlink-preview-transcript-untimed',
+				text: 'This transcript can’t follow YouTube’s player, but selecting a paragraph plays the video from there.',
+			});
 		}
 
 		const listEl = paneEl.createDiv({ cls: 'downlink-preview-transcript' });
@@ -1260,7 +1284,8 @@ export class PreviewView extends ItemView {
 		listEl.style.setProperty('--downlink-transcript-time-width', `${cueTimecodeWidth(cues)}ch`);
 		this.transcriptEls = cues.map((cue) => this.renderTranscriptLine(listEl, cue));
 
-		if (timed) this.renderFollowPill(paneEl);
+		// No pill without a playhead to jump to.
+		if (timed && this.playheadKnown) this.renderFollowPill(paneEl);
 
 		// The section lands well after playback may have started — it waits on a disk read, and the
 		// panel may have been opened onto an episode already running. Seeding from the player's own
@@ -1302,7 +1327,7 @@ export class PreviewView extends ItemView {
 		if (cue.startSeconds === undefined) return rowEl;
 
 		const jump = (): void => {
-			this.mediaPlayer?.seekTo(cue.startSeconds ?? 0);
+			this.seek?.(cue.startSeconds ?? 0);
 			// Clicking a paragraph is unambiguous "take me here", so it resumes following as well as
 			// seeking — otherwise a reader who had scrolled away would jump the audio and then watch the
 			// highlight walk off the bottom of a list that stopped keeping up.
@@ -1364,6 +1389,8 @@ export class PreviewView extends ItemView {
 			kind?: PreviewKind;
 			rows?: PreviewMetaRow[];
 			notes?: PreviewNotes;
+			/** The note's own `# Transcript` section, where a caption track has been ingested. */
+			transcript?: Promise<TranscriptCue[]>;
 		},
 	): void {
 		this.resetView();
@@ -1375,6 +1402,15 @@ export class PreviewView extends ItemView {
 		const stageEl = this.mediaHostEl.createDiv({ cls: 'downlink-preview-stage' });
 
 		const embedEl = renderYouTubeEmbed(stageEl, video.videoId);
+
+		// Seeking is a reload of the embed at the paragraph's second — YouTube's documented `start`
+		// parameter, not the iframe API — and starting playback that way is the panel's own doing, so it
+		// takes the lock the way pressing play in the transport does. Nothing reports the playhead back,
+		// which is why playheadKnown stays false and the transcript pane says so.
+		this.seek = (seconds) => {
+			embedEl.src = youtubeEmbedUrl(video.videoId, { start: seconds, autoplay: true });
+			this.setLocked(true);
+		};
 
 		// An episode locks the panel when it starts playing (see loadEpisode). A cross-origin iframe
 		// publishes no play state, so this locks on the click that reaches into it instead: focus
@@ -1408,7 +1444,7 @@ export class PreviewView extends ItemView {
 		this.renderTitle(video.title, options?.kind);
 		for (const row of options?.rows ?? []) this.renderMetaRow(this.metaEl, row);
 
-		this.renderSectionsWhenReady(options?.notes);
+		this.renderSectionsWhenReady(options?.notes, undefined, options?.transcript);
 	}
 
 	/** Non-playable info card: a podcast show, a YouTube channel, its playlists hub, or one playlist. */
@@ -1937,6 +1973,8 @@ export class PreviewView extends ItemView {
 
 		this.disposeMedia?.();
 		this.disposeMedia = undefined;
+		this.seek = undefined;
+		this.playheadKnown = false;
 
 		if (this.showNotesComponent) {
 			// removeChild unloads it, tearing down anything the rendered markdown registered.

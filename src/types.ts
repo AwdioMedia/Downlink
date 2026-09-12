@@ -429,6 +429,28 @@ export interface DownlinkManifestEntry {
 	 * doesn't need asking after every refresh cycle. Absent means "never polled", which always polls.
 	 */
 	transcriptCheckedAt?: string;
+	// Caption tracking — YouTube videos only. The `# Transcript` section a caption track becomes is hashed
+	// with the two transcript hashes above, claimed equal, because captions are never re-downloaded (200
+	// units a check — see src/feeds/caption-sync.ts). These record which track it came from and when the
+	// video was last asked.
+	/** The caption track the section was built from, as YouTube identifies it. */
+	captionTrackId?: string;
+	/** `standard` for a creator-provided track, `ASR` for YouTube's auto-generated one. */
+	captionTrackKind?: 'standard' | 'ASR';
+	/** BCP-47, as the track declares it. */
+	captionLanguage?: string;
+	/**
+	 * When captions.list last answered for this video, ISO — stamped only on a settled outcome (a track
+	 * ingested, no usable track, a refused download), never on a call that failed on quota or the
+	 * network, so those are simply tried again. Drives the re-check cadence for a video with no track yet.
+	 */
+	captionsCheckedAt?: string;
+	/**
+	 * When captions.download was refused (403) for this video's track, ISO. Takes the video out of the
+	 * re-check cadence: a refusal is a fact about the track's permissions, not about processing that
+	 * might finish tomorrow, and re-asking daily would spend 250 units to be refused again.
+	 */
+	captionRefusedAt?: string;
 	/**
 	 * When Downlink last settled this video note's `episode` link, ISO — wrote one, or the user declined
 	 * the one Downlink Review suggested. See src/feeds/episode-video-link.ts.
@@ -689,15 +711,57 @@ export interface DownlinkFeed {
 	 * moves. Cleared by the refresh that rebuilt them. YouTube feeds only.
 	 */
 	rebuildPlaylistMembership?: true;
+	/**
+	 * Whether this channel's videos get their caption tracks ingested as `# Transcript` sections — see
+	 * src/feeds/caption-sync.ts. YouTube feeds only, and absent means off.
+	 *
+	 * Deliberately no vault default to inherit, unlike every other per-feed switch: captions can only be
+	 * downloaded for a channel the connected account manages, so a vault-wide "on" would be a promise most
+	 * feeds couldn't keep. The feed settings modal offers the switch only where that gate passes.
+	 */
+	ingestCaptions?: boolean;
 }
 
 /** Keyed by feedId. */
 export type DownlinkFeedRegistryData = Record<string, DownlinkFeed>;
 
+/**
+ * The YouTube account Downlink is connected to for caption ingestion — see src/feeds/youtube-oauth.ts.
+ *
+ * Everything here is public bookkeeping. The refresh token itself lives in Obsidian's keychain under
+ * `secretId`, on the device that connected, and never reaches data.json. This record syncs with the
+ * vault and the token does not, which is why `youtubeAccountState` treats "record present, keychain entry
+ * absent on this device" as a state of its own rather than as an error.
+ */
+export interface DownlinkYouTubeAccount {
+	/** The channel the account manages — what a feed's own channel id is checked against. */
+	channelId: string;
+	title: string;
+	/** "@handle", when the channel has one. */
+	handle?: string;
+	/** Keychain id holding the refresh token (`downlink-youtube-<slug>`), stored rather than re-derived. */
+	secretId: string;
+	/** ISO. */
+	connectedAt: string;
+	/**
+	 * Set when a token refresh was refused with `invalid_grant` — the user revoked access, or Google
+	 * expired the token (it does so weekly while a consent screen is in Testing). Cleared by any
+	 * successful refresh or reconnect. A flag rather than a deletion so the settings tab can say
+	 * "expired" rather than "never connected".
+	 */
+	needsReconnect?: true;
+}
+
 // A bounded, append-only log of what Downlink has done recently, for the dashboard's
 // activity stream. Newest first.
 
-export type DownlinkActivityEventType = 'feed-added' | 'items-added' | 'refresh-error' | 'feed-removed';
+export type DownlinkActivityEventType =
+	| 'feed-added'
+	| 'items-added'
+	| 'refresh-error'
+	| 'feed-removed'
+	/** A refresh wrote caption tracks into video notes — see src/feeds/caption-sync.ts. */
+	| 'captions-added';
 
 export interface DownlinkActivityEvent {
 	id: string;

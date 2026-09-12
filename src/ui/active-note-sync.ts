@@ -124,6 +124,10 @@ export function syncNoteToPreview(plugin: DownlinkPlugin, file: TFile): void {
 						sourcePath: file.path,
 						label: 'Description',
 					},
+					// A caption track ingested into the note's own `# Transcript` section — see
+					// src/feeds/caption-sync.ts — read off the note exactly as an episode's is. An empty
+					// list for a video without one, which draws no tab.
+					transcript: readTranscript(plugin, file),
 				},
 			);
 			break;

@@ -8,7 +8,9 @@
 // Downlink stores only the secret's ID and resolves it at the point of use. It's interpolated
 // into request URLs here and must never appear in an error message, Notice, or console log:
 // every throw below reports only the API's own `error.message`/`error.reason`, never the URL
-// that produced it.
+// that produced it. The same rule covers the second credential this client can send — an OAuth
+// bearer token from the connected account (see youtube-oauth.ts), which travels in a header and
+// never in a URL, and which the captions endpoints require where a key won't do.
 
 import { App, requestUrl } from 'obsidian';
 import { downlinkUserAgent } from './user-agent';
@@ -55,8 +57,8 @@ const VIDEO_BATCH_SIZE = 50;
 const PAGE_LIMIT = 200;
 
 /**
- * What one `search.list` call costs — the single endpoint here that isn't 1 unit, and 100× the
- * price of every other call Downlink makes.
+ * What one `search.list` call costs — 100× the price of an ingestion call, and until captions
+ * arrived (CAPTIONS_LIST_UNITS, CAPTIONS_DOWNLOAD_UNITS) the only endpoint here that wasn't 1 unit.
  *
  * It buys the one thing no other endpoint offers: finding a channel by its *name*, which is what a
  * user has, rather than by an ID they'd have to go and look up. But against Google's default grant
@@ -70,10 +72,45 @@ const SEARCH_UNITS = 100;
  *  be, which is also why apple-podcasts.ts settled on the same number. */
 const SEARCH_RESULT_LIMIT = 25;
 
+/**
+ * What `captions.list` costs — 50 units to learn which caption tracks a video has. Only the connected
+ * account can ask (an API key is refused), so it's spent only by the caption pass in caption-sync.ts.
+ */
+export const CAPTIONS_LIST_UNITS = 50;
+
+/**
+ * What `captions.download` costs — 200 units, the dearest call Downlink makes. A video with one track
+ * is therefore 250 units all told, which is what bounds the caption pass to a handful of videos per
+ * refresh rather than a channel per refresh.
+ */
+export const CAPTIONS_DOWNLOAD_UNITS = 200;
+
 export class YouTubeApiError extends Error {
 	constructor(message: string, readonly kind: YouTubeApiErrorKind = 'unknown') {
 		super(message);
 	}
+}
+
+/**
+ * How a request is authenticated.
+ *
+ * `key` is the user's Data API key, which every ingestion call has always sent. `bearer` is an OAuth
+ * access token from the account connected in settings (see youtube-oauth.ts), which the captions
+ * endpoints require and which YouTube charges to the same project. A bearer request sends no key: the
+ * token already names the project, and the two never travel together.
+ */
+export type YouTubeAuth = { key: string } | { bearer: string };
+
+/**
+ * A failed call, classified. `reason` is Google's own `errors[0].reason`, which is what a caller that
+ * tolerates some failures keys on — never the status alone, since `quotaExceeded` is a 403 exactly as
+ * a video the account doesn't manage is.
+ */
+export interface YouTubeApiFailure {
+	status: number;
+	kind: YouTubeApiErrorKind;
+	reason?: string;
+	message: string;
 }
 
 /**
@@ -229,6 +266,28 @@ interface ApiUploadsItem {
 		 *  placeholder titled "Private video" — in the *caller's* locale, which is why the filter
 		 *  tests this rather than the title. */
 		privacyStatus?: string;
+	};
+}
+
+/** Shape of the subset of captions.list we read. */
+interface ApiCaptionItem {
+	id?: string;
+	snippet?: {
+		videoId?: string;
+		lastUpdated?: string;
+		/** "standard" (creator-provided), "ASR" (auto-generated) or "forced". */
+		trackKind?: string;
+		/** BCP-47. */
+		language?: string;
+		name?: string;
+		/** "primary", "commentary", "descriptive" or "unknown". */
+		audioTrackType?: string;
+		isCC?: boolean;
+		/** A draft is not publicly visible. */
+		isDraft?: boolean;
+		isAutoSynced?: boolean;
+		/** "serving", "syncing" or "failed". */
+		status?: string;
 	};
 }
 
@@ -813,11 +872,135 @@ export async function lookupChannelId(
 }
 
 function listChannels(
-	apiKey: string,
+	auth: YouTubeAuth | string,
 	parts: string[],
 	selector: Record<string, string>,
 ): Promise<ApiChannelItem[]> {
-	return listResource<ApiChannelItem>(apiKey, 'channels', parts, selector);
+	return listResource<ApiChannelItem>(auth, 'channels', parts, selector);
+}
+
+/**
+ * The channel the connected account manages — what a feed's own channel id is checked against before
+ * any caption is asked for. One unit, charged to the account's project like every bearer call.
+ */
+export async function fetchMyYouTubeChannel(auth: {
+	bearer: string;
+}): Promise<{ channelId: string; title: string; handle?: string } | undefined> {
+	const [item] = await listChannels(auth, ['snippet'], { mine: 'true' });
+	if (!item?.id) return undefined;
+	return { channelId: item.id, title: item.snippet?.title ?? item.id, handle: item.snippet?.customUrl };
+}
+
+/** One caption track as YouTube lists it. The API's own strings are kept for `trackKind` and `status`
+ *  rather than narrowed to unions, so a value YouTube adds later isn't misread as one of the known ones. */
+export interface YouTubeCaptionTrack {
+	id: string;
+	videoId: string;
+	/** BCP-47, as the track declares it. */
+	language: string;
+	name: string;
+	/** "standard" (creator-provided), "ASR" (auto-generated) or "forced". */
+	trackKind: string;
+	audioTrackType?: string;
+	isCC: boolean;
+	isDraft: boolean;
+	isAutoSynced: boolean;
+	/** "serving", "syncing" or "failed"; absent when the API didn't say. */
+	status?: string;
+	lastUpdated?: string;
+}
+
+/**
+ * What captions.list answered. `forbidden` is an answer, not an outage: the connected account can't
+ * read this video's tracks, which is what YouTube says about a video the account doesn't manage.
+ */
+export type CaptionListing =
+	| { status: 'listed'; tracks: YouTubeCaptionTrack[] }
+	| { status: 'forbidden' }
+	| { status: 'notFound' };
+
+/**
+ * The caption tracks a video has — CAPTIONS_LIST_UNITS, bearer only.
+ *
+ * A 403 `forbidden` and a 404 are returned rather than thrown and never reach the health tile, for the
+ * reason a missing derived playlist doesn't: they are facts about the video, not about the API. A
+ * quota, network or auth failure still throws, as every other call's does.
+ */
+export async function listCaptionTracks(auth: { bearer: string }, videoId: string): Promise<CaptionListing> {
+	const answer = await apiRequest(auth, {
+		path: 'captions',
+		params: { part: 'snippet', videoId },
+		units: CAPTIONS_LIST_UNITS,
+		tolerate: (failure) => failure.reason === 'forbidden' || failure.kind === 'notFound' || failure.status === 404,
+	});
+	if (!answer.ok) {
+		return answer.failure.kind === 'notFound' || answer.failure.status === 404
+			? { status: 'notFound' }
+			: { status: 'forbidden' };
+	}
+
+	const items = answer.body?.items;
+	const tracks: YouTubeCaptionTrack[] = [];
+	for (const item of (Array.isArray(items) ? items : []) as ApiCaptionItem[]) {
+		const { snippet } = item;
+		if (!item.id || !snippet?.videoId) continue;
+		tracks.push({
+			id: item.id,
+			videoId: snippet.videoId,
+			language: snippet.language ?? '',
+			name: snippet.name ?? '',
+			trackKind: snippet.trackKind ?? 'standard',
+			audioTrackType: snippet.audioTrackType,
+			isCC: snippet.isCC === true,
+			isDraft: snippet.isDraft === true,
+			isAutoSynced: snippet.isAutoSynced === true,
+			status: snippet.status,
+			lastUpdated: snippet.lastUpdated,
+		});
+	}
+	return { status: 'listed', tracks };
+}
+
+/**
+ * What captions.download answered. Three refusals are answers rather than outages: a track the account
+ * may not download (YouTube refuses auto-generated tracks for some channels — see caption-sync.ts), a
+ * track that no longer exists, and a track YouTube couldn't render in the format asked for.
+ */
+export type CaptionDownload =
+	| { status: 'downloaded'; text: string }
+	| { status: 'forbidden' }
+	| { status: 'notFound' }
+	| { status: 'couldNotConvert' };
+
+/**
+ * One caption track's contents — CAPTIONS_DOWNLOAD_UNITS, bearer only.
+ *
+ * Not a list call: the body is the caption file itself (`application/octet-stream`, which for the two
+ * text formats asked for here is plain UTF-8), so this reads `text` rather than `items`. The same
+ * tolerated refusals as listCaptionTracks, plus `couldNotConvert`, which the caller answers by asking
+ * for the other format once.
+ */
+export async function downloadCaptionTrack(
+	auth: { bearer: string },
+	trackId: string,
+	format: 'vtt' | 'srt',
+): Promise<CaptionDownload> {
+	const answer = await apiRequest(auth, {
+		path: `captions/${encodeURIComponent(trackId)}`,
+		params: { tfmt: format },
+		units: CAPTIONS_DOWNLOAD_UNITS,
+		tolerate: (failure) =>
+			failure.reason === 'forbidden' ||
+			failure.reason === 'couldNotConvert' ||
+			failure.kind === 'notFound' ||
+			failure.status === 404,
+	});
+	if (answer.ok) return { status: 'downloaded', text: answer.text };
+
+	const { reason, kind, status } = answer.failure;
+	if (reason === 'couldNotConvert') return { status: 'couldNotConvert' };
+	if (kind === 'notFound' || status === 404) return { status: 'notFound' };
+	return { status: 'forbidden' };
 }
 
 /**
@@ -848,7 +1031,7 @@ export type PageWalkEnd = 'end' | 'limit' | 'missing' | 'error';
  * the list that's already there standing. It is on only where a partial answer is additive.
  */
 async function listAllPages<T>(
-	apiKey: string,
+	auth: YouTubeAuth | string,
 	resource: string,
 	parts: string[],
 	selector: Record<string, string>,
@@ -866,7 +1049,7 @@ async function listAllPages<T>(
 		let items: T[];
 		let nextPageToken: string | undefined;
 		try {
-			({ items, nextPageToken } = await listPage<T>(apiKey, resource, parts, params));
+			({ items, nextPageToken } = await listPage<T>(auth, resource, parts, params));
 		} catch (error) {
 			if (!options.tolerateFailure) throw error;
 			// A playlist that doesn't exist is an answer rather than a failure, and only on the first
@@ -887,29 +1070,83 @@ async function listAllPages<T>(
 }
 
 async function listResource<T>(
-	apiKey: string,
+	auth: YouTubeAuth | string,
 	resource: string,
 	parts: string[],
 	selector: Record<string, string>,
 	units?: number,
 ): Promise<T[]> {
-	return (await listPage<T>(apiKey, resource, parts, selector, units)).items;
+	return (await listPage<T>(auth, resource, parts, selector, units)).items;
 }
 
 /**
  * `units` is what this call costs the daily quota, and it defaults to 1 because that's what every
- * ingestion endpoint charges whatever parts are asked for. Only `search.list` differs, at 100 — see
- * SEARCH_UNITS. Passing the cost in rather than deriving it from `resource` keeps this the one place
- * that reports, and keeps a new endpoint's price something its caller has to state out loud.
+ * ingestion endpoint charges whatever parts are asked for. `search.list` differs at 100 (SEARCH_UNITS),
+ * and the two captions endpoints at 50 and 200 — those go through apiRequest directly, since one of
+ * them isn't a list at all. Passing the cost in rather than deriving it from `resource` keeps
+ * apiRequest the one place that reports, which is what keeps the tally exact, and keeps a new
+ * endpoint's price something its caller has to state out loud.
  */
 async function listPage<T>(
-	apiKey: string,
+	auth: YouTubeAuth | string,
 	resource: string,
 	parts: string[],
 	selector: Record<string, string>,
 	units = 1,
 ): Promise<{ items: T[]; nextPageToken?: string }> {
-	const params = new URLSearchParams({ part: parts.join(','), ...selector, key: apiKey });
+	const answer = await apiRequest(toAuth(auth), {
+		path: resource,
+		params: { part: parts.join(','), ...selector },
+		units,
+	});
+	// apiRequest hands back a failure only where the request tolerated one, and a list never does.
+	if (!answer.ok) throw new YouTubeApiError(answer.failure.message, answer.failure.kind);
+
+	const items = answer.body?.items;
+	const nextPageToken = answer.body?.nextPageToken;
+	return {
+		items: Array.isArray(items) ? (items as T[]) : [],
+		nextPageToken: typeof nextPageToken === 'string' ? nextPageToken : undefined,
+	};
+}
+
+/** A bare string is the API key — the form every ingestion caller has always passed. */
+function toAuth(auth: YouTubeAuth | string): YouTubeAuth {
+	return typeof auth === 'string' ? { key: auth } : auth;
+}
+
+interface ApiRequest {
+	/** Under API_BASE: a resource ("captions") or a resource and an id ("captions/<id>"). */
+	path: string;
+	params: Record<string, string>;
+	/** What the call costs, stated by every caller. */
+	units: number;
+	/**
+	 * Failures that are answers rather than outages — returned instead of thrown, and never reported to
+	 * the health tile. Keyed on the classified failure (its `reason`, its kind) and never on a bare
+	 * status. Quota, network and auth failures are never tolerable whatever this says: each of those is
+	 * a fact about the service or the connection, not about the thing asked for.
+	 */
+	tolerate?: (failure: YouTubeApiFailure) => boolean;
+}
+
+type ApiAnswer =
+	| { ok: true; status: number; text: string; body: Record<string, unknown> | undefined }
+	| { ok: false; failure: YouTubeApiFailure };
+
+const NEVER_TOLERATED: ReadonlySet<YouTubeApiErrorKind> = new Set(['quota', 'network', 'auth']);
+
+/**
+ * The one function every YouTube request goes through: it attaches the credential, reports what the
+ * call cost, and classifies what went wrong. Everything above it is a reading of the answer.
+ */
+async function apiRequest(auth: YouTubeAuth, request: ApiRequest): Promise<ApiAnswer> {
+	const params = new URLSearchParams(request.params);
+	// The key rides in the URL as it always has; the bearer never does — a header is not in any
+	// request log, and it is not the URL an error message might quote.
+	if ('key' in auth) params.set('key', auth.key);
+	const headers: Record<string, string> = { 'User-Agent': downlinkUserAgent() };
+	if ('bearer' in auth) headers.Authorization = `Bearer ${auth.bearer}`;
 
 	let response;
 	try {
@@ -917,9 +1154,9 @@ async function listPage<T>(
 		// reason (bad key, quota exhausted, API not enabled) in the error body, which requestUrl's
 		// default throwing behavior discards.
 		response = await requestUrl({
-			url: `${API_BASE}/${resource}?${params.toString()}`,
+			url: `${API_BASE}/${request.path}?${params.toString()}`,
 			throw: false,
-			headers: { 'User-Agent': downlinkUserAgent() },
+			headers,
 		});
 	} catch (error) {
 		const message = `Couldn't reach the YouTube Data API: ${
@@ -932,23 +1169,18 @@ async function listPage<T>(
 	const body = parseJson(response.text);
 
 	if (response.status < 200 || response.status >= 300) {
-		const { kind, message } = describeApiError(response.status, body);
+		const failure = describeApiError(response.status, body, auth);
+		if (request.tolerate?.(failure) && !NEVER_TOLERATED.has(failure.kind)) return { ok: false, failure };
 		// A notFound is deliberately not reported: it says the resource asked for doesn't exist, which
 		// is a fact about that resource and not about the API. Reporting it would light the tile up
 		// with "Failing" every time a channel turns out to have no Shorts — and, because a success
 		// clears the record, it would flicker rather than persist, which is worse than either state.
-		if (kind !== 'notFound') reporter?.error(kind, message);
-		throw new YouTubeApiError(message, kind);
+		if (failure.kind !== 'notFound') reporter?.error(failure.kind, failure.message);
+		throw new YouTubeApiError(failure.message, failure.kind);
 	}
 
-	reporter?.call(units);
-
-	const items = body?.items;
-	const nextPageToken = body?.nextPageToken;
-	return {
-		items: Array.isArray(items) ? (items as T[]) : [],
-		nextPageToken: typeof nextPageToken === 'string' ? nextPageToken : undefined,
-	};
+	reporter?.call(request.units);
+	return { ok: true, status: response.status, text: response.text, body };
 }
 
 /**
@@ -962,42 +1194,67 @@ async function listPage<T>(
 function describeApiError(
 	status: number,
 	body: Record<string, unknown> | undefined,
-): { kind: YouTubeApiErrorKind; message: string } {
+	auth: YouTubeAuth,
+): YouTubeApiFailure {
 	const error = body?.error as { message?: string; errors?: { reason?: string }[] } | undefined;
 	const reason = error?.errors?.[0]?.reason;
 	const detail = error?.message ?? `HTTP ${status}`;
+	const bearer = 'bearer' in auth;
+	const failure = (kind: YouTubeApiErrorKind, message: string): YouTubeApiFailure => ({
+		status,
+		kind,
+		reason,
+		message,
+	});
+
+	// The connection, not the thing asked for: an expired or revoked token (401), or one that was never
+	// granted the scope. Tested before the reason switch because a 401 can arrive with no reason at all.
+	if (status === 401 || reason === 'authError' || reason === 'unauthorized' || reason === 'insufficientPermissions') {
+		return failure(
+			'auth',
+			`YouTube no longer accepts Downlink's connection to your account (${detail}). Reconnect it in ` +
+				`Settings → Downlink → YouTube.`,
+		);
+	}
 
 	switch (reason) {
 		case 'quotaExceeded':
 		case 'rateLimitExceeded':
-			return {
-				kind: 'quota',
-				message: `YouTube API quota exhausted for today (${detail}). Feeds will pick up again after the quota resets.`,
-			};
+			return failure(
+				'quota',
+				`YouTube API quota exhausted for today (${detail}). Feeds will pick up again after the quota resets.`,
+			);
 		case 'keyInvalid':
 		case 'badRequest':
-			return {
-				kind: 'key',
-				message: `YouTube rejected the API key (${detail}). Check the key in Settings → Downlink → YouTube.`,
-			};
+			// Under a bearer there is no key to check, and "check the key" about a token would send the
+			// user to the wrong setting.
+			return bearer
+				? failure('unknown', `YouTube API request failed: ${detail}`)
+				: failure('key', `YouTube rejected the API key (${detail}). Check the key in Settings → Downlink → YouTube.`);
 		case 'accessNotConfigured':
 		case 'forbidden':
-			return {
-				kind: 'access',
-				message:
-					`YouTube refused the request (${detail}). Make sure the YouTube Data API v3 is enabled ` +
-					`for this key's Google Cloud project and that the key has no referrer/IP restrictions.`,
-			};
+			return bearer
+				? failure(
+						'access',
+						`YouTube refused this request for the connected account (${detail}). Captions can only be ` +
+							`read for videos that account manages.`,
+					)
+				: failure(
+						'access',
+						`YouTube refused the request (${detail}). Make sure the YouTube Data API v3 is enabled ` +
+							`for this key's Google Cloud project and that the key has no referrer/IP restrictions.`,
+					);
 		case 'playlistNotFound':
 		case 'channelNotFound':
 		case 'videoNotFound':
+		case 'captionNotFound':
 			// An answer, not a failure — the resource genuinely isn't there. Kept distinct because two
 			// of Downlink's callers ask about playlists whose ids are *derived* ("UUSH…", "UULF…") or
 			// implied ("UU…" for a channel with no uploads), where "there is no such playlist" is
 			// exactly the fact being asked for. See YouTubeApiErrorKind and listAllPages' 'missing'.
-			return { kind: 'notFound', message: `YouTube has no such resource: ${detail}` };
+			return failure('notFound', `YouTube has no such resource: ${detail}`);
 		default:
-			return { kind: 'unknown', message: `YouTube API request failed: ${detail}` };
+			return failure('unknown', `YouTube API request failed: ${detail}`);
 	}
 }
 

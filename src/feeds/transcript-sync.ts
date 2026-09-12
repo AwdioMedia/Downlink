@@ -50,9 +50,9 @@ export function embedsTranscripts(feed: DownlinkFeed, defaultEmbedTranscripts: b
 	return feed.embedTranscripts ?? defaultEmbedTranscripts;
 }
 
-/** The hash of a transcript with nothing in it — see isUntracked. Computed once; hashTranscript of an
+/** The hash of a transcript with nothing in it — see isTranscriptUntracked. Computed once; hashTranscript of an
  *  empty list is a constant. */
-const EMPTY_TRANSCRIPT_HASH = hashTranscript([]);
+export const EMPTY_TRANSCRIPT_HASH = hashTranscript([]);
 
 /**
  * Whether this note has never actually been given a transcript section.
@@ -67,7 +67,7 @@ const EMPTY_TRANSCRIPT_HASH = hashTranscript([]);
  * A section the user *deleted* is not either of these — that leaves a real hash behind — so it stays
  * deleted, which is the rule this must not break.
  */
-function isUntracked(entry: DownlinkManifestEntry): boolean {
+export function isTranscriptUntracked(entry: DownlinkManifestEntry): boolean {
 	return entry.transcriptHash === undefined || entry.transcriptHash === EMPTY_TRANSCRIPT_HASH;
 }
 
@@ -98,7 +98,7 @@ const RECHECK_AFTER_DAYS = 7;
  * tracked hash, so the cadence never applies to it.
  */
 function pollDue(entry: DownlinkManifestEntry, transcript: PodcastTranscript, publishedAt: string | undefined): boolean {
-	if (isUntracked(entry)) return true;
+	if (isTranscriptUntracked(entry)) return true;
 	if (entry.transcriptUrl !== transcript.url) return true;
 
 	const checkedAt = Date.parse(entry.transcriptCheckedAt ?? '');
@@ -158,7 +158,7 @@ export async function syncTranscript(
 	// anything is done about it.
 	entry.sourceTranscriptHash = incoming;
 
-	if (isUntracked(entry)) {
+	if (isTranscriptUntracked(entry)) {
 		// Nothing to write, or a section the note already carries — the second case is the same
 		// judgement trackDescriptionDrift makes on first sighting: nothing can be inferred about edits
 		// from before now, so the note is assumed to match and only later changes are reported.
@@ -169,7 +169,7 @@ export async function syncTranscript(
 
 		// Deferred rather than dropped, exactly as the replace below is: the insert reads heading
 		// offsets from a metadata cache another write in this pass would have invalidated. The hashes
-		// stay divergent and isUntracked stays true, so the next refresh writes it.
+		// stay divergent and isTranscriptUntracked stays true, so the next refresh writes it.
 		if (!canWriteBody) return false;
 
 		await insertSectionBefore(plugin, file, TRANSCRIPT_HEADING, transcriptBody(cues), XML_HEADING);
@@ -260,7 +260,7 @@ export function seedTranscriptHashes(
  *
  * **Untracked entries are excluded, and that's what keeps a deferred backfill out of the count.** An
  * entry whose section hasn't been written yet has a divergence, but it isn't a question for the user
- * — it's work the next refresh does on its own. See isUntracked.
+ * — it's work the next refresh does on its own. See isTranscriptUntracked.
  */
 export function pendingTranscriptUpdates(plugin: DownlinkPlugin, feed: DownlinkFeed): DownlinkManifestEntry[] {
 	if (feed.type !== 'podcast' || !embedsTranscripts(feed, plugin.settings.embedTranscripts)) return [];
@@ -271,7 +271,7 @@ export function pendingTranscriptUpdates(plugin: DownlinkPlugin, feed: DownlinkF
 		.filter(
 			(entry) =>
 				entry.contentType === 'podcast-episode' &&
-				!isUntracked(entry) &&
+				!isTranscriptUntracked(entry) &&
 				entry.sourceTranscriptHash !== undefined &&
 				entry.transcriptHash !== entry.sourceTranscriptHash,
 		);
@@ -380,7 +380,7 @@ function validators(
 	entry: DownlinkManifestEntry,
 	transcript: PodcastTranscript,
 ): { etag?: string; modifiedAt?: string } | undefined {
-	if (isUntracked(entry) || entry.transcriptUrl !== transcript.url) return undefined;
+	if (isTranscriptUntracked(entry) || entry.transcriptUrl !== transcript.url) return undefined;
 	return { etag: entry.transcriptEtag, modifiedAt: entry.transcriptModifiedAt };
 }
 

@@ -154,7 +154,7 @@ function languageScore(published: string | undefined, wanted: string | undefined
 
 /** `en-US` and `en` are the same language for this purpose: a regional variant of the show's own
  *  language is not a reason to prefer a worse format. */
-function primarySubtag(language: string): string {
+export function primarySubtag(language: string): string {
 	return language.trim().toLowerCase().split(/[-_]/)[0] ?? '';
 }
 
