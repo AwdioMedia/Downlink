@@ -564,8 +564,10 @@ export interface YouTubeUploadsWalk {
  * nothing — listPage has already reported the failure to the health tile — and it means a quota
  * ceiling reached part-way through leaves the notes it did create rather than losing the pass.
  *
- * `isShort` is left undefined here: a playlist row carries no `/shorts/` URL to read it off. See
- * fetchShortVideoIds, which is what answers it for these videos.
+ * `isShort` and `videoUrl` are both left unset here, and for the same reason: a playlist row carries
+ * no `/shorts/` URL to read the marking off, and no video URL at all. `withShorts` in
+ * youtube-library.ts settles both together, because the URL's form depends on the marking — see
+ * fetchShortVideoIds and youtubeVideoUrl.
  */
 export async function fetchUploadsPlaylistVideos(
 	apiKey: string,
@@ -594,10 +596,6 @@ export async function fetchUploadsPlaylistVideos(
 		videos.push({
 			videoId,
 			title,
-			// The watch form, which resolves for a Short as much as for a long-form upload. The
-			// consequence is cosmetic and worth knowing: a back-catalogue Short's `video-url` is the
-			// watch URL where an Atom-ingested one's is the /shorts/ URL. Both open the same video.
-			videoUrl: `https://www.youtube.com/watch?v=${videoId}`,
 			// Deliberately the 4:3 `high`, not the 16:9 pick a playlist cover takes: the Atom feed hands
 			// every video in its window `hqdefault.jpg`, and a walked video's `thumbnail-url` should be the
 			// size the feed would have written, or one field means two things across one channel.

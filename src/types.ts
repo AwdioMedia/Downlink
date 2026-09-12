@@ -637,8 +637,22 @@ export interface DownlinkFeed {
 	 *
 	 * **Absent means the back catalogue hasn't been read yet**, which is the state every feed
 	 * registered before this existed is in: they backfill on their next refresh. Written only after a
-	 * walk that actually reached the end of the playlist, so a run cut short by an exhausted quota
-	 * leaves it unset and the next refresh picks up where it left off.
+	 * walk that actually reached the end of the playlist, and **cleared** by a walk that didn't, so a
+	 * run cut short by an exhausted quota leaves nothing recorded and the next refresh picks up where
+	 * it left off.
+	 *
+	 * Clearing, rather than merely not writing, is what a **re-walk** needs: by then the field is
+	 * already set, so declining to write would leave the old value standing, the resume would never
+	 * happen, and the tail below the failed page would be unreachable while looking read. The outage
+	 * path clears it for the mirror-image reason — the uploads page it read instead of the feed can
+	 * itself slide past videos, and nothing later would have a window to notice on. See
+	 * RecentUploads.continuous.
+	 *
+	 * **This is not the only thing that starts a walk.** A refresh walks again whenever the Atom
+	 * window's oldest entry is untracked — the feed's fifteen entries no longer reaching back to
+	 * anything the vault holds, which means videos have published that no other pass would ever find.
+	 * See windowSlipped. So this field records "the back catalogue has been read", and never "a walk
+	 * will not happen again".
 	 *
 	 * A **version** rather than a boolean, for the reason DownlinkManifestEntry.detailsVersion is one:
 	 * without it, a channel read by an older build could never be asked to read its library again — and
@@ -659,8 +673,12 @@ export interface DownlinkFeed {
 	 * The item loop measures only the videos the Atom feed carries; this is the clock behind the weekly
 	 * pass that reaches the rest, at one unit per 50 videos. Absent means never swept, which is what
 	 * every channel registered before this existed is, and what a sweep that failed leaves behind so the
-	 * next refresh tries again. A refresh that completes the library walk stamps it without sweeping:
-	 * every note was either just measured or just created with its hashes seeded.
+	 * next refresh tries again. A refresh that completes a **first** library walk stamps it without
+	 * sweeping: every note was either just measured or just created with its hashes seeded. A refresh
+	 * that completes a **re-walk** deliberately does neither — it touched no existing note, so the
+	 * catalogue is exactly as unswept as it was a moment ago, and stamping would postpone the sweep by
+	 * a week for nothing; for a channel that overruns its window every cycle, forever. See
+	 * LibraryWalkResult.firstWalk.
 	 */
 	descriptionSweepAt?: string;
 	/**

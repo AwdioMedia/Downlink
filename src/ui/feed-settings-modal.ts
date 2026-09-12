@@ -19,6 +19,7 @@ import {
 	trackedPodcastPlaylistsInVault,
 	withSuggestions,
 } from '../feeds/podcast-playlist-link';
+import { needsLibraryWalk } from '../feeds/youtube-library';
 import { promptPlaylistLinks, promptPodcastLinks } from './link-podcast-modal';
 import { UPDATE_KINDS, storedUpdateMode, updateModeChoices, updateModeFor } from '../feeds/update-mode';
 import { DownlinkFeed, DownlinkSubfolderStructure, DownlinkUpdateMode } from '../types';
@@ -108,6 +109,7 @@ export class FeedSettingsModal extends Modal {
 			this.addEmbedTranscriptsSetting(contentEl, feed);
 		} else {
 			this.addPodcastLinkSetting(contentEl, feed);
+			this.addRereadLibrarySetting(contentEl, feed);
 		}
 
 		this.addUpdateModeSettings(contentEl, feed);
@@ -240,6 +242,50 @@ export class FeedSettingsModal extends Modal {
 			setting.descEl.createDiv({
 				cls: 'downlink-setting-warning',
 				text: 'No YouTube playlist is linked to this show.',
+			});
+		}
+	}
+
+	/**
+	 * Reads this channel's uploads again, for the holes the polling signal can't catch.
+	 *
+	 * A refresh already walks the library again on its own when the Atom window's oldest entry is
+	 * untracked — see windowSlipped — and that covers the ordinary overrun, which is a vault left closed
+	 * while a channel published more videos than its feed still lists. What that test structurally
+	 * cannot see is a hole with *tracked* videos above it: an outage page that itself overran, notes
+	 * lost to a sync conflict, a video that was private for the whole of a walk. This is the asking.
+	 *
+	 * Per feed and no command-palette equivalent, the Reorganize and Relink precedent — it spends
+	 * ceil(N/50) units on the channel the user is looking at, and a vault-wide version could not be
+	 * aimed at the one they meant. Nothing existing is rewritten: `untracked` drops every tracked video
+	 * before the item loop sees it, so the pass creates the missing notes and re-touches none of the
+	 * ones that are already there.
+	 */
+	private addRereadLibrarySetting(contentEl: HTMLElement, feed: DownlinkFeed): void {
+		const walked = !needsLibraryWalk(feed);
+
+		const setting = new Setting(contentEl)
+			.setName('Library')
+			.setDesc(
+				'Reads this channel’s uploads again and creates notes for any video your vault is missing. ' +
+					'Notes you already have are left exactly as they are. Costs about one request per 50 videos ' +
+					'in the channel.',
+			)
+			.addButton((button) =>
+				button
+					.setButtonText('Re-read')
+					.setDisabled(!walked)
+					.onClick(async () => {
+						this.close();
+						await refreshFeed(this.plugin, feed.feedId, { rereadLibrary: true });
+					}),
+			);
+
+		if (!walked) {
+			// The explanation lives here rather than on the button, for the reason the rows above give.
+			setting.descEl.createDiv({
+				cls: 'downlink-setting-warning',
+				text: 'This channel’s library hasn’t been read yet — the next refresh will read it.',
 			});
 		}
 	}

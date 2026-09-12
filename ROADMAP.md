@@ -234,6 +234,11 @@ missing, it does not re-enrich the ones it has.
 That matters for one case in particular: a channel walked while the `UUSH…` derivation was failing gets
 no `is-short` on its whole back catalogue, permanently, even though the value is knowable later.
 
+**`video-url` now rides the same repair.** `withShorts` gives a walked Short the `/shorts/` form an
+Atom entry would have carried, so the two ingest paths agree from here on — but a Short walked before
+that keeps its `watch?v=` URL for exactly the reason above, and whatever fixes `is-short` on existing
+notes should rewrite the URL beside it. Both are one value derived from one per-channel set.
+
 **What would fix it:** moving the marking onto the `VIDEO_DETAILS_VERSION` path, which exists precisely
 to re-enrich tracked notes and already re-reads every video whose `detailsVersion` is behind. The
 awkwardness is that the shorts set is per-*channel* and arrives from a playlist walk, where everything
@@ -256,7 +261,93 @@ above gets built.
 
 Two refreshes of one feed can no longer overlap inside one plugin instance: `refreshFeed` holds a per-feed in-flight set, which is what turned a scheduler tick landing inside an add-time walk into 549 twin notes on Primary Technology (see CLAUDE.md, YouTube ingestion). What that guard cannot see is a **second instance**. A plugin reload — or Obsidian updating the plugin — while a walk is running doesn't cancel the old instance's item loop: it keeps creating notes and registering them into its own, now-orphaned manifest object, while the new instance loads `data.json` (missing everything since the last checkpoint) and starts a startup refresh of the same never-refreshed feed. Same shape as the bug that was fixed, with a worse ending: whichever instance saves `data.json` last wins, and the loser's records are simply gone, leaving notes the next refresh finds untracked and re-creates.
 
-Candidate fix, not built. An `unloading` flag set in `onunload` and checked between items, so the old loop stops within a second and its `resumeSaves` writes what it did — which narrows the window but doesn't close it, since the new instance has read the file by then. The other half is a generation counter in `data.json`, bumped on load and checked before each save, so an instance refuses to write over a newer generation. Dev-only in practice today (a reload is something a developer does), but a plugin update reaching a vault mid-walk is the same event; worth building before that can happen. `dropDuplicateItems` under "Repair note tracking" cleans up after it either way.
+Candidate fix, not built. An `unloading` flag set in `onunload` and checked between items, so the old loop stops within a second and its `resumeSaves` writes what it did — which narrows the window but doesn't close it, since the new instance has read the file by then. The other half is a generation counter in `data.json`, bumped on load and checked before each save, so an instance refuses to write over a newer generation. Dev-only in practice today (a reload is something a developer does), but a plugin update reaching a vault mid-walk is the same event; worth building before that can happen. `dropDuplicateItems` under "Repair note tracking" cleans up after it either way. **Keeping Obsidian alive in the background raises the stakes here considerably** — weeks of uptime, `second-instance` events and long walks in a hidden window are this bug's ideal conditions — which is one of the reasons that is delegated rather than built in; see the entry below.
+
+### Running Obsidian in the background
+
+Obsidian doesn't run while it's closed, which is the whole reason the catch-up in `windowSlipped`
+exists. The obvious other end of the problem is to stop it closing, and **that is buildable** — an
+earlier reading of this codebase concluded it wasn't, and the mistake is worth recording so it isn't
+made in either direction. Obsidian's main process really does carry
+`app.on("window-all-closed", () => { R || app.quit() })`, and `obsidian.asar` holds no `Tray`, no
+`setLoginItemSettings` and no `openAtLogin`. But that is **the wrong event to test**: a plugin can
+intercept the *window's* own `close` and `hide()` instead, so the window is never destroyed and
+`window-all-closed` is never reached. The quit path is real and unreachable.
+
+`dragonwocky/obsidian-tray` (id `tray`, MIT, manually reviewed) and its fork
+`gabrielbacha/Obsidian-Run-in-background` (id `run-in-background`, MIT, *not* manually reviewed) both
+do this, via `window.require("electron").remote`: a `close` interceptor per window, `new remote.Tray`,
+`remote.app.setLoginItemSettings({ openAtLogin, openAsHidden })`, and handlers on `before-quit`,
+`activate`, `second-instance`, `browser-window-created` and `powerMonitor`'s `shutdown` so logout isn't
+blocked. The piece that actually bears on Downlink is `setBackgroundThrottling(false)`: Chromium
+throttles timers hard in a hidden window, so `registerInterval`'s five-minute tick is only dependable
+in the background *because something else turned throttling off*. Downlink can neither assert that nor
+rely on it — which is an independent reason the floor test has to exist regardless of how often a
+refresh actually runs.
+
+**Not built into Downlink, and not vendored.** Licensing isn't the obstacle (MIT into GPL-3.0 is fine
+with the notice retained) and neither is difficulty. The five reasons: it **amplifies the
+reload-mid-walk bug above** — an app alive for weeks, handling `second-instance`, with multi-minute
+walks running in a hidden window is precisely that bug's habitat, and shipping the amplifier before
+the generation counter is the wrong order; `electron.remote` via `window.require` is a far larger
+undocumented surface than anything in CLAUDE.md's gotchas list, and Electron upstream recommends
+disabling remote; the failure modes aren't Downlink's kind ("Obsidian won't quit", "logout is blocked",
+"two instances of one vault", against "a note didn't get a table"); two plugins intercepting window
+close is an unattributable conflict, and the catalogue carries seven candidates a user may already
+have; and intercepting quit, setting login items, spawning detached child processes and writing
+`~/.config/autostart` entries is a bigger catalog-review surface than the `timedtext` scrape already
+refused, for a plugin whose remit doesn't touch window management.
+
+**What to do instead:** point users at `tray`, the manually-reviewed one. Downlink's scheduler then
+benefits with no code at all. **Revisit only once the generation counter above exists** — and note
+that background running would make a 24/7 scheduler real, so a YouTube feed at 15-minute intervals
+becomes ~192 units a day where an app open a few hours a day costs a fraction of that. That is a
+pre-existing property of the scheduler rather than something background running introduces, but it is
+what makes it reachable.
+
+**None of this removes any part of the catch-up**, and that is the point: machines reboot, sleep and
+update; laptops stay shut for a week; the plugin is opt-in, `isDesktopOnly`, and has no mobile
+equivalent at all; a new machine or a restored vault starts from zero; and a channel that publishes
+thirty videos inside one refresh interval overruns the window with Obsidian running the whole time.
+
+### A bounded catch-up instead of a full re-walk
+
+A refresh now walks the whole uploads playlist again whenever the Atom window's oldest entry is
+untracked — the free, stateless floor test in `windowSlipped`, which is the only thing that can tell a
+vault reopened after two months that two hundred videos published and fifteen of them are all its feed
+still lists. The cheaper answer would be a bounded catch-up: page the uploads playlist newest-first
+and stop at the first fully-tracked page, roughly 4 pages against 40 for a 2,000-video channel.
+
+**Why it isn't built, and don't re-derive this.** The early-stop predicate is **stateless by
+construction** — it reads one page against the manifest — and a partial catch-up *manufactures the
+state that makes it lie*. Interrupted at page 2, the next refresh's page 1 is entirely tracked, so it
+stops immediately and the gap below is never closed; and because the 50 rows it did ingest also cover
+the Atom window's floor, the floor test stops firing too, so the hole **looks** closed. Page 1 becoming
+fully tracked isn't bad luck, it is the guaranteed outcome of every catch-up that got past page 1 and
+then stopped. The outage path breaks it with no interruption at all: `fetchRecentUploads` ingests the
+50 newest, so a page-1 predicate reads "entirely tracked" and stops *above* the hole it was called to
+close. The full re-walk has the mirror-image property, and that is the whole reason it wins —
+`untracked` makes redoing an interrupted run free, so **the playlist itself is the cursor** and there
+is nothing to persist.
+
+**What it would take.** A persisted resume cursor, a two-clause predicate ("fully tracked *and* below
+the cursor"), and an invalidation rule for a cursor whose video was deleted or went private — or,
+equivalently, upgrading `libraryWalkVersion` to mean "the tracked set is a contiguous newest-first
+prefix", which requires **every** out-of-order ingest path to clear it. Today that is
+`fetchRecentUploads`; tomorrow it is whatever path is added next, and it is a standing invariant nobody
+will remember. The saving is only the uploads pages — the shorts marking, `videos.list` and the
+categories call cost the same either way, and `untracked` now runs before the shorts lookup so a
+false-positive walk already costs nothing but pages — so ~36 units of a 10,000 daily grant, per
+catch-up event.
+
+**Two things not to reach for as cheap substitutes.** Don't add an early-stop predicate to
+`listAllPages`; it is the same predicate with the same two bugs. And don't cap a forced walk with
+`maxPages` — `'limit'` counts as complete, which records the version, and the window's floor is then
+tracked, so the residual hole below the cap is unreachable for good. That is the bounded pager wearing
+a hat.
+
+**Where the arithmetic would change:** a vault of several channels above the page ceiling, where a
+catch-up is 200 pages each rather than 40 — see the item below.
 
 ### Channels above the library walk's ceiling
 
@@ -270,6 +361,11 @@ finished. The uploads playlist is newest-first, so what's missing is the oldest 
 arbitrary slice, and a `console.warn` plus the feed's own notice says so. Recording it as *unfinished*
 was considered and refused: it would re-walk 200 pages on every single refresh, forever, and arrive at
 exactly the same place — the bounded outcome is the only acceptable one.
+
+**What changed with the catch-up:** such a channel now re-reads its 200 pages once per *gap* rather
+than once per feed, since `windowSlipped` fires whenever its window has moved past the vault. At ~200
+units that is 2% of a daily grant per catch-up, and it is the one place the bounded pager's arithmetic
+above genuinely changes.
 
 **If it ever needs doing properly:** `statistics.videoCount` is free and already in hand before the
 walk starts, so a channel that large is knowable in advance. That's the natural place for either a

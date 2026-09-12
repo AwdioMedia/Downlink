@@ -82,6 +82,22 @@ export function youtubeFeedUrl(channelId: string): string {
 }
 
 /**
+ * A video's own page, in the form its kind is served at.
+ *
+ * A Short's canonical page is `/shorts/<id>` and a long-form upload's is `/watch?v=<id>`. Either form
+ * resolves for either kind, which is how the walked path got away with the watch form for both — but
+ * the Atom feed publishes the `/shorts/` URL for a Short, and a walked video's `video-url` should be
+ * the one the feed would have written, or one property means two things across one channel.
+ *
+ * `isShort` carries the same tri-state as everything else on that path: **undefined is not false.**
+ * Nothing was learned, so the watch form is the answer that can't be wrong — see YouTubeVideo.isShort.
+ */
+export function youtubeVideoUrl(videoId: string, isShort?: boolean): string {
+	if (isShort === true) return `https://www.youtube.com/shorts/${videoId}`;
+	return `https://www.youtube.com/watch?v=${videoId}`;
+}
+
+/**
  * The channel id a feed URL carries — youtubeFeedUrl's inverse, and undefined for the shapes it doesn't
  * produce (a pasted `?user=` or `?playlist_id=` feed URL, which FEED_URL_PATTERN also accepts).
  */

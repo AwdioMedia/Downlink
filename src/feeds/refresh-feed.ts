@@ -68,6 +68,7 @@ import {
 	fetchRecentUploads,
 	mergeUploads,
 	walkChannelLibrary,
+	windowSlipped,
 } from './youtube-library';
 import { syncShorts } from './youtube-shorts';
 import { descriptionSweepDue, sweepYouTubeDescriptions } from './youtube-description-sweep';
@@ -108,6 +109,17 @@ export interface RefreshFeedOptions {
 	 * nothing, which is what keeps the key something a refresh never touches on its own.
 	 */
 	podcastLinks?: PodcastLinkChoices;
+	/**
+	 * Read this channel's uploads playlist again, whatever `libraryWalkVersion` says.
+	 *
+	 * The feed settings modal's "Re-read" button, for the holes `windowSlipped` structurally cannot see:
+	 * an outage page that itself overran, notes lost to a sync conflict, a video that was private for
+	 * the whole of a walk. An option rather than a field on DownlinkFeed because it is a choice made in
+	 * a dialog that has to reach the pass acting on it — nothing is persisted, so nothing can be left
+	 * switched on. (rebuildPlaylistMembership is the wrong precedent: that flag has to survive into a
+	 * *later* refresh, where this is the click that starts one.)
+	 */
+	rereadLibrary?: boolean;
 }
 
 /**
@@ -204,7 +216,13 @@ export async function refreshFeed(
 		 */
 		let descriptionSweep: (() => Promise<void>) | undefined;
 		/** What the YouTube branch's uploads-playlist walk did, if anything. Podcast feeds never walk. */
-		let library: LibraryWalkResult = { videos: [], walked: false, complete: false };
+		let library: LibraryWalkResult = { videos: [], walked: false, complete: false, firstWalk: false };
+		/**
+		 * Set when the uploads page that stood in for the feed during an outage may itself have slid past
+		 * videos. Read at the stamps below, because there is no window for the *next* refresh to notice it
+		 * on — that page has just tracked everything a window would have shown. See RecentUploads.
+		 */
+		let recentUploadsSlipped = false;
 		/**
 		 * The show's own <language>, hoisted out of the branch below because the item loop needs it.
 		 *
@@ -254,11 +272,24 @@ export async function refreshFeed(
 			// channel note's filename and its folder are deliberately left alone — those are the
 			// user's to organize, and renaming files under them isn't Downlink's call.
 			feed.title = channel.title;
-			library = await walkChannelLibrary(feed, apiKey, channel, entryBySourceId, progress);
+			// The Atom window is the polling signal, and it has a floor. A tracked entry at the bottom of it
+			// proves nothing published and slid out of sight since the vault last looked; an untracked one is
+			// the only free warning that two hundred videos may have published between two vault opens, with
+			// fifteen of them left in the feed to show for it. See windowSlipped.
+			library = await walkChannelLibrary(feed, apiKey, channel, entryBySourceId, progress, {
+				force: options.rereadLibrary === true || windowSlipped(feedVideos, entryBySourceId),
+			});
 			// The stand-in polling signal, now that the channel call has supplied the uploads playlist id. A
 			// walk that just finished read this page along with every other, so nothing is spent there.
-			feedVideos ??=
-				library.walked && library.complete ? [] : await fetchRecentUploads(feed, apiKey, channel, entryBySourceId);
+			if (feedVideos === undefined) {
+				if (library.walked && library.complete) {
+					feedVideos = [];
+				} else {
+					const recent = await fetchRecentUploads(feed, apiKey, channel, entryBySourceId);
+					feedVideos = recent.videos;
+					recentUploadsSlipped = !recent.continuous;
+				}
+			}
 			// withVideoDetails after the merge, so the back catalogue gets its durations, categories and
 			// descriptions in the same batched videos.list pass the window's new videos get.
 			items = await withVideoDetails(
@@ -362,17 +393,31 @@ export async function refreshFeed(
 
 		feed.lastRefreshedAt = new Date().toISOString();
 		feed.lastRefreshError = undefined;
-		// Only a walk that reached the end of the playlist counts as having read the library. A run cut
-		// short by an exhausted quota leaves this unset so the next refresh resumes — which is nearly
-		// free, since every note it already created is dropped before the item loop sees it. After the
+		// Only a walk that reached the end of the playlist counts as having read the library. After the
 		// loop, so a loop that threw never records a library it didn't finish ingesting. Persisted by
 		// the update below rather than by a write of its own.
 		if (library.walked && library.complete) {
 			feed.libraryWalkVersion = LIBRARY_WALK_VERSION;
-			// Everything is either in the window the loop just measured or was created moments ago with
-			// its hashes seeded, so the weekly description sweep starts its clock here rather than spending
-			// a pass on a library it has just read. See youtube-description-sweep.ts.
-			feed.descriptionSweepAt = new Date().toISOString();
+			// A **first** walk seeds every note it creates, and the loop has just measured every note in
+			// the window, so the weekly description sweep has nothing to learn and its clock honestly
+			// starts here. A **re-walk** is the opposite case wearing the same shape: `untracked` drops
+			// every tracked video before the item loop, so it touched no existing note and the catalogue is
+			// exactly as unswept as it was a moment ago. Stamping would postpone the sweep by a week for
+			// nothing — and for a channel that overruns its window every cycle, forever. The sweep is
+			// skipped in *this* refresh either way (pairing two ceil(N/50) passes is ~80 units on a
+			// 2,000-video channel); a re-walk simply defers it to the next refresh, which won't be forced.
+			// See youtube-description-sweep.ts.
+			if (library.firstWalk) feed.descriptionSweepAt = new Date().toISOString();
+		} else if (library.walked || recentUploadsSlipped) {
+			// A run cut short by an exhausted quota hasn't read the library, and this is what makes the
+			// next refresh resume — nearly free, since every note it already created is dropped before the
+			// item loop sees it. It has to **clear** rather than merely not set, because a forced walk's
+			// version is already recorded: leaving it standing would abandon that resume and leave the tail
+			// below the last good page unreachable by anything, while looking closed. The outage path joins
+			// it here from the other end — its page of 50 can slide past videos exactly as the window can,
+			// and the 50 it just ingested will cover the window's floor next time, so there would be no
+			// window left to detect it on. A no-op where the field was never set.
+			delete feed.libraryWalkVersion;
 		}
 		await plugin.feedRegistry.update(feed);
 
@@ -382,13 +427,27 @@ export async function refreshFeed(
 				feedTitle: feed.title,
 				type: 'items-added',
 				// The back catalogue arrives once, and saying so is what distinguishes a one-off of two
-				// thousand notes from a feed that has suddenly gone haywire.
-				message: library.walked
-					? `Ingested the back catalogue — added ${newItemCount} new item${newItemCount === 1 ? '' : 's'}`
-					: `Added ${newItemCount} new item${newItemCount === 1 ? '' : 's'}`,
+				// thousand notes from a feed that has suddenly gone haywire. A re-walk earns its own wording
+				// for the same reason and a different cause: a hundred notes landing on a channel the user
+				// has followed for a year is the same surprise.
+				message: !library.walked
+					? `Added ${newItemCount} new item${newItemCount === 1 ? '' : 's'}`
+					: library.firstWalk
+						? `Ingested the back catalogue — added ${newItemCount} new item${newItemCount === 1 ? '' : 's'}`
+						: `Caught up past the feed's window — added ${newItemCount} new item${newItemCount === 1 ? '' : 's'}`,
 			});
 		}
 
+		// The window had moved past videos the vault hadn't got, so the library was read again rather than
+		// those videos being lost — which has to be said, because a hundred notes arriving on a channel
+		// the user has followed for a year otherwise reads as the plugin having gone haywire. Cause before
+		// consequence, and deliberately **not** "while the vault was closed": the cause is the window
+		// sliding, which also happens to a channel that publishes thirty videos inside one refresh
+		// interval with Obsidian open the whole time.
+		const caughtUp =
+			library.walked && !library.firstWalk
+				? ' More had published than its feed still lists, so its library was read again.'
+				: '';
 		// An interrupted walk says so, rather than reading as a channel that only had 15 videos.
 		const incomplete = library.walked && !library.complete ? ' Some of its library is still to come.' : '';
 		// Said out loud, because it spent about three units the refresh wouldn't otherwise have.
@@ -396,7 +455,9 @@ export async function refreshFeed(
 			'outage' in source
 				? ` YouTube's feed server answered HTTP ${source.outage.status}, so the channel was read through the Data API instead.`
 				: '';
-		new Notice(`Downlink: "${feed.title}" refreshed — added ${newItemCount} new item(s).${incomplete}${viaApi}`);
+		new Notice(
+			`Downlink: "${feed.title}" refreshed — added ${newItemCount} new item(s).${caughtUp}${incomplete}${viaApi}`,
+		);
 	} catch (error) {
 		feed.lastRefreshError = error instanceof Error ? error.message : String(error);
 		await plugin.feedRegistry.update(feed);

@@ -64,6 +64,14 @@ export function descriptionSweepDue(feed: DownlinkFeed, now = Date.now()): boole
  * the first call, the network gone — is tried again on the next tick. That costs nothing while the
  * API is refusing, because listPage counts only calls that succeeded.
  *
+ * The clock is also stamped *without* a sweep by a refresh that completes a **first** library walk,
+ * where every note was either just measured or just seeded. A **re-walk** is the exception, and it is
+ * the opposite case wearing the same shape: it drops every tracked video before the item loop, so it
+ * touches no existing note and learns nothing about any description. It still skips the sweep for that
+ * refresh — two ceil(N/50) passes in one is ~80 units on a 2,000-video channel — but leaves the clock
+ * alone, so the sweep lands on the next refresh rather than being postponed a week. See
+ * LibraryWalkResult.firstWalk.
+ *
  * Entries are mutated in place, as the item loop mutates them, and persisted in one write at the end.
  * The stamp itself rides on the registry update that ends the refresh.
  */
