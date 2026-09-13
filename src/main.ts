@@ -9,6 +9,7 @@ import { openPluginSettings } from './ui/plugin-settings';
 import { registerFileExplorerBehaviors } from './ui/file-explorer';
 import { registerChannelNoteTabIcons } from './ui/channel-note-tab-icon';
 import { registerFolderNoteTitles } from './ui/folder-note-title';
+import { registerGraphNoteTitles } from './ui/graph-note-titles';
 import { registerActiveNoteSync, syncNoteToPreview } from './ui/active-note-sync';
 import { promptStopMonitoring, registerChannelNoteDeleteGuard } from './ui/channel-note-delete-guard';
 import {
@@ -174,6 +175,7 @@ export default class DownlinkPlugin extends Plugin {
 		registerFileExplorerBehaviors(this);
 		registerChannelNoteTabIcons(this);
 		registerFolderNoteTitles(this);
+		registerGraphNoteTitles(this);
 		registerActiveNoteSync(this);
 		registerChannelNoteDeleteGuard(this);
 

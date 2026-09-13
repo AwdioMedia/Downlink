@@ -638,6 +638,19 @@ So this view fetches order rather than reading it. `playlistItems.snippet.positi
 enumeration call `fetchPlaylistVideoIds` already makes, which is the cheapest source either way — and
 unlike a stored position it cannot go stale against a playlist the creator has reordered since.
 
+### The graph's filter still searches "index"
+
+`src/ui/graph-note-titles.ts` makes a folder note *read* as its channel, show or hub in Graph View,
+and deliberately stops there. The graph's search box is a core file filter matching on filename,
+path, tags and content — not on a node's display text — so typing a channel's real name filters out
+the very node that is now labelled with it, and `index` still finds every folder note in the vault.
+
+`aliases` doesn't help: it resolves links, and it isn't part of the graph query grammar. The fix is
+not another override of the same shape either — the filter runs per node over the whole vault, so
+shadowing it would cost exactly what the own-property stamp exists to avoid (see CLAUDE.md, Obsidian
+internals gotchas). Waiting on either a core filter that consults display text, or on evidence that
+anyone reaches for that box on a graph they can already read.
+
 ### Refinements to the update review
 
 The review view (`src/ui/review-updates-view.ts`) covers what it needs to; three things were
