@@ -5,7 +5,7 @@ Downlink transforms RSS feeds (podcasts, YouTube, blogs, etc.) into a local know
 # 1 Features
 ## 1.1 Highly Structured Templates
 - YAML frontmatter optimized to ingest podcasts, YouTube, and more
-- Every folder note opens on a Bases view of what's in it — a show's episodes grouped by season or year, a channel's videos, its playlists, its shorts, a network's shows
+- Every folder note opens on a Bases view of what's in it — a show's episodes grouped by season or year, a channel's videos grouped by year, its playlists, its shorts, a network's shows
 
 ## 1.2 Feed Diversity
 - Podcasts (including [Podcasting 2.0](https://podcasting2.org) tags)
@@ -29,6 +29,7 @@ Downlink transforms RSS feeds (podcasts, YouTube, blogs, etc.) into a local know
 - bring your own API key
 - the channel's whole library, not just the fifteen videos its RSS feed carries
 - shorts marked as shorts and filed into a `Shorts` folder of their own — which the Data API itself will not tell you
+- file a channel's library into subfolders — by year, or not at all. Shorts stay in their own folder either way
 - link a channel's YouTube podcasts to the RSS feeds they mirror, from either end — suggested for you
   where your episodes already point at the videos
 - a video in a linked podcast playlist links to the episode it is, so the pair shares one edge in the graph
@@ -139,7 +140,7 @@ Channel-level
 ### 4.1.4 YouTube Videos
 Video-level
 ## 4.2 Bases
-Every folder note Downlink writes — a network's, a show's, a channel's, its `Playlists` and `Shorts` folders' — carries a `base` code block under its own heading, and each playlist note carries one listing its videos. They're cards views over the notes in that folder: a show's episodes grouped by the season or year folder they sit in, a channel's videos with its shorts left to their own folder. The block is plain text in the note, so it syncs and publishes with it and needs no `.base` file. With Bases switched off it shows as a code block; switch it on and every folder note renders. Those notes run full width whatever your "Readable line length" setting says (they carry `downlink-base` in `cssclasses`, which your own CSS snippet can also hook), and when a Downlink release changes the block, notes still holding what Downlink wrote show up under "Update Bases blocks" in Review — a block you have changed in the Bases view is left alone.
+Every folder note Downlink writes — a network's, a show's, a channel's, its `Playlists` and `Shorts` folders' — carries a `base` code block under its own heading, and each playlist note carries one listing its videos. They're cards views over the notes in that folder: a show's episodes and a channel's videos each grouped by the season or year folder they sit in, with a channel's shorts left to their own folder. The block is plain text in the note, so it syncs and publishes with it and needs no `.base` file. With Bases switched off it shows as a code block; switch it on and every folder note renders. Those notes run full width whatever your "Readable line length" setting says (they carry `downlink-base` in `cssclasses`, which your own CSS snippet can also hook), and when a Downlink release changes the block, notes still holding what Downlink wrote show up under "Update Bases blocks" in Review — a block you have changed in the Bases view is left alone.
 
 # FAQ
 **Is this an RSS reader?**

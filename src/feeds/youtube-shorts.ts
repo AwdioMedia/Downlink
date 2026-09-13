@@ -32,7 +32,7 @@ import {
 	ensureFolderNoteCssClass,
 	FOLDER_NOTE_BASENAME,
 } from './folder-note';
-import { noteVideoSubfolder, SHORTS_FOLDER_NAME } from './subfolders';
+import { noteIsShort, SHORTS_FOLDER_NAME } from './subfolders';
 import { ensureBaseCssClass, syncBaseSection } from './folder-note-base';
 
 /** Matches the item loop's, and for the same reason — see DownlinkManifestStore.suspendSaves. */
@@ -81,8 +81,13 @@ export async function syncShorts(plugin: DownlinkPlugin, feed: DownlinkFeed): Pr
 			// Only ever out of the channel's own folder. A note the user dragged somewhere of their own
 			// is theirs, and dragging it back would be Downlink overruling a decision it never made —
 			// the same conservatism `isManagedLocation` applies to the episode reorganize.
+			//
+			// The year structure did **not** widen this, though ROADMAP.md predicted it would: shorts
+			// bypass the year entirely, so `videoSubfolder` never creates one into `2024/` and the
+			// reorganize pass never moves one there. The channel's own folder stays the only place a
+			// stray short can be, and this sweep stays blind to whatever structure is in force.
 			if (currentFolder !== feed.episodeFolderPath) continue;
-			if (noteVideoSubfolder(metadataCache.getFileCache(file)?.frontmatter) === '') continue;
+			if (!noteIsShort(metadataCache.getFileCache(file)?.frontmatter)) continue;
 
 			try {
 				await ensureFolder(vault, folderPath);

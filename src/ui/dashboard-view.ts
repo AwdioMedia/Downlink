@@ -556,7 +556,7 @@ export class DownlinkDashboardView extends ItemView {
 			this.newFeedType = typeSelect.value as DownlinkFeedType;
 			renderTabs();
 			renderSource();
-			renderPodcastRows();
+			renderAddFeedTypeRows();
 		});
 
 		// The field's host, filled by renderSource below: a directory search or a plain URL box. It's a
@@ -587,15 +587,20 @@ export class DownlinkDashboardView extends ItemView {
 		const subfolderRow = section.createDiv();
 		// Under the network picker and above the results for the same reason it is: it's a question
 		// about the feed being added, and one that has to be answered before scrolling into 25 rows of
-		// cover art. Podcasts only — a channel's videos have no structure to file them by yet.
-		const renderPodcastRows = () => {
+		// cover art. The network row is podcasts only — a channel is already the top of its own tree —
+		// where the subfolder row is drawn for both, with its own option list per medium.
+		const renderAddFeedTypeRows = () => {
 			networkRow.empty();
 			subfolderRow.empty();
-			if (this.newFeedType !== 'podcast') return;
-			renderNetworkPicker(this.plugin, networkRow, this.networkState, { compact: true });
-			renderSubfolderPicker(this.plugin, subfolderRow, this.subfolderState, { compact: true });
+			if (this.newFeedType === 'podcast') {
+				renderNetworkPicker(this.plugin, networkRow, this.networkState, { compact: true });
+			}
+			renderSubfolderPicker(this.plugin, subfolderRow, this.subfolderState, {
+				type: this.newFeedType,
+				compact: true,
+			});
 		};
-		renderPodcastRows();
+		renderAddFeedTypeRows();
 
 		// Search results go under the whole row, at section width: a list of cover art and two lines
 		// of text has nowhere to go in a field sharing its line with a dropdown and a button.
@@ -710,7 +715,7 @@ export class DownlinkDashboardView extends ItemView {
 			await addFeed(this.plugin, feedUrl, this.newFeedType, {
 				network: choice?.network,
 				networkIsNew: choice?.networkIsNew,
-				subfolderStructure: isPodcast ? subfolderChoice(this.subfolderState) : undefined,
+				subfolderStructure: subfolderChoice(this.subfolderState, this.newFeedType),
 				// Only reachable for a podcast filed by season whose feed publishes none; addFeed asks
 				// before it creates anything, so cancelling here leaves nothing behind.
 				resolveSeasonlessStructure: (title) => promptSeasonlessStructure(this.app, title),

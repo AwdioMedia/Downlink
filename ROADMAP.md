@@ -74,52 +74,31 @@ Video notes in a show gain `season-number` / `episode-number`, matching podcast 
 `playlistItems.snippet.position` is free on the enumeration call `fetchPlaylistVideoIds` already
 makes and is the natural source of episode order — but **only once a show flag exists**: a position
 in an arbitrary playlist is not an episode number (the Playlist view entry below has the same gap
-from the other side). Subfolders then take the podcast branch in `createItemNote`, and
-`isStructureFolderName` already accepts `Season N`. One question to settle before filing a video by
-season: whether a video can be an episode of two shows. Series playlists forbade it; if Shows allow
-it, `Season N/` isn't well-defined for a video, and the designation stays on the playlist note
-alone.
+from the other side).
 
-### Subfolders for YouTube channels
+**How this lands now that channel subfolders exist.** Filing a channel by year shipped without
+waiting for any of this (see "A channel's videos are filed by year" in `CLAUDE.md`), so the pieces a
+Shows field would slot into are already built and the remaining work is small:
 
-Podcast episodes can be filed into subfolders inside their show's folder — by season, by year, or
-not at all (see the Episode subfolders section of `CLAUDE.md`). A channel with two thousand videos
-has exactly the same problem, and two of the three structures already apply to it unchanged: a video
-has a `published` date, and Flat is what it does today.
+- `Season` becomes a third entry in `YOUTUBE_SUBFOLDER_STRUCTURE_OPTIONS`, and `videoSubfolder`'s
+  `case 'seasons'` becomes real rather than the channel root it answers today. The `switch` is
+  already exhaustive, so nothing else in the placement path has to change.
+- `isStructureFolderName` already accepts `Season N`, so the reorganize pass and `pruneEmptyFolders`
+  need nothing at all.
+- The seasonless refusal gets a channel counterpart, and it needs almost no new code:
+  `feedNotesCarrySeasons` in the feed settings modal already makes exactly the right read and is
+  gated only on `podcast-episode`. Whether the *add-feed* dialog needs one too depends on whether
+  `Season` would ever be the YouTube vault default; at today's `flat` it does not.
+- **The shorts axis stays first, and settling it now settled it for this too.** A short is a short
+  whether or not it is an episode of a show, so `Shorts/` wins over `Season N/` for the same reason
+  it already wins over `2024/`.
 
-**Why not yet:** `seasons` has no YouTube equivalent. Offering a channel two of the three structures
-means either a picker that silently differs between the two mediums, or a Seasons option that can
-never do anything there — and both read as an oversight rather than as a decision. It's a small gap
-and it's the whole gap.
-
-**That weighing has changed, and this is now the next thing to build here.** "A channel with two
-thousand videos" was hypothetical when the paragraph above was written — the Atom feed's fifteen-entry
-window meant no channel folder ever held more than about fifteen notes. The uploads-playlist walk
-means every channel folder now holds the channel's whole library, which is verbatim the problem the
-Episode subfolders section exists to solve: *"a thousand sibling notes in one folder, where every
-episode is a peer of every other and there is nothing to scroll past."* The honest resolution is to
-offer YouTube `Year / None` and hide Season the way the network picker is hidden for a channel, rather
-than to keep waiting on a Shows field that may never ship. `years` already works for a video
-unchanged.
-
-**What unblocks it:** the YouTube Shows work above. Once a video in a show carries
-`season-number`, the same vocabulary covers both mediums and the pickers stop needing a medium
-check at all.
-
-**What's already in place:** `createItemNote`'s subfolder slot now has a branch on each side — a
-podcast's structure, and `videoSubfolder` for a channel — so a Year structure has a place to go rather
-than a `''` to replace. `DownlinkSubfolderStructure` lives on the feed, not on a podcast-specific
-record, and `yearFolderName` already accepts a `Date` or an ISO string, so a `YouTubeVideo.publishedAt`
-needs nothing new.
-
-**One thing to settle first, which didn't exist when this was written:** how a year composes with
-`Shorts/`. The two are different axes — one is "when", the other is "what kind" — so there are three
-candidate answers: shorts bypass the year entirely (`Shorts/`), shorts get years of their own
-(`Shorts/2024/`), or years hold shorts (`2024/Shorts/`). The second is the only one that keeps both
-promises, but it puts a channel's shorts two levels down and makes `Shorts/` a folder of folders,
-which is a different thing from the tab it currently stands for. Whichever it is, `videoSubfolder`
-becomes the composition point and the shorts sweep's containment test has to widen with it — it
-matches the channel folder exactly today.
+**The one question that gates all of it, and it may never open:** whether a video can be an episode
+of two shows. Series playlists forbade it; if Shows allow it, `Season N/` isn't well-defined for a
+video and the designation stays on the playlist note alone — meaning `seasons` may never be
+offerable for a channel however much the API eventually exposes. That is the same many-to-many
+problem filing by playlist already lost to: a file has one parent folder, and there is no reverse
+index from a video to the containers holding it.
 
 ### `<podcast:publisher>`
 
@@ -152,6 +131,30 @@ subscribe has to stay resumable, since forty feeds is forty chances for one to f
 ---
 
 ## Ingestion and metadata
+
+### Shorts by year
+
+A channel's videos are filed by year now, and its shorts are not: `Shorts/` is one flat folder, so a
+channel that posts daily still has a thousand siblings in it. That is the residue of the composition
+choice, recorded rather than forgotten — see "A channel's videos are filed by year" in `CLAUDE.md`
+for why `Shorts/2024/` was refused: the folder stands for YouTube's own Shorts tab, and a tab is one
+list, not a folder of folders.
+
+**Why not yet:** nothing about it is blocked, and the reason to wait is that the question it raises
+is "what does `Shorts/` stand for once it holds folders?" — which the badge, the folder note and the
+`shorts-count` all currently answer one way. Shipping years underneath it without a new answer to
+that would leave three surfaces describing a folder that no longer matches them.
+
+**What it would touch, if it lands:** `videoSubfolder` stays the one composition point and would
+return `Shorts/<year>` rather than `Shorts`, with `noteVideoSubfolder` following. What actually
+breaks is everything downstream that assumes one level: `isManagedLocation`'s `!remainder.includes('/')`
+rule, `pruneEmptyFolders` (which would need to trash a year inside `Shorts/` without ever trashing
+`Shorts/` itself), and the shorts sweep's containment test — which this design deliberately did
+*not* have to widen, and which would then have to.
+
+**Worth measuring first:** how many vaults actually have a channel whose shorts run past a few
+hundred. The wall this whole feature exists for was real and measured; this one is so far only
+predicted.
 
 ### Manifest paths survive a network folder rename
 

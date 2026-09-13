@@ -73,8 +73,10 @@ export function isBaseContainerType(type: DownlinkContentType): type is BaseCont
  *
  * 2: groups newest first, `imageFit: contain`, the episode cover falls back to the show's, and the
  *    channel filter spells `is-short` in the bracket form the grammar needs.
+ * 3: the channel's videos group by folder, the way a show's episodes already do — a channel filed by
+ *    year is otherwise one flat wall of cards in the very view the folder note exists to anchor.
  */
-export const BASE_SECTION_VERSION = 2;
+export const BASE_SECTION_VERSION = 3;
 
 /**
  * Added to the `cssclasses` of every note that carries a block, so styles.css can let those notes run
@@ -186,17 +188,29 @@ views:
 			// same "include unknown" the shorts sweep files by. Bracketed, or the grammar reads it as a
 			// subtraction. `video-url` is what keeps the playlist notes under `Playlists/` and the two
 			// folder notes out of a recursive `inFolder`.
+			//
+			// Grouped by the note's actual folder, the same expression `podcast-show` uses and for the
+			// same reasons: the group follows the file, so a Reorganize regroups with no body write, and
+			// one expression serves Year and None alike — None yields a single `""` group, which is what
+			// a channel filed flat should look like. That `""` sorts last under DESC, as an episode in
+			// the show's own folder does. `Shorts/` never appears as a group even though `inFolder` is
+			// recursive, because the filter above has already dropped everything in it.
 			return fenced(`filters:
   and:
     - 'file.inFolder(this.file.folder)'
     - 'file.hasProperty("video-url")'
     - 'note["is-short"] != true'
+formulas:
+  folder: 'if(file.folder == this.file.folder, "", file.folder.replace(this.file.folder + "/", ""))'
 views:
   - type: cards
     name: Videos
     image: note.thumbnail-url
     imageFit: contain
     imageAspectRatio: ${WIDE}
+    groupBy:
+      property: formula.folder
+      direction: DESC
     order:
       - note.title
       - note.published

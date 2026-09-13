@@ -9,11 +9,17 @@ import { SKIP_INTERVAL_OPTIONS } from './ui/media-player';
 import { NEEDS_MODIFIED_DATE_FALLBACK } from './utils/file-times';
 // The subfolders module owns the option list for the same reason refresh-scheduler owns the refresh
 // intervals: this dropdown, the add-feed picker and the feed settings modal all read it.
-import { SUBFOLDER_STRUCTURE_OPTIONS } from './feeds/subfolders';
+import { SUBFOLDER_STRUCTURE_OPTIONS, YOUTUBE_SUBFOLDER_STRUCTURE_OPTIONS } from './feeds/subfolders';
 // Same arrangement again: update-mode.ts owns the two modes and the descriptor list, so this tab and
 // the feed settings modal build their controls from one place and can't offer different things.
 import { UPDATE_KINDS, UPDATE_MODE_OPTIONS } from './feeds/update-mode';
-import { DownlinkFeedSort, DownlinkSubfolderStructure, DownlinkUpdateMode, DownlinkYouTubeAccount } from './types';
+import {
+	DownlinkFeedSort,
+	DownlinkSubfolderStructure,
+	DownlinkUpdateMode,
+	DownlinkYouTubeAccount,
+	DownlinkYouTubeSubfolderStructure,
+} from './types';
 
 export interface DownlinkSettings {
 	preferStandardVideoOverHls: boolean;
@@ -36,6 +42,23 @@ export interface DownlinkSettings {
 	 * Reorganize button in a feed's own settings, which is the user asking for it once, for one show.
 	 */
 	subfolderStructure: DownlinkSubfolderStructure;
+	/**
+	 * How a YouTube channel's video notes are filed inside its folder — the same question one medium
+	 * over, with its own default because the answers differ. `seasons` has no meaning for a video, so
+	 * this type can't hold it.
+	 *
+	 * `flat`, where the podcast default is `seasons`, and the asymmetry is deliberate. A podcast vault
+	 * has always had this setting, so its default was chosen before there was anything to disturb;
+	 * channels have been filing flat since the first one was added, and a default of `years` would
+	 * reshape every existing channel's folder on the next refresh — new videos into `2026/` while the
+	 * back catalogue stays at the root — without anyone asking for it. Nothing here reshapes a vault
+	 * without a gesture; a user who wants years picks them, vault-wide here or per channel in the feed's
+	 * own settings, and Reorganize moves what's already there.
+	 *
+	 * Shorts are unaffected at any value: they are filed by `Shorts/`, which is an axis rather than a
+	 * structure. See `videoSubfolder`.
+	 */
+	youtubeSubfolderStructure: DownlinkYouTubeSubfolderStructure;
 	/**
 	 * Whether adding a podcast starts by searching Apple's public podcast directory.
 	 *
@@ -209,6 +232,7 @@ export const DEFAULT_SETTINGS: DownlinkSettings = {
 	skipForwardSeconds: 30,
 	refreshIntervalMinutes: 1440,
 	subfolderStructure: 'seasons',
+	youtubeSubfolderStructure: 'flat',
 	searchApplePodcasts: true,
 	searchYouTube: true,
 	searchPodcastIndex: false,
@@ -262,7 +286,7 @@ export class DownlinkSettingTab extends PluginSettingTab {
 			});
 
 		new Setting(containerEl)
-			.setName('Subfolder structure')
+			.setName('Podcast subfolder structure')
 			.setDesc(
 				'How a podcast’s episode notes are filed inside its folder — a show with hundreds of ' +
 					'episodes is otherwise one very long list. “Season” uses the season numbers the feed ' +
@@ -276,6 +300,28 @@ export class DownlinkSettingTab extends PluginSettingTab {
 				for (const option of SUBFOLDER_STRUCTURE_OPTIONS) dropdown.addOption(option.value, option.label);
 				dropdown.setValue(this.plugin.settings.subfolderStructure).onChange(async (value) => {
 					this.plugin.settings.subfolderStructure = value as DownlinkSubfolderStructure;
+					await this.plugin.saveSettings();
+				});
+			});
+
+		// The same question for the other medium, and a row of its own rather than a shared one: the two
+		// offer different structures and carry different defaults, and a single control would have to
+		// pretend otherwise. “Season” is absent here rather than greyed out — see
+		// YOUTUBE_SUBFOLDER_STRUCTURE_OPTIONS.
+		new Setting(containerEl)
+			.setName('YouTube subfolder structure')
+			.setDesc(
+				'How a channel’s video notes are filed inside its folder — a channel whose library has been ' +
+					'read runs to hundreds or thousands of notes, which is otherwise one very long list. “Year” ' +
+					'files by year of publication. This is the default for new channels; individual channels can ' +
+					'override it from their own settings. It applies to videos added from now on — to move videos a ' +
+					'channel already has, use the “Reorganize” button in that channel’s own settings. Shorts are ' +
+					'unaffected either way: they stay in the channel’s “Shorts” folder.',
+			)
+			.addDropdown((dropdown) => {
+				for (const option of YOUTUBE_SUBFOLDER_STRUCTURE_OPTIONS) dropdown.addOption(option.value, option.label);
+				dropdown.setValue(this.plugin.settings.youtubeSubfolderStructure).onChange(async (value) => {
+					this.plugin.settings.youtubeSubfolderStructure = value as DownlinkYouTubeSubfolderStructure;
 					await this.plugin.saveSettings();
 				});
 			});

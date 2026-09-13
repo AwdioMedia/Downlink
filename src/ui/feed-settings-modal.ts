@@ -8,7 +8,12 @@ import {
 } from '../feeds/refresh-scheduler';
 import { embedsTranscripts } from '../feeds/transcript-sync';
 import { embedsSourceXml } from '../feeds/xml-section';
-import { storedSubfolderStructure, subfolderStructureChoices, subfolderStructureFor } from '../feeds/subfolders';
+import {
+	storedSubfolderStructure,
+	subfolderStructureChoices,
+	subfolderStructureFor,
+	vaultSubfolderDefault,
+} from '../feeds/subfolders';
 import { reorganizeSubfolders } from '../feeds/reorganize-subfolders';
 import {
 	applyPlaylistLinksForShow,
@@ -117,19 +122,25 @@ export class FeedSettingsModal extends Modal {
 
 		// Podcasts only, so a YouTube feed doesn't get a control that can't do anything: a video note
 		// is built from the Data API rather than from feed XML, and pendingXmlUpdates refuses YouTube
-		// feeds outright. The subfolder structure is podcast-only for its own reason — see
-		// DownlinkSubfolderStructure. The podcast link is the one row both branches draw, each from
-		// its own end, and it takes the same slot in both so the gesture is found in the same place.
+		// feeds outright. The podcast link is one of two rows both branches draw, each from its own end,
+		// and it takes the same slot in both so the gesture is found in the same place.
 		if (feed.type === 'podcast') {
 			this.addPlaylistLinkSetting(contentEl, feed);
 			this.addRelinkSetting(contentEl, feed);
-			this.addSubfolderStructureSetting(contentEl, feed);
-			this.addEmbedSourceXmlSetting(contentEl, feed);
-			this.addEmbedTranscriptsSetting(contentEl, feed);
 		} else {
 			this.addPodcastLinkSetting(contentEl, feed);
 			this.addRereadLibrarySetting(contentEl, feed);
 			this.addCaptionsSetting(contentEl, feed);
+		}
+
+		// The other row both branches draw, and the same slot on each for the same reason: a channel has
+		// a Year structure of its own now, so "where do this feed's item notes go" is a question both
+		// mediums answer. What differs is inside the control — see addSubfolderStructureSetting.
+		this.addSubfolderStructureSetting(contentEl, feed);
+
+		if (feed.type === 'podcast') {
+			this.addEmbedSourceXmlSetting(contentEl, feed);
+			this.addEmbedTranscriptsSetting(contentEl, feed);
 		}
 
 		this.addUpdateModeSettings(contentEl, feed);
@@ -403,27 +414,36 @@ export class FeedSettingsModal extends Modal {
 	}
 
 	/**
-	 * The per-feed half of DownlinkSettings.subfolderStructure, and the one control that can refuse an
+	 * The per-feed half of the vault's subfolder structure, and the one control that can refuse an
 	 * option.
 	 *
-	 * Season is disabled for a show whose notes carry no season number, because there's no fetch here
+	 * Drawn for both mediums off one method, because it is one question — only the vocabulary and the
+	 * refusal differ. A channel's list is Year and None, with Season **absent** rather than greyed out:
+	 * for a show, a disabled Season answers the question ("this feed publishes none"), where for a
+	 * channel it would answer a question nobody asked about a medium that has no seasons at all.
+	 *
+	 * Season is disabled for a *show* whose notes carry no season number, because there's no fetch here
 	 * to hang the add-feed flow's modal off — so this refuses before the click rather than after it.
 	 * Read off the notes rather than a stored flag, which is the same stance the chapters table takes:
 	 * the note is the record, and metadataCache is already in memory so it costs nothing. There's one
 	 * Season entry to disable now: the "Use default (Season)" row that used to sit above it walked
 	 * straight past this refusal.
 	 *
-	 * Changing this files new episodes only. The button beside it is what moves the ones already here.
+	 * Changing this files new notes only. The button beside it is what moves the ones already here.
 	 */
 	private addSubfolderStructureSetting(contentEl: HTMLElement, feed: DownlinkFeed): void {
-		const hasSeasons = this.feedNotesCarrySeasons(feed);
-		const vaultDefault = this.plugin.settings.subfolderStructure;
+		const isPodcast = feed.type === 'podcast';
+		// Only a show can be seasonless in the sense this refuses on — a channel is never offered Season,
+		// so there is nothing there to disable and nothing to warn about.
+		const hasSeasons = isPodcast ? this.feedNotesCarrySeasons(feed) : true;
+		const vaultDefault = vaultSubfolderDefault(this.plugin.settings, feed.type);
 		let reorganize: ButtonComponent | undefined;
 
 		// Nothing to move where the structure in force is Season and this show publishes none: every
 		// episode already sits in the show's own folder, so the pass could only report that back. A
 		// disabled button beside the warning below beats one whose only answer is "already in the right
-		// folder" under a line saying these episodes can't be filed by season at all.
+		// folder" under a line saying these episodes can't be filed by season at all. Never reached for a
+		// channel, whose Reorganize is always live.
 		const syncReorganizeState = (): void => {
 			reorganize?.setDisabled(!hasSeasons && subfolderStructureFor(feed, vaultDefault) === 'seasons');
 		};
@@ -431,12 +451,16 @@ export class FeedSettingsModal extends Modal {
 		const setting = new Setting(contentEl)
 			.setName('Subfolder structure')
 			.setDesc(
-				'How this show’s episode notes are filed inside its folder. Overrides the global default. ' +
-					'Applies to episodes added from now on — use “Reorganize” to move the ones you already ' +
-					'have.',
+				isPodcast
+					? 'How this show’s episode notes are filed inside its folder. Overrides the global default. ' +
+							'Applies to episodes added from now on — use “Reorganize” to move the ones you already ' +
+							'have.'
+					: 'How this channel’s video notes are filed inside its folder. Overrides the global default. ' +
+							'Applies to videos added from now on — use “Reorganize” to move the ones you already have. ' +
+							'Shorts are unaffected either way: they stay in this channel’s “Shorts” folder.',
 			)
 			.addDropdown((dropdown) => {
-				for (const option of subfolderStructureChoices(vaultDefault)) {
+				for (const option of subfolderStructureChoices(feed.type, vaultDefault)) {
 					dropdown.addOption(option.value, option.label);
 				}
 
@@ -465,9 +489,13 @@ export class FeedSettingsModal extends Modal {
 					.setButtonText('Reorganize')
 					.setCta()
 					// The only way to run the pass, and the right place for it: this is where the structure was
-					// just changed, and "what about the episodes I already have?" is asked at exactly this point,
-					// about this show. The tooltip carries what the label no longer spells out.
-					.setTooltip('Move this show’s existing episode notes into the folders above')
+					// just changed, and "what about the ones I already have?" is asked at exactly this point,
+					// about this feed. The tooltip carries what the label no longer spells out.
+					.setTooltip(
+						isPodcast
+							? 'Move this show’s existing episode notes into the folders above'
+							: 'Move this channel’s existing video notes into the folders above',
+					)
 					.onClick(async () => {
 						this.close();
 						await reorganizeSubfolders(this.plugin, [feed]);

@@ -49,7 +49,7 @@ import { seedChapterHashes, syncChapters } from './chapter-sync';
 import { embedsTranscripts, seedTranscriptHashes, syncTranscript } from './transcript-sync';
 import { TranscriptFetched, fetchTranscript, selectTranscript, transcriptSection } from './transcripts';
 import { embedsSourceXml, seedXmlHashes, syncXml, XML_HEADING, xmlSection } from './xml-section';
-import { episodeSubfolder, subfolderStructureFor, videoSubfolder } from './subfolders';
+import { episodeSubfolder, subfolderStructureFor, vaultSubfolderDefault, videoSubfolder } from './subfolders';
 import { flattenHtmlToText } from '../utils/html-text';
 import {
 	channelNoteLink,
@@ -1259,15 +1259,14 @@ async function createItemNote(
 	// show sits in and the folder-note migration all key off it, and it is not this note's parent to
 	// redefine.
 	//
-	// The two mediums ask different questions of the same slot. A podcast's is a structure the user
-	// picked; a channel's is not a choice at all — a short goes in `Shorts` and everything else stays
-	// put. See src/feeds/subfolders.ts.
+	// The two mediums ask the same question of this slot and answer it from different vocabularies: a
+	// podcast by season or year, a channel by year — with `Shorts` winning over whatever the structure
+	// says, because a short is a short. The vault default is the medium's own, which is why the two are
+	// read together. See src/feeds/subfolders.ts.
+	const structure = subfolderStructureFor(feed, vaultSubfolderDefault(plugin.settings, feed.type));
 	const subfolder = isEpisode
-		? episodeSubfolder(
-				subfolderStructureFor(feed, plugin.settings.subfolderStructure),
-				item as PodcastEpisode,
-			)
-		: videoSubfolder(item as YouTubeVideo);
+		? episodeSubfolder(structure, item as PodcastEpisode)
+		: videoSubfolder(structure, item as YouTubeVideo);
 	const folderPath = subfolder ? `${feed.episodeFolderPath}/${subfolder}` : feed.episodeFolderPath;
 
 	// The episode folder can go missing the same way a channel note can (user deletes it, moves

@@ -89,12 +89,11 @@ export class AddFeedModal extends Modal {
 			.setClass('downlink-network-setting');
 		this.renderNetworkSetting();
 
-		// Podcasts only, for the reason above it: a channel's videos have no structure to file them by
-		// yet. Stacked the same way, so the two questions about where this feed's notes land read as a
-		// pair.
+		// Both mediums, unlike the network row above it — a channel has a Year structure of its own.
+		// Stacked the same way, so the two questions about where this feed's notes land read as a pair.
+		// The description is set per medium in renderSubfolderSetting.
 		this.subfolderSetting = new Setting(contentEl)
 			.setName('Subfolder structure')
-			.setDesc('How this show’s episode notes are filed inside its own folder.')
 			.setClass('downlink-subfolder-setting');
 		this.renderSubfolderSetting();
 
@@ -219,16 +218,32 @@ export class AddFeedModal extends Modal {
 		renderNetworkPicker(this.plugin, setting.controlEl, this.networkState);
 	}
 
-	/** Shown for podcasts only, and rebuilt whenever the feed type changes — as above. */
+	/**
+	 * Rebuilt whenever the feed type changes — as above, but never hidden: both mediums have an answer
+	 * to this. What changes with the type is the option list (a channel is never offered Season) and the
+	 * sentence under the name, which has a fact only one of them carries.
+	 */
 	private renderSubfolderSetting(): void {
 		const setting = this.subfolderSetting;
 		if (!setting) return;
 
-		setting.settingEl.toggleClass('downlink-hidden', this.type !== 'podcast');
+		// Emptied before it's set, rather than trusting `setDesc` to replace. It is
+		// `descEl.setText(...)` (verified in obsidian.asar), and `setText` is the DOM helper — whose own
+		// definition isn't findable in the minified bundle, so whether it replaces or appends is unproven.
+		// This is called again on every feed-type switch, and an appending `setText` would stack one
+		// medium's sentence under the other's.
+		setting.descEl.empty();
+		setting.setDesc(
+			this.type === 'podcast'
+				? 'How this show’s episode notes are filed inside its own folder.'
+				: 'How this channel’s video notes are filed inside its own folder. Shorts are unaffected: they ' +
+						'go in the channel’s “Shorts” folder either way.',
+		);
 		setting.controlEl.empty();
-		if (this.type !== 'podcast') return;
-
-		renderSubfolderPicker(this.plugin, setting.controlEl, this.subfolderState, { showLabel: false });
+		renderSubfolderPicker(this.plugin, setting.controlEl, this.subfolderState, {
+			type: this.type,
+			showLabel: false,
+		});
 	}
 
 	/** Which way in the source field is showing — the same answer the dashboard's form asks for, so
@@ -275,7 +290,7 @@ export class AddFeedModal extends Modal {
 			await addFeed(this.plugin, feedUrl, this.type, {
 				network: choice?.network,
 				networkIsNew: choice?.networkIsNew,
-				subfolderStructure: isPodcast ? subfolderChoice(this.subfolderState) : undefined,
+				subfolderStructure: subfolderChoice(this.subfolderState, this.type),
 				// This modal has already closed by now, which is fine: the re-choice opens as a dialog of
 				// its own rather than as part of this one.
 				resolveSeasonlessStructure: (title) => promptSeasonlessStructure(this.app, title),

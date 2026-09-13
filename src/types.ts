@@ -515,11 +515,23 @@ export type DownlinkFeedSort = 'name-asc' | 'name-desc' | 'added-desc' | 'added-
  * every episode is a peer of every other and there is nothing to scroll past. The note-dates pass
  * orders that list; this shortens it.
  *
- * Podcasts only. A YouTube channel has the same problem, but `seasons` has no equivalent there until
- * the Data API exposes Shows — see ROADMAP.md. The labels these values carry live in
- * SUBFOLDER_STRUCTURE_OPTIONS (src/feeds/subfolders.ts), which is the one place they're spelled.
+ * Both mediums, sharing one union and differing only in which members each offers. A podcast gets
+ * all three; a channel gets Year and None, because a video carries no season until the Data API
+ * exposes Shows — see ROADMAP.md — and an option that could never do anything reads as an oversight
+ * rather than as a decision, so it is absent from a channel's list rather than disabled in it. The
+ * labels these values carry live in SUBFOLDER_STRUCTURE_OPTIONS (src/feeds/subfolders.ts), which is
+ * the one place they're spelled.
  */
 export type DownlinkSubfolderStructure = 'seasons' | 'years' | 'flat';
+
+/**
+ * The subset a YouTube channel can be filed by.
+ *
+ * A type rather than a runtime guard, so DownlinkSettings.youtubeSubfolderStructure cannot hold a
+ * value its own dropdown doesn't list. A hand-edited data.json still can, which is why
+ * `videoSubfolder` answers `seasons` with the channel root rather than assuming it away.
+ */
+export type DownlinkYouTubeSubfolderStructure = Exclude<DownlinkSubfolderStructure, 'seasons'>;
 
 /**
  * What a refresh does when it finds a source has rewritten a section a note already holds.
@@ -594,15 +606,19 @@ export interface DownlinkFeed {
 	 */
 	embedSourceXml?: boolean;
 	/**
-	 * How this show's episode notes are filed inside its folder. Falls back to
-	 * DownlinkSettings.subfolderStructure when unset — see `subfolderStructureFor` in
+	 * How this feed's item notes are filed inside its folder. Falls back to the vault default for this
+	 * feed's own medium when unset — see `vaultSubfolderDefault` and `subfolderStructureFor` in
 	 * src/feeds/subfolders.ts.
+	 *
+	 * One field for both mediums, because it is the same question; only the option list differs, and a
+	 * channel is never offered `seasons`. A channel's shorts ignore it entirely and are filed by
+	 * `Shorts/` whatever it says — see `videoSubfolder`.
 	 *
 	 * Unset means inherit, exactly as `embedSourceXml` above does, so a feed the user never chose for
 	 * keeps following the vault default when it changes. That's what the feed settings modal's
 	 * "(default)"-marked entry writes: picking it stores nothing at all. A show that publishes no
 	 * seasons gets an explicit value written at ingest instead, because the default that would
-	 * otherwise apply is the one that doesn't work for it. Podcasts only.
+	 * otherwise apply is the one that doesn't work for it.
 	 */
 	subfolderStructure?: DownlinkSubfolderStructure;
 	/**

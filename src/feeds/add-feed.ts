@@ -29,8 +29,11 @@ export interface AddFeedOptions {
 	/** Whether `network` came from the user's keyboard rather than the list of existing ones. */
 	networkIsNew?: boolean;
 	/**
-	 * How this show's episode notes should be filed inside its folder. Absent means inherit the vault
-	 * default, and is stored as absent — see DownlinkFeed.subfolderStructure. Ignored for YouTube.
+	 * How this feed's item notes should be filed inside its folder. Absent means inherit the vault
+	 * default for this medium, and is stored as absent — see DownlinkFeed.subfolderStructure.
+	 *
+	 * Both mediums. A channel takes it verbatim, with no equivalent of the seasonless gate below: Year
+	 * always files something for a channel that has published anything, so there is nothing to refuse.
 	 */
 	subfolderStructure?: DownlinkSubfolderStructure;
 	/**
@@ -102,10 +105,14 @@ export async function addFeed(
 
 	// Settled here, before anything is created, for the reason the YouTube key is checked at the top:
 	// this can end in the user cancelling, and cancelling has to leave no folder, note or registry
-	// entry behind for them to clean up. Only ever set for a podcast, since `parsed` is.
+	// entry behind for them to clean up.
+	//
+	// Only a podcast is put through `resolveSubfolderStructure`, which exists solely to catch a show
+	// filed by a season it doesn't publish. A channel's answer is taken verbatim: Season isn't on offer
+	// there, and Year files something for any channel that has published anything.
 	const subfolderStructure = parsed
 		? await resolveSubfolderStructure(plugin, options, title, parsed.episodes)
-		: undefined;
+		: options.subfolderStructure;
 
 	// Asked here, before anything is created, for the same reason the seasonless question is: it's a
 	// dialog, and a dialog in the middle of an add has to be answerable without leaving a half-made feed
