@@ -427,10 +427,12 @@ function shortsHubRows(fm: Record<string, unknown>): PreviewMetaRow[] {
  * A single playlist's detail rows, ranked as YouTube's own playlist page ranks them: whose it is,
  * how long it is, when it started.
  *
- * `item-count` is the playlist's true length, while `videos` holds only the entries that exist as
- * notes in the vault — a playlist spans a channel's whole history while the feed exposes ~15 videos,
- * so the two routinely differ. The second row appears only when they do: it's there to make the gap
- * visible rather than to state twice over that a fully-tracked playlist is fully tracked.
+ * `item-count` is the playlist's true length, while `tracked-count` counts only the entries that
+ * exist as notes in the vault — a playlist spans a channel's whole history while the feed exposes
+ * ~15 videos, so the two routinely differ. The second row appears only when they do: it's there to
+ * make the gap visible rather than to state twice over that a fully-tracked playlist is fully
+ * tracked. A playlist whose membership no refresh has looked up yet carries no `tracked-count` at
+ * all, which reads as no row rather than as a gap of unknown size.
  */
 function playlistRows(fm: Record<string, unknown>, sourcePath: string): PreviewMetaRow[] {
 	const rows: PreviewMetaRow[] = [];
@@ -444,7 +446,7 @@ function playlistRows(fm: Record<string, unknown>, sourcePath: string): PreviewM
 
 	pushRow(rows, 'Videos', formatCount(fm['item-count']));
 
-	const tracked = Array.isArray(fm.videos) ? fm.videos.length : undefined;
+	const tracked = fm['tracked-count'];
 	if (tracked !== undefined && tracked !== fm['item-count']) pushRow(rows, 'In vault', formatCount(tracked));
 
 	pushRow(rows, 'Created', formatDate(fm.published));

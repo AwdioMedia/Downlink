@@ -41,7 +41,7 @@ import {
 	suggestPodcastForVideos,
 } from './podcast-playlist-match';
 import { clearDerivedEpisodeLinks, syncEpisodeLinks } from './episode-video-link';
-import { playlistVideoEntries } from './playlist-videos';
+import { PlaylistMembership, playlistMembershipIndex, playlistVideoEntries } from './playlist-videos';
 
 /** The frontmatter key holding a playlist note's link to its podcast. */
 export const PODCAST_LINK_KEY = 'podcast';
@@ -221,7 +221,7 @@ export function trackedPodcastPlaylistsInVault(plugin: DownlinkPlugin): TrackedP
  * note already carries is the answer, and spending a scan to second-guess it would be work done to
  * produce something that gets ignored.
  *
- * The video ids come from the playlist note's own `videos` list, resolved back through the manifest, so
+ * The video ids come from the video notes' own `playlists` keys, resolved back through the manifest, so
  * this costs no API call at all. It only sees videos the vault tracks — which after a library walk is
  * essentially the whole playlist.
  */
@@ -230,13 +230,16 @@ export async function withSuggestions(
 	rows: TrackedPodcastPlaylist[],
 ): Promise<TrackedPodcastPlaylist[]> {
 	const filled: TrackedPodcastPlaylist[] = [];
+	// One scan across every channel in play, rather than one per row: membership is read off the video
+	// notes, so asking row by row would walk each channel's library once per playlist it publishes.
+	const index = playlistMembershipIndex(plugin, rows.map((row) => row.channelFeedUrl));
 
 	for (const row of rows) {
 		if (row.currentFeedUrl) {
 			filled.push(row);
 			continue;
 		}
-		const videoIds = trackedVideoIds(plugin, row.channelFeedUrl, row.playlistId);
+		const videoIds = trackedVideoIds(plugin, row.channelFeedUrl, row.playlistId, index);
 		filled.push({ ...row, suggestion: await suggestPodcastForVideos(plugin, videoIds) });
 	}
 
@@ -259,10 +262,11 @@ export async function suggestPlaylistsForShow(
 	rows: TrackedPodcastPlaylist[],
 ): Promise<Map<string, number>> {
 	const suggestions = new Map<string, number>();
+	const index = playlistMembershipIndex(plugin, rows.map((row) => row.channelFeedUrl));
 
 	for (const row of rows) {
 		if (row.currentFeedUrl) continue;
-		const videoIds = trackedVideoIds(plugin, row.channelFeedUrl, row.playlistId);
+		const videoIds = trackedVideoIds(plugin, row.channelFeedUrl, row.playlistId, index);
 		const matches = await countMatchesForShow(plugin, show, videoIds);
 		if (matches > 0) suggestions.set(row.playlistId, matches);
 	}
@@ -281,11 +285,16 @@ function playlistEntry(
 		.find((entry) => entry.contentType === 'youtube-playlist' && entry.sourceId === playlistId);
 }
 
-/** The video ids a playlist note's `videos` list names, resolved through the manifest. */
-function trackedVideoIds(plugin: DownlinkPlugin, channelFeedUrl: string, playlistId: string): Set<string> {
+/** The video ids a playlist holds, asked of the video notes — see playlist-videos.ts. */
+function trackedVideoIds(
+	plugin: DownlinkPlugin,
+	channelFeedUrl: string,
+	playlistId: string,
+	index?: PlaylistMembership,
+): Set<string> {
 	const entry = playlistEntry(plugin, channelFeedUrl, playlistId);
 	if (!entry) return new Set();
-	return new Set(playlistVideoEntries(plugin, entry.path).map((video) => video.sourceId));
+	return new Set(playlistVideoEntries(plugin, entry.path, index).map((video) => video.sourceId));
 }
 
 /**

@@ -73,9 +73,16 @@ import {
 import { syncShorts } from './youtube-shorts';
 import { descriptionSweepDue, sweepYouTubeDescriptions } from './youtube-description-sweep';
 import { CaptionSyncSummary, captionsSentence, syncYouTubeCaptions } from './caption-sync';
-import { baseSection, ensureBaseCssClass, seedBaseSection, syncBaseSection } from './folder-note-base';
+import {
+	BASE_SECTION_VERSION,
+	baseSection,
+	ensureBaseCssClass,
+	seedBaseSection,
+	syncBaseSection,
+} from './folder-note-base';
 import { syncEpisodeLinks } from './episode-video-link';
 import { ProgressNotice } from '../ui/progress-notice';
+import { PlaylistMembership, syncVideoPlaylists, videosListEntries } from './playlist-videos';
 import {
 	PlaylistLinkState,
 	PodcastLinkChoices,
@@ -744,16 +751,17 @@ async function withVideoDetails(
  * playlists themselves are ordinary notes in it, exactly as episodes are ordinary notes in a feed's
  * folder.
  *
- * Membership lives in the playlist note's frontmatter, not its body: it's mutable, and the body is
- * the user's once written (see CLAUDE.md's Note Content Safety). Putting the links here rather than
- * a `playlists` key on every video is also what keeps the write cost bounded — one note per playlist
- * changes, instead of every video that playlist touches. Obsidian resolves frontmatter wikilinks, so
- * a video note still gets its playlists back through backlinks.
+ * Membership is recorded one level down, as a `playlists` key on each video note — see
+ * playlist-videos.ts, which owns both directions of it. It lived here as a `videos` list until a
+ * channel of any size made this note a wall of YAML the reader had to scroll past to reach the Base
+ * block the note exists to anchor. The write cost that argued for keeping it here is answered by not
+ * paying it: a video note is rewritten only where its list actually differs, and no video is looked
+ * at at all unless some playlist's membership moved.
  *
- * Only videos already ingested into the vault are linked. A playlist routinely spans a channel's
- * whole history while the feed exposes ~15 videos, so linking every entry would fill notes with
- * hundreds of links to files that don't exist; `item-count` records the playlist's true length so
- * the gap is visible rather than silent.
+ * Only videos already ingested into the vault are recorded. A playlist routinely spans a channel's
+ * whole history while the feed exposes ~15 videos, so claiming every entry would name files that
+ * don't exist; `item-count` records the playlist's true length and `tracked-count` what the vault
+ * actually holds, so the gap is visible rather than silent.
  *
  * Failures here are swallowed. Playlists are an enrichment — a channel that hides them, or an API
  * hiccup partway through, shouldn't fail a refresh that already ingested the videos correctly.
@@ -797,6 +805,17 @@ async function syncPlaylists(
 		 * doesn't exist yet. See EpisodeLinkInputs.membership.
 		 */
 		const membership = new Map<string, DownlinkManifestEntry[]>();
+		/**
+		 * The same answer keyed by note path, for the `playlists` key on each video note. Holds only the
+		 * playlists this pass actually knows the membership of — the ones re-enumerated, plus any still
+		 * carrying a legacy `videos` list to invert. See syncVideoPlaylists.
+		 */
+		const known: PlaylistMembership = new Map();
+		/**
+		 * Playlist notes still carrying a `videos` list whose Base block already reads the inbound
+		 * direction. Emptied only once that membership is safely on the video notes — see below.
+		 */
+		const retire: TFile[] = [];
 
 		for (const playlist of playlists) {
 			// claimLive rather than a bare find: a record whose note is gone is dropped here, before the
@@ -809,6 +828,8 @@ async function syncPlaylists(
 
 			const tracked = existing ? plugin.app.vault.getAbstractFileByPath(existing.path) : null;
 			let file: TFile;
+			/** This playlist's record either way, for the Base-version gate on retiring `videos` below. */
+			let entry: DownlinkManifestEntry | undefined;
 			/** Change dates for the frontmatter below; empty for a note created this pass. */
 			let descriptionChanges: string[] = [];
 			if (tracked instanceof TFile) {
@@ -832,6 +853,7 @@ async function syncPlaylists(
 					// A note from before playlists carried a Base gets its block appended once — see
 					// folder-note-base.ts.
 					await syncBaseSection(plugin, file, existing, 'youtube-playlist', { feed, canWriteBody: !wrote });
+					entry = existing;
 				}
 			} else {
 				const notePath = uniqueNotePath(vault, `${folderPath}/${sanitizeFileName(playlist.title)}`);
@@ -855,6 +877,7 @@ async function syncPlaylists(
 				// Claimed at creation, because the block is already in the body and the cache has no row
 				// for the note yet — see seedBaseSection. Persisted the way createItemNote persists its seeds.
 				const created = plugin.manifestStore.get(downlinkId);
+				entry = created;
 				if (created) {
 					seedBaseSection(created, 'youtube-playlist');
 					// Both description hashes seeded to what was just written — the seed createItemNote makes —
@@ -872,10 +895,10 @@ async function syncPlaylists(
 			//
 			// It watches the *playlist* side and is blind to the vault's, though, and the library walk
 			// changes the vault side wholesale without moving any playlist's count. So the refresh that
-			// completes a walk forces one re-enumeration: without it a dormant playlist would keep the
-			// fifteen links it had before the back catalogue landed — forever, with `item-count` sitting
-			// beside them reporting a gap that has actually closed. That matters most for a playlist
-			// marked as a podcast, whose episodes are only reachable through this list and its backlinks.
+			// completes a walk forces one re-enumeration: without it a dormant playlist would still be
+			// claimed by only the fifteen videos that named it before the back catalogue landed — forever,
+			// with `tracked-count` reporting a gap that has actually closed. That matters most for a
+			// playlist marked as a podcast, whose episodes are only reachable through that membership.
 			const previousCount = plugin.app.metadataCache.getFileCache(file)?.frontmatter?.['item-count'] as unknown;
 			const membershipChanged = forceMembership || previousCount !== playlist.itemCount;
 
@@ -886,8 +909,22 @@ async function syncPlaylists(
 				: undefined;
 			if (members) membership.set(playlist.playlistId, members);
 			const videoLinks = members
-				?.map((entry) => wikilinkTo(plugin, entry.path, file.path))
+				?.map((video) => wikilinkTo(plugin, video.path, file.path))
 				.filter((link): link is string => link !== undefined);
+
+			// What this pass knows about who holds what. A playlist nobody re-enumerated still answers, for
+			// exactly as long as its note carries the `videos` list this replaces: that list *is* the
+			// membership being inverted, so the first refresh after the change converts a channel's whole
+			// set of playlists for no API call and no migration flag.
+			const legacy = videosListEntries(plugin, file);
+			const effective = members ?? legacy;
+			if (effective) known.set(file.path, effective);
+			// The Base block above is what reads membership, and it only reads the inbound direction once
+			// this note's own block is the current generation. A note whose Bases update is still sitting
+			// unaccepted in Review keeps its list and keeps working; it loses it on the refresh after the
+			// user accepts. Both halves converge without a second release.
+			const baseReadsVideos = entry?.baseSectionVersion === BASE_SECTION_VERSION;
+			if (legacy !== undefined && baseReadsVideos) retire.push(file);
 
 			await plugin.app.fileManager.processFrontMatter(file, (fm: Record<string, unknown>) => {
 				// A playlist is an ordinary note, not a folder note — reclaimed from the build that
@@ -919,9 +956,16 @@ async function syncPlaylists(
 				// key exactly as the note has it — which is what makes the note the record.
 				const linkedPodcast = podcastLinks?.get(playlist.playlistId);
 				if (linkedPodcast !== undefined) applyPodcastLink(plugin, fm, file.path, linkedPodcast);
-				// Only rewritten when the count moved — otherwise the previous list stands, rather than
-				// being cleared by a refresh that deliberately didn't look it up.
-				if (videoLinks) fm.videos = videoLinks;
+				// What the vault actually holds, against `item-count`'s true length. One number in place of
+				// the list that used to say it, the shape the Shorts folder note already takes — and written
+				// only when membership is known, so a refresh that deliberately didn't look it up leaves the
+				// previous answer standing rather than clearing it.
+				if (effective) fm['tracked-count'] = effective.length;
+				// Kept current only for a note whose block still reads it. The retirement is a pass of its own
+				// after the inversion below, never here: dropping the list in the same write that records the
+				// count would put the only copy of this playlist's membership nowhere for the rest of the
+				// function, and a throw in between would lose it with nothing left to rebuild it from.
+				if (!baseReadsVideos && videoLinks) fm.videos = videoLinks;
 			});
 
 			// Same stamp an item note gets, after the frontmatter for the same reason.
@@ -943,6 +987,20 @@ async function syncPlaylists(
 		// The description hashes moved above are in-place mutations, which flag nothing on their own —
 		// the item loop's are persisted by its resumeSaves, and this runs after that window has closed.
 		await plugin.manifestStore.save();
+
+		// Membership onto the video notes, now that every playlist has been walked and `known` is whole:
+		// a video in two playlists has to be written once holding both, not twice. Before the item-level
+		// link pass below, which reads membership back — that pass takes the re-enumerated playlists from
+		// `membership` rather than the cache, so the notes just written being stale doesn't reach it.
+		await syncVideoPlaylists(plugin, feed, known);
+
+		// And only now the list it replaces, so the membership is never in neither place. A playlist whose
+		// Base still reads the outbound direction isn't in here at all and keeps its list.
+		for (const file of retire) {
+			await plugin.app.fileManager.processFrontMatter(file, (fm: Record<string, unknown>) => {
+				delete fm.videos;
+			});
+		}
 
 		await syncPlaylistsFolderNote(plugin, feed, folderPath, playlistPaths);
 

@@ -75,8 +75,10 @@ export function isBaseContainerType(type: DownlinkContentType): type is BaseCont
  *    channel filter spells `is-short` in the bracket form the grammar needs.
  * 3: the channel's videos group by folder, the way a show's episodes already do — a channel filed by
  *    year is otherwise one flat wall of cards in the very view the folder note exists to anchor.
+ * 4: a playlist's videos are found by asking the videos. Membership moved onto the video note as a
+ *    `playlists` key, so the playlist's filter reads the inbound direction — see playlist-videos.ts.
  */
-export const BASE_SECTION_VERSION = 3;
+export const BASE_SECTION_VERSION = 4;
 
 /**
  * Added to the `cssclasses` of every note that carries a block, so styles.css can let those notes run
@@ -240,11 +242,16 @@ views:
         direction: DESC`);
 
 		case 'youtube-playlist':
-			// Membership is the note's own `videos` list, so the block reads the note it sits in. The
-			// `video-url` clause is what excludes the `channel` and `podcast` links the note also carries.
+			// Membership is a `playlists` key on each video note, so this reads the inbound direction.
+			// `hasLink` walks the subject's *own* links and compares resolved files rather than link text
+			// (verified in obsidian.asar), so `file.hasLink(this.file)` is "this video names this playlist"
+			// and survives an alias or a moved note. It sees frontmatter links: the iterator behind it walks
+			// `frontmatterLinks` before the body's. The `video-url` clause still earns its place, for a new
+			// reason — the other notes that link *to* a playlist are the Playlists hub, whose own `playlists`
+			// list names every one of them, and a linked show note's `youtube-playlists` mirror.
 			return fenced(`filters:
   and:
-    - 'this.file.hasLink(file)'
+    - 'file.hasLink(this.file)'
     - 'file.hasProperty("video-url")'
 views:
   - type: cards

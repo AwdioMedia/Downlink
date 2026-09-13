@@ -53,7 +53,7 @@ import { AUTO_LINK_STRENGTH, EpisodeCandidate, EpisodeMatch, VideoCandidate, mat
 import { stampModifiedTime } from './note-dates';
 import { noteFrontmatter } from './note-frontmatter';
 import { readSection } from './note-sections';
-import { playlistVideoEntries } from './playlist-videos';
+import { membershipForPlaylists, playlistVideoEntries } from './playlist-videos';
 import { type PlaylistLinkState } from './podcast-playlist-link';
 import { videoIdsIn } from './resolve-youtube-feed-url';
 import { reviewsUpdates } from './update-mode';
@@ -78,8 +78,11 @@ export interface EpisodeLinkInputs {
 	/** Every podcast playlist's answer — `playlistLinkStates`, with whatever the caller just wrote
 	 *  laid over the cache. */
 	states: PlaylistLinkState[];
-	/** playlistId → the video entries a playlist's `videos` list was just rewritten with, for a note
-	 *  whose cache row is stale or absent. A playlist not in the map is read off its note. */
+	/** playlistId → the video entries a playlist was just re-enumerated with, for videos whose cache
+	 *  rows are stale or absent. Membership is read back off the *video* notes (see playlist-videos.ts),
+	 *  and this pass runs in the same refresh that wrote them, so the cache still answers with the
+	 *  previous lists — or with nothing at all for a note created moments ago. A playlist not in the
+	 *  map is one nothing rewrote, so its notes are read as they stand. */
 	membership?: Map<string, DownlinkManifestEntry[]>;
 }
 
@@ -127,10 +130,17 @@ export async function syncEpisodeLinks(
 		const candidates = new Map<string, TrackedNote>();
 		const linkedEpisodeIds = new Set<string>();
 		const episodeByPath = new Map(episodes.map((episode) => [episode.file.path, episode]));
+		// One scan for every playlist here rather than one per playlist: membership is read off the video
+		// notes now, so asking each playlist separately would walk the channel's library once per show.
+		const index = membershipForPlaylists(
+			plugin,
+			linked.map((playlist) => playlist.notePath),
+		);
 
 		for (const playlist of linked) {
 			const entries =
-				inputs.membership?.get(playlist.playlistId) ?? playlistVideoEntries(plugin, playlist.notePath);
+				inputs.membership?.get(playlist.playlistId) ??
+				playlistVideoEntries(plugin, playlist.notePath, index);
 			for (const entry of entries) {
 				if (candidates.has(entry.downlinkId)) continue;
 				const file = plugin.app.vault.getAbstractFileByPath(entry.path);

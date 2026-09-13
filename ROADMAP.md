@@ -47,8 +47,9 @@ either way.
 
 **What Downlink already does with one:** ingests it. Because a show *is* a playlist,
 `playlists.list` returns it and `syncPlaylists` writes it as an ordinary `youtube-playlist` note —
-title, description, cover, `published`, `item-count` and the `videos` list — so the vault already
-holds the show as a container with its episodes linked. What it can't hold is the show designation,
+title, description, cover, `published`, `item-count` and `tracked-count`, with each episode's own
+note naming it in `playlists` — so the vault already holds the show as a container with its episodes
+linked. What it can't hold is the show designation,
 the season numbers, the episode numbers and the serial flag.
 
 **Why not yet:** the Data API exposes none of that. Checked 2026-09-12 against the `playlists`
@@ -428,8 +429,8 @@ podcast — the Pushkin case, where a channel launches a new show as a new playl
 A denylist keeps re-adding whatever the user said no to as soon as the channel makes another one. The
 third option, an allowlist plus a "3 new playlists not being ingested" count on the dashboard, is the
 only one that's both exact and visible, and it is a lot of surface for a problem nobody has reported.
-Note that the videos *inside* a playlist were never the concern: playlist notes link only videos
-already in the vault, so another creator's video in a channel's playlist has never produced a note.
+Note that the videos *inside* a playlist were never the concern: only videos already in the vault are
+recorded as members, so another creator's video in a channel's playlist has never produced a note.
 
 ### A per-item link/unlink door
 
@@ -614,9 +615,19 @@ the channel's banner and avatar over the grid.
 ### Playlist view
 
 A view for a single playlist, showing its videos in playlist order. The playlist note's own `base`
-block lists its videos, but only by date: a video note carries no position within the playlist, and the
-order of the note's `videos` list is not something a Bases sort can read. Playlist order needs either
-a position stored somewhere or a view that reads the list itself.
+block lists its videos, but only by date: a video note carries no position within the playlist.
+
+**There is no longer an ordered list to fall back on.** Membership moved onto the video note as a
+`playlists` key (see CLAUDE.md, YouTube ingestion), and a flat list of playlists cannot carry a
+position within any one of them; the `videos` list that used to hold YouTube's own ordering is gone.
+Index-aligned position lists were considered and refused — that is the `person-name`/`person-role`
+shape, and it would re-grow the YAML the inversion existed to shrink, on thousands of video notes
+instead of dozens of playlist notes. Nothing depended on the order when it went: all three readers
+deduplicate into a `Map` or a `Set`.
+
+So this view fetches order rather than reading it. `playlistItems.snippet.position` rides free on the
+enumeration call `fetchPlaylistVideoIds` already makes, which is the cheapest source either way — and
+unlike a stored position it cannot go stale against a playlist the creator has reordered since.
 
 ### Refinements to the update review
 
