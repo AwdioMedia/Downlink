@@ -61,6 +61,7 @@ import {
 } from './folder-note';
 import { feedNetworkPath, networkName, syncPodcastNetworkNote } from './podcast-network';
 import { aliasedWikilink, wikilinkTo } from '../utils/wikilinks';
+import { PlaylistNoteName, namesPlaylist, playlistNoteNames, takesQualifier } from './playlist-note-name';
 import { ensureFolder, sanitizeFileName, uniqueNotePath } from '../utils/vault-paths';
 import {
 	LIBRARY_WALK_VERSION,
@@ -787,6 +788,14 @@ async function syncPlaylists(
 		const folderPath = `${feed.episodeFolderPath}/Playlists`;
 		await ensureFolder(vault, folderPath);
 
+		// What each playlist's note is called, decided once for the whole set: a channel that publishes
+		// its podcast and a playlist of clips from it under one title gets `Title` and `Title (Podcast)`
+		// rather than `Title` and `Title 2`. See src/feeds/playlist-note-name.ts.
+		const names = playlistNoteNames(playlists);
+		// And the same rule applied to the notes already here, which is the repair for the ones a
+		// previous build numbered. Before the loop, so `existing.path` below reads the new name.
+		await renameClashingPlaylistNotes(plugin, feed, folderPath, names);
+
 		// videoId -> the note tracking it, so playlist entries can be turned into links.
 		const noteByVideoId = new Map(
 			plugin.manifestStore
@@ -856,7 +865,15 @@ async function syncPlaylists(
 					entry = existing;
 				}
 			} else {
-				const notePath = uniqueNotePath(vault, `${folderPath}/${sanitizeFileName(playlist.title)}`);
+				// Already sanitized, and already qualified where a sibling shares the title — the second
+				// candidate is the fallback for a podcast playlist whose name is taken by something else.
+				const name = names.get(playlist.playlistId);
+				const base = name?.base ?? sanitizeFileName(playlist.title);
+				const notePath = uniqueNotePath(
+					vault,
+					`${folderPath}/${base}`,
+					name?.qualified ? `${folderPath}/${name.qualified}` : undefined,
+				);
 				// Description under its own H1, matching video notes, then the Base listing the videos in
 				// the note's own `videos` list. Written once, at creation.
 				file = await vault.create(
@@ -1070,6 +1087,68 @@ async function flattenPlaylistNote(plugin: DownlinkPlugin, playlistsFolder: stri
 
 	if (folder.children.length === 0) await fileManager.trashFile(folder);
 	return file;
+}
+
+/**
+ * Moves a playlist note onto the name the rule in playlist-note-name.ts gives it now, where it's
+ * sitting on one Downlink itself numbered. The repair for the pairs an earlier build left as
+ * `Title` and `Title 2`; nothing else here is retroactive.
+ *
+ * Narrow and converging, which is what makes running it on every refresh honest rather than churn —
+ * the argument syncShorts' sweep makes. After one pass every note either holds its name or that name
+ * is held by something else, and the second case is stable, so the pass that follows writes nothing.
+ *
+ * Only ever a note Downlink named: tracked, sitting directly in this channel's `Playlists` folder,
+ * and carrying one of the two names this playlist could have had or a dedupe variant of one. A note
+ * the user renamed or filed somewhere of their own is theirs — the conservatism isManagedLocation
+ * already applies to the episode reorganize. A note still in the retired folder-per-playlist shape
+ * isn't directly in the folder, so it's left to flattenPlaylistNote and repaired the refresh after.
+ */
+async function renameClashingPlaylistNotes(
+	plugin: DownlinkPlugin,
+	feed: DownlinkFeed,
+	folderPath: string,
+	names: Map<string, PlaylistNoteName>,
+): Promise<void> {
+	const { vault, fileManager } = plugin.app;
+
+	const entries = plugin.manifestStore
+		.getByFeedUrl(feed.feedUrl)
+		.flatMap((entry) => {
+			const name = entry.contentType === 'youtube-playlist' ? names.get(entry.sourceId) : undefined;
+			return name ? [{ entry, name }] : [];
+		})
+		// A playlist whose name now carries the qualifier goes first, so a podcast note sitting on the
+		// bare name frees it before its twin asks for it. Without that the pair takes two refreshes to
+		// settle rather than one.
+		.sort((a, b) => Number(takesQualifier(b.name)) - Number(takesQualifier(a.name)));
+
+	for (const { entry, name } of entries) {
+		const file = vault.getAbstractFileByPath(entry.path);
+		if (!(file instanceof TFile)) continue;
+		if (file.parent?.path !== folderPath) continue;
+		if (file.basename.normalize('NFC').toLowerCase() === name.base.normalize('NFC').toLowerCase()) continue;
+		if (!namesPlaylist(file.basename, name)) continue;
+
+		const target = `${folderPath}/${name.base}.md`;
+		// Not through uniqueNotePath: numbering the target would put back the suffix this exists to
+		// remove. A name something else is holding is left alone and tried again next refresh, by which
+		// time the note holding it may have moved onto a qualified name of its own.
+		if (uniqueNotePath(vault, `${folderPath}/${name.base}`) !== target) continue;
+
+		try {
+			// renameFile, not vault.rename: it rewrites every wikilink pointing at this note — each member
+			// video note's `playlists` key, the hub note's list, a linked show's `youtube-playlists`
+			// mirror. The manifest follows via the 'rename' handler in main.ts, so the loop that follows
+			// reads the new path. No suspendSaves wrapper: this is a couple of renames per channel at
+			// most, where syncShorts' sweep is a few hundred.
+			await fileManager.renameFile(file, target);
+		} catch (error) {
+			// A note left on its old name is a note with a confusing name, which the next refresh tries
+			// again. Failing a refresh that ingested the channel correctly over it is the worse trade.
+			console.error(`[Downlink] Could not rename ${entry.path} to ${target}:`, error);
+		}
+	}
 }
 
 /**

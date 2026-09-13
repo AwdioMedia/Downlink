@@ -182,13 +182,25 @@ export async function createUniqueFolder(vault: Vault, basePath: string, qualifi
 	return candidate;
 }
 
-/** Returns `basePath.md`, or `basePath 2.md`, `basePath 3.md`, ... if it's already taken. Does not create the file. */
-export function uniqueNotePath(vault: Vault, basePath: string): string {
+/**
+ * Returns `basePath.md`; or `qualifiedPath.md` when that's given and the base is taken; or the first
+ * free `<stem> 2.md`, `<stem> 3.md`, ... where the stem is `qualifiedPath` if given and `basePath` if
+ * not. Does not create the file.
+ *
+ * The qualified fallback is createUniqueFolder's, one level down and for the same reason: a number
+ * says nothing about which of two same-named notes this is, where `Title (Podcast)` does. See
+ * src/feeds/playlist-note-name.ts, its only caller today.
+ */
+export function uniqueNotePath(vault: Vault, basePath: string, qualifiedPath?: string): string {
 	let candidate = `${basePath}.md`;
-	let suffix = 2;
-	while (pathIsTaken(vault, candidate)) {
-		candidate = `${basePath} ${suffix}.md`;
-		suffix++;
+	if (pathIsTaken(vault, candidate)) {
+		const stem = qualifiedPath ?? basePath;
+		candidate = `${stem}.md`;
+		let suffix = 2;
+		while (pathIsTaken(vault, candidate)) {
+			candidate = `${stem} ${suffix}.md`;
+			suffix++;
+		}
 	}
 	return candidate;
 }
