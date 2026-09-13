@@ -21,7 +21,7 @@ import {
 } from '../feeds/podcast-playlist-link';
 import { needsLibraryWalk } from '../feeds/youtube-library';
 import { CAPTIONS_PER_REFRESH, CaptionsGate, captionStatusLine, captionsGate } from '../feeds/caption-sync';
-import { accountLabel } from '../feeds/youtube-oauth';
+import { accountLabel, youtubeReconnectDue } from '../feeds/youtube-oauth';
 import { promptPlaylistLinks, promptPodcastLinks } from './link-podcast-modal';
 import { UPDATE_KINDS, storedUpdateMode, updateModeChoices, updateModeFor } from '../feeds/update-mode';
 import { DownlinkFeed, DownlinkSubfolderStructure, DownlinkUpdateMode } from '../types';
@@ -336,6 +336,18 @@ export class FeedSettingsModal extends Modal {
 					if (!gate.ok) {
 						desc.createEl('br');
 						desc.createSpan({ cls: 'downlink-setting-warning', text: captionsRefusal(gate) });
+					} else if (youtubeReconnectDue(gate.account)) {
+						// The gate ignores this deliberately (see captionsGate), so it has to be asked separately —
+						// and asked through youtubeReconnectDue rather than captionReconnectDue, because this row is
+						// drawn with ignoreSwitch and someone about to turn captions *on* still needs telling. The
+						// toggle stays enabled: the connection is remakeable, and disabling it would say otherwise.
+						desc.createEl('br');
+						desc.createSpan({
+							cls: 'downlink-setting-warning',
+							text:
+								`The connection to ${accountLabel(gate.account)} needs remaking before more captions can be ` +
+								'ingested — reconnect from this feed’s row on the dashboard, or in Downlink settings.',
+						});
 					}
 				}),
 			)

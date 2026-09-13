@@ -38,7 +38,9 @@ import { FEED_ICONS } from './file-explorer';
 import { openPluginSettings } from './plugin-settings';
 import { downlinkDiskUsage } from './downlink-disk-usage';
 import { formatBytes } from './format';
-import { accountLabel } from '../feeds/youtube-oauth';
+import { accountLabel, youtubeReconnectDue } from '../feeds/youtube-oauth';
+import { captionReconnectDue } from '../feeds/caption-sync';
+import { connectYouTubeAccount } from './youtube-connect-modal';
 import { DownlinkFeed, DownlinkFeedSort, DownlinkFeedType } from '../types';
 import logoDataUrl from '../../media/logo.png';
 
@@ -375,10 +377,12 @@ export class DownlinkDashboardView extends ItemView {
 		// An error only stands until something works: a call that got through clears it, so a stored
 		// failure older than the last success is one that has already been answered.
 		const failing = lastError && (!lastSuccessAt || lastError.at > lastSuccessAt) ? lastError : undefined;
-		// The connected account's refresh token was refused — see youtube-oauth.ts. A settings flag rather
-		// than an API failure, so it outlives the next successful key call, which would clear `failing`.
+		// The connected account needs reconnecting — see youtubeReconnectDue, which covers both a refresh
+		// Google actually refused and the weekly expiry a Testing consent screen makes predictable. Read off
+		// settings rather than an API failure, so it outlives the next successful key call, which would
+		// clear `failing`. The feed rows read the same predicate, so this and they can't disagree.
 		const account = this.plugin.settings.youtubeAccount;
-		const reconnect = account?.needsReconnect === true ? account : undefined;
+		const reconnect = account && youtubeReconnectDue(account) ? account : undefined;
 
 		let value = spend;
 		// The status line reports the *service*, so it's only drawn where a call has actually been made
@@ -415,7 +419,7 @@ export class DownlinkDashboardView extends ItemView {
 		} else if (reconnect) {
 			status = YOUTUBE_ERROR_STATUS.auth;
 			tone = 'warning';
-			fix = `Google no longer accepts Downlink's connection to ${accountLabel(reconnect)}. Click to reconnect in Downlink settings.`;
+			fix = `Downlink's connection to ${accountLabel(reconnect)} needs remaking before more captions can be ingested. Click to reconnect in Downlink settings.`;
 		}
 
 		const { tile } = this.renderStatTile(container, 'YouTube API', value);
@@ -954,6 +958,7 @@ export class DownlinkDashboardView extends ItemView {
 		}
 
 		const actions = row.createDiv({ cls: 'downlink-feed-row-actions' });
+		this.renderReconnectButton(actions, feed);
 		this.renderUpdateButtons(actions, feed);
 		this.renderIconButton(actions, 'refresh-cw', 'Refresh feed', () => void refreshFeed(this.plugin, feed.feedId));
 		this.renderIconButton(actions, 'settings', 'Feed settings', () =>
@@ -997,6 +1002,41 @@ export class DownlinkDashboardView extends ItemView {
 				void this.plugin.activateReviewUpdatesView({ feedId: feed.feedId, kind: action.kind });
 			});
 		}
+	}
+
+	/**
+	 * Reconnect, where the user actually is.
+	 *
+	 * Google expires a refresh token every seven days while a consent screen is external and in Testing,
+	 * which is what almost every user runs — so this is the most frequent thing Downlink will ever need to
+	 * ask of a channel manager, and the only affordance for it was buried in a settings tab. It takes the
+	 * shape the drift buttons beside it already established: drawn only when that feed has something
+	 * outstanding, on the one row it concerns, and gone the moment it's dealt with.
+	 *
+	 * **What a lapse actually costs is why the wording is calm.** The feed, its notes and every transcript
+	 * already ingested are untouched; metadata ingestion keeps running, because that goes through the API
+	 * key and not the account; and videos published during the lapse re-enter the pass afterwards, since
+	 * isTranscriptUntracked still answers true for them. Only new captions pause, and only until this is
+	 * pressed. Nothing is re-added and nothing is lost.
+	 */
+	private renderReconnectButton(container: HTMLElement, feed: DownlinkFeed): void {
+		const account = captionReconnectDue(this.plugin, feed);
+		if (!account) return;
+
+		const button = container.createEl('button', {
+			cls: 'downlink-feed-row-update downlink-feed-row-reconnect',
+			text: 'Reconnect',
+			attr: {
+				'aria-label': `Reconnect Downlink to ${accountLabel(account)} to carry on ingesting captions`,
+				title:
+					`Downlink's connection to ${accountLabel(account)} needs remaking before more captions can be ` +
+					'ingested. Nothing else about this feed is affected, and videos published meanwhile are picked ' +
+					'up afterwards.\nGoogle expires it every 7 days while your OAuth consent screen is in "Testing".',
+			},
+		});
+		button.addEventListener('click', () => {
+			void connectYouTubeAccount(this.plugin);
+		});
 	}
 
 	/**

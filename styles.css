@@ -2009,6 +2009,18 @@ button.downlink-preview-section-tab {
 	cursor: default;
 }
 
+/* Reconnect is not a drift button: it says something has stopped working rather than that a publisher
+   has changed something, so it reads louder than the row it sits in. Error rather than accent, because
+   accent is the Review button's and means "there is something to look at". */
+.downlink-feed-row-reconnect {
+	background-color: var(--background-modifier-error);
+	color: var(--text-on-accent);
+}
+
+.downlink-feed-row-reconnect:hover {
+	background-color: var(--background-modifier-error-hover);
+}
+
 .downlink-folder-badge {
 	display: inline-flex;
 	align-items: center;

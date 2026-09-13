@@ -750,6 +750,18 @@ export interface DownlinkYouTubeAccount {
 	 * "expired" rather than "never connected".
 	 */
 	needsReconnect?: true;
+	/**
+	 * Set the first time a token refresh succeeds more than a week after `connectedAt` — proof that this
+	 * connection is not subject to the seven-day refresh-token expiry Google applies while a consent
+	 * screen is external and in Testing.
+	 *
+	 * Almost every user is in Testing, because taking a screen out of it is an optional step in a
+	 * console, so the dashboard predicts a weekly reconnect from `connectedAt` rather than waiting for a
+	 * refresh to fail. This is what stops that prediction becoming permanent noise for the few whose
+	 * connection never expires. Named for what it observes rather than why: a published screen, an
+	 * Internal one, and a rule Google changes later all look identical from here.
+	 */
+	longLived?: true;
 }
 
 // A bounded, append-only log of what Downlink has done recently, for the dashboard's

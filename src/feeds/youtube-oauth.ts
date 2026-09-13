@@ -9,9 +9,18 @@
 // user-owned client needs no app verification and no compliance audit. The price is a few steps in
 // the console the user already opened for their key, documented at docs.downlink.io.
 //
-// **The token exchange sits behind a broker** (YouTubeTokenBroker) so that a Downlink-hosted client —
-// a Cloudflare Worker holding a secret Downlink owns, once verification and a quota grant are behind
-// it — would be a second implementation plus a shipped client id, and nothing else here would move.
+// **The token exchange sits behind a broker** (YouTubeTokenBroker), and a Downlink-hosted client behind
+// a Cloudflare Worker was the second implementation it was shaped for. That was examined and **refused**;
+// don't rebuild the case for it without new facts. Quota follows the OAuth client's project and nothing
+// redirects it — a user's API key cannot be combined with someone else's client to move the charge, since
+// on an OAuth-authorized request the key is neither needed nor used — so one hosted client would put every
+// user's caption spend on one 10,000-unit pool: 40 videos a day across everyone, where CAPTIONS_PER_REFRESH
+// alone is half that in a single refresh. Raising it means a compliance audit against Developer Policy
+// III.E.4's 30-day cap on stored API data, which is a formal Google opinion on Downlink's permanent archive
+// that a user-owned client is never asked for. And the saving was small: users create a Cloud project and
+// an API key regardless, since everything except captions runs on the key. The broker interface stays
+// because it names the three token operations in one place and lets googleTokenBroker be checked without a
+// plugin. See ROADMAP.md.
 //
 // **Loopback redirect with PKCE is the only flow open to a desktop plugin** — see
 // youtube-oauth-loopback.ts for why. Google still requires the client secret at the token endpoint for
@@ -310,6 +319,44 @@ export function accountLabel(account: DownlinkYouTubeAccount): string {
 	return account.handle || account.title;
 }
 
+/**
+ * How long Google lets a refresh token live while a consent screen is in Testing.
+ *
+ * Verified against Google's OAuth 2.0 documentation: the seven-day expiry applies to an **external** user
+ * type at publishing status **Testing**, and to nothing else. Almost every Downlink user is exactly that,
+ * because the alternatives are a Google Workspace organization (Internal) or pressing a "Publish app"
+ * button whose own dialog talks about verification. So a connection dying weekly is the normal case here
+ * rather than a fault, and it is worth predicting rather than only reporting.
+ */
+export const TESTING_TOKEN_LIFETIME_MS = 7 * 24 * 60 * 60 * 1000;
+
+/** Clock skew allowance before a success is read as proof of a connection that outlives Testing. */
+const LONG_LIVED_MARGIN_MS = 60 * 60 * 1000;
+
+function connectionAge(account: DownlinkYouTubeAccount, now: number): number | undefined {
+	const connectedAt = Date.parse(account.connectedAt);
+	return Number.isFinite(connectedAt) ? now - connectedAt : undefined;
+}
+
+/**
+ * Whether the connection should be offered for reconnection, on the dashboard and in the settings tab.
+ *
+ * Two halves. `needsReconnect` is the certain one, set after a refresh Google actually refused. The other
+ * is a prediction off `connectedAt`, and it exists to close a real gap: a token that dies at day seven is
+ * only discovered when a refresh next runs, which can be a whole refresh interval later, during which
+ * nothing on screen says captions have stopped.
+ *
+ * `longLived` is what keeps the prediction from becoming permanent noise — see the field. An unparseable
+ * `connectedAt` predicts nothing rather than nagging forever; unlike captionDue's "when in doubt, ask",
+ * the cost of being wrong here is a button that never goes away, and the certain half still catches it.
+ */
+export function youtubeReconnectDue(account: DownlinkYouTubeAccount, now = Date.now()): boolean {
+	if (account.needsReconnect === true) return true;
+	if (account.longLived === true) return false;
+	const age = connectionAge(account, now);
+	return age !== undefined && age >= TESTING_TOKEN_LIFETIME_MS;
+}
+
 // ---------------------------------------------------------------------------------------------------
 // Access tokens: in memory for their hour, refreshed on demand, once more on a 401.
 
@@ -395,10 +442,22 @@ async function accessToken(
 		throw error;
 	}
 
-	// A refresh that worked is the proof the flag was about another device's token, or a stale one.
-	if (plugin.settings.youtubeAccount?.needsReconnect && plugin.settings.youtubeAccount.secretId === account.secretId) {
-		delete plugin.settings.youtubeAccount.needsReconnect;
-		await plugin.saveSettings();
+	// A refresh that worked is the proof the flag was about another device's token, or a stale one. The
+	// same success past the Testing window is proof of something else — that this connection isn't subject
+	// to it — which is what stops the dashboard predicting a weekly reconnect that never comes.
+	const live = plugin.settings.youtubeAccount;
+	if (live?.secretId === account.secretId) {
+		let changed = false;
+		if (live.needsReconnect) {
+			delete live.needsReconnect;
+			changed = true;
+		}
+		const age = connectionAge(live, Date.now());
+		if (live.longLived !== true && age !== undefined && age > TESTING_TOKEN_LIFETIME_MS + LONG_LIVED_MARGIN_MS) {
+			live.longLived = true;
+			changed = true;
+		}
+		if (changed) await plugin.saveSettings();
 	}
 
 	remember(account.secretId, grant);
