@@ -71,6 +71,15 @@ to see whether an undocumented field rides along.
 
 **Where it lands:** the playlist note gains the show designation beside `is-podcast`, written by the
 same rule — set-or-delete, and no key at all when YouTube didn't say, as `parsePodcastStatus` does.
+**The file explorer badges it `tv`**, which is reserved for this and used for nothing else meanwhile.
+That follows the podcast badge shipped for `is-podcast` (`podcastPlaylistIcon` in
+`src/ui/file-explorer.ts`, `audio-lines`), and it is the whole reason a badge on an individual
+playlist note earns its place at all: the folder already says these are playlists, so the only thing
+worth marking is which of them a creator publishes as something more — and a channel that publishes
+both a podcast and a show wants the two told apart at a glance. `tv` is in the bundled Lucide set
+(verified against `obsidian-1.13.7.asar`, where it is an unquoted single-word key — the grep trap the
+`smartphone` note in CLAUDE.md describes). Nothing else has to change: the badge is a frontmatter read
+in a pass that already runs, so a show designation landing on the note is the whole of the work.
 Video notes in a show gain `season-number` / `episode-number`, matching podcast episodes exactly.
 `playlistItems.snippet.position` is free on the enumeration call `fetchPlaylistVideoIds` already
 makes and is the natural source of episode order — but **only once a show flag exists**: a position

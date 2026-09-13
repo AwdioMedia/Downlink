@@ -5,7 +5,8 @@
 //    it is, taken from its folder note — a feed's folder gets its feed type's icon (rss /
 //    tv-minimal-play), a playlist folder gets list-video — as is a container note that's been moved
 //    out of its folder. Item-level (episode/video) notes are intentionally left unbadged here — see
-//    src/ui/channel-note-tab-icon.ts for their tab-only icon.
+//    src/ui/channel-note-tab-icon.ts for their tab-only icon. The one badge that isn't a content
+//    type is the podcast mark on an individual playlist note — see `podcastPlaylistIcon`.
 //  - **Hiding the folder note**: a channel or playlist note lives inside the folder it describes as
 //    `index.md`, and the folder is what opens it, so listing the file as well would be the same
 //    thing twice — and "index" reads as an item alongside the notes it describes.
@@ -19,7 +20,7 @@
 // (expand/collapse, vault changes, a newly created feed folder, etc.), since Obsidian recreates
 // that DOM freely.
 
-import { debounce, Keymap, setIcon, setTooltip, WorkspaceLeaf } from 'obsidian';
+import { debounce, Keymap, setIcon, setTooltip, TFile, WorkspaceLeaf } from 'obsidian';
 import DownlinkPlugin from '../main';
 import { folderNoteEntry, folderNoteFile, isFolderNote } from '../feeds/folder-note';
 import { AddNetworkModal } from './add-network-modal';
@@ -36,7 +37,9 @@ export const FEED_ICONS: Record<DownlinkFeedType, string> = {
  * channel's `Playlists` folder gets `list-video` and its `Shorts` folder a phone. Individual playlist
  * notes are deliberately absent — they're ordinary notes in that folder, and badging each one would
  * repeat what the folder they're in already says. Video notes inside `Shorts` are absent for the same
- * reason, which is also why there is no singular shorts type to leave out.
+ * reason, which is also why there is no singular shorts type to leave out. The one thing a playlist
+ * note can say that its folder doesn't is whether it's a podcast, and that's a frontmatter read rather
+ * than a content type, so it lives in `podcastPlaylistIcon` instead.
  */
 const CONTAINER_ICONS: Partial<Record<DownlinkContentType, string>> = {
 	'podcast-show': FEED_ICONS.podcast,
@@ -87,6 +90,18 @@ export function registerFileExplorerBehaviors(plugin: DownlinkPlugin): void {
 	// A feed's folder note appearing, moving, or being deleted changes what's hidden and what's
 	// badged, and none of those necessarily redraw the explorer subtree the observer is watching.
 	plugin.registerEvent(plugin.events.on('data-changed', () => scheduleApply()));
+
+	// The podcast mark is the one badge read off a note's frontmatter rather than off the manifest, so
+	// it's the one that can land with no vault event behind it: `is-podcast` reaches the metadata cache
+	// some time after the refresh that wrote it, because the cache catches up asynchronously (the
+	// `is-short` lesson). Guarded to tracked playlist notes — `getByPath` is a Map lookup — so an
+	// ordinary edit anywhere else in the vault costs that and nothing more.
+	plugin.registerEvent(
+		plugin.app.metadataCache.on('changed', (file) => {
+			if (plugin.manifestStore.getByPath(file.path)?.contentType !== 'youtube-playlist') return;
+			scheduleApply();
+		}),
+	);
 
 	registerFolderNoteClick(plugin);
 
@@ -212,7 +227,35 @@ function folderIcon(plugin: DownlinkPlugin, path: string | undefined): string | 
 function fileIcon(plugin: DownlinkPlugin, path: string | undefined): string | undefined {
 	if (!path) return undefined;
 	const entry = plugin.manifestStore.getByPath(path);
-	return entry ? CONTAINER_ICONS[entry.contentType] : undefined;
+	if (!entry) return undefined;
+	if (entry.contentType === 'youtube-playlist') return podcastPlaylistIcon(plugin, path);
+	return CONTAINER_ICONS[entry.contentType];
+}
+
+/**
+ * A playlist the channel has marked as a podcast in YouTube Studio, and nothing else about it.
+ *
+ * The one exception to leaving individual playlists unbadged, and it survives that rule rather than
+ * breaking it: the folder already says these are playlists, so a badge repeating that would be the
+ * same thing twice — but nothing in the explorer says which of them the creator publishes as a
+ * podcast, which is exactly what someone opening a channel's `Playlists` folder is scanning for. It
+ * takes `FEED_ICONS.podcast` rather than a mark of its own, because it is the same fact a podcast
+ * feed's own folder carries, one medium over; reading it from there is what keeps the two from
+ * drifting apart.
+ *
+ * `=== true` specifically, the rule the key is written under: undefined means YouTube didn't say,
+ * which is not a yes.
+ *
+ * The metadata cache only — this is a synchronous DOM pass, so there is no fallback read to make (the
+ * `noteFrontmatter` shape needs an await). A note the cache hasn't indexed yet simply goes unbadged
+ * until it has, which is what the `changed` subscription above is for.
+ */
+function podcastPlaylistIcon(plugin: DownlinkPlugin, path: string): string | undefined {
+	const file = plugin.app.vault.getAbstractFileByPath(path);
+	if (!(file instanceof TFile)) return undefined;
+
+	const fm = plugin.app.metadataCache.getFileCache(file)?.frontmatter;
+	return fm?.['is-podcast'] === true ? FEED_ICONS.podcast : undefined;
 }
 
 function applyBadge(titleEl: HTMLElement, icon: string | undefined): void {
