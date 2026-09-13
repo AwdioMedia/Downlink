@@ -269,6 +269,23 @@ export interface YouTubeVideo {
 	 */
 	isShort?: boolean;
 	/**
+	 * The channel that actually uploaded this video, when that is **not** the feed's own channel.
+	 *
+	 * YouTube's collaborators feature gives a video one canonical uploader and up to five collaborator
+	 * channels. It is published into every collaborator's subscriber feed, but it lives only on the
+	 * uploader's channel — so it appears in no collaborator's uploads playlist and in no collaborator's
+	 * Atom feed, which is why a channel can hold a podcast whose episodes Downlink could not see. The
+	 * videos resource names no collaborators at all, on any part, so the one place this is knowable is a
+	 * playlist row's `snippet.videoOwnerChannelId` — see src/feeds/youtube-collaborator-videos.ts.
+	 *
+	 * **Set only where the uploader differs from the feed's channel**, so an ordinary feed-carried or
+	 * walked video leaves both absent and its note stays byte-identical to what it has always been.
+	 * `ownerChannelTitle` becomes the note's `uploaded-by`; the id is what the pass filters on and
+	 * reaches no note.
+	 */
+	ownerChannelId?: string;
+	ownerChannelTitle?: string;
+	/**
 	 * The video's description. From the Atom feed for a video in its window; from videos.list for a
 	 * back-catalogue video walked out of the uploads playlist, which has no feed entry — see
 	 * YouTubeVideoDetails.description for why not the playlist row's own copy.
@@ -736,6 +753,21 @@ export interface DownlinkFeed {
 	 * feeds couldn't keep. The feed settings modal offers the switch only where that gate passes.
 	 */
 	ingestCaptions?: boolean;
+	/**
+	 * Which generation of the collaborator-video pass has read this channel's podcast playlists — see
+	 * COLLABORATOR_WALK_VERSION in src/feeds/youtube-collaborator-videos.ts. YouTube feeds only.
+	 *
+	 * A video a collaborating channel uploaded is in none of this channel's own uploads, so the library
+	 * walk structurally cannot reach it and `libraryWalkVersion` says nothing about whether it has been
+	 * looked for. Hence a counter of its own rather than a bump of that one: bumping the walk would
+	 * re-read every channel's uploads in every vault to find nothing, and — because `firstWalk` is
+	 * derived from its version gate — would stamp `descriptionSweepAt` on every YouTube feed,
+	 * postponing the weekly sweep by a week for precisely the reason that field's own doc refuses.
+	 *
+	 * Recorded only for a pass that completed, and cleared otherwise, so a failure resumes on the next
+	 * refresh at the cost of the podcast playlists' own pages.
+	 */
+	collaboratorWalkVersion?: number;
 }
 
 /** Keyed by feedId. */

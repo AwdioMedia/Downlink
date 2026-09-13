@@ -219,10 +219,17 @@ Caption ingestion (see CLAUDE.md, "YouTube captions, and the account behind them
 ### Filtering shorts out of a channel's library
 
 `README.md` once advertised "choose to include shorts" and nothing implemented it. Half of it exists
-now: every video in a channel's library carries an accurate `is-short`, from the Atom feed's
+now: nearly every video in a channel's library carries an accurate `is-short`, from the Atom feed's
 `/shorts/` URL inside the feed's window and from the derived `UUSH…` playlist for the back catalogue
 (see `fetchShortVideoIds`). What doesn't exist is a *choice* — a channel that is 40% shorts ingests
 all of them.
+
+**The exception, and it is the one that would trap a filter.** A video ingested from a podcast playlist
+because a *collaborating* channel uploaded it carries no `is-short` at all: it is in neither the Atom
+window nor this channel's `UUSH…`, and an empty shorts set means this channel has never posted one
+rather than this video isn't one. So a filter here must file on `=== true` and treat undefined as
+"include", the same direction the sweep already takes — a truthiness test would silently drop every
+collaborator video along with the shorts.
 
 **What it would be:** a per-feed setting with a vault default, absent meaning inherit, read through a
 one-line resolver — the arrangement `embedsSourceXml` documents. The walk already has the shorts set
@@ -438,8 +445,18 @@ podcast — the Pushkin case, where a channel launches a new show as a new playl
 A denylist keeps re-adding whatever the user said no to as soon as the channel makes another one. The
 third option, an allowlist plus a "3 new playlists not being ingested" count on the dashboard, is the
 only one that's both exact and visible, and it is a lot of surface for a problem nobody has reported.
-Note that the videos *inside* a playlist were never the concern: only videos already in the vault are
-recorded as members, so another creator's video in a channel's playlist has never produced a note.
+Note that the videos *inside* a playlist were the concern for exactly one kind of playlist, and that
+part has since changed: a playlist the channel has **marked as a podcast** now ingests the videos in it
+that the channel did not upload, because a collaborator's upload is in no uploads playlist and no Atom
+feed and that is the only place it is visible — see CLAUDE.md, "A collaborator's upload lives on the
+uploader's channel". For every other playlist the sentence still holds: only videos already in the vault
+are recorded as members, so another creator's video in a curated playlist still produces no note.
+
+**What that re-opens, scoped to podcast playlists only.** A creator who marks a curation playlist as a
+podcast pulls other channels' videos in wholesale. No cap was added, and a cap is the wrong first reach:
+"In the Booth with Babish" is *majority* collaborator-uploaded — seven of its nine episodes — so any cap
+tuned to catch abuse breaks the motivating case. If this ever bites, the signal to reach for is the
+podcast designation being the publisher's own claim about their own show, not a count.
 
 ### A per-item link/unlink door
 
@@ -459,6 +476,29 @@ Studio checkbox — or one whose videos sit in the uploads playlist and no playl
 gets the item-level pass. The matching would work unchanged; what's missing is a way to say "this
 playlist (or this whole channel) mirrors that show" without YouTube's flag. That is a container-level
 choice first, and the item links follow from it exactly as they do today.
+
+**The stakes rose when the same flag became an ingestion gate.** A channel that mirrors a show without
+ticking the box now loses more than item links: any episode a collaborating channel uploaded is not
+ingested at all, because the podcast designation is what authorises reading that playlist. The gate was
+chosen because it is the publisher's own assertion and therefore defensible against the
+uploads-playlist rule; a hand-made "this playlist mirrors that show" link would be an assertion too,
+and arguably a stronger one. Wire that in here if this container-level choice is ever built.
+
+### One video, two channels, two notes
+
+A video published by two channels a user tracks gets a note under each — see CLAUDE.md, "A
+collaborator's upload lives on the uploader's channel", for why that is the decision rather than an
+oversight (a file has one parent folder; a shared note would leave one channel's archive incomplete;
+first-come-wins would make the vault depend on add order). The two notes are unaware of each other.
+
+**What could be built, and what it must not break.** Linking them the way a podcast and its YouTube
+simulcast are linked would make the relationship legible, and `uploaded-by` already names the other
+channel. What it needs first is a cross-feed identity for a source id: the manifest has `getByFeedUrl`
+and a path index and nothing keyed by `sourceId`, and `dropDuplicateItems` deliberately keys on
+`feedUrl + sourceId` because two records under one feed are Downlink's own doing while two under two
+feeds are not. Any index added here must not quietly turn the second kind into a duplicate to be
+trashed. The same question covers one podcast served by two RSS feeds, which Downlink already
+duplicates today, so it should be answered once for both rather than for YouTube alone.
 
 ### A YouTube channel's description in the note body
 

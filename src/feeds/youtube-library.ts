@@ -8,7 +8,11 @@
 //
 // **The uploads playlist, never the channel's own playlists.** A channel's playlists can hold other
 // creators' videos; the uploads playlist holds nothing but its own uploads. Enumerating the playlists
-// instead would fill a vault with notes about channels the user never subscribed to.
+// instead would fill a vault with notes about channels the user never subscribed to. That stays true
+// of *the library*, and this module holds to it. The one video class it puts out of reach — an upload
+// by a channel this one collaborated with, which lives on the uploader's channel and so is in neither
+// the uploads playlist nor the Atom feed — is reached by a narrower pass under two exact gates, in
+// src/feeds/youtube-collaborator-videos.ts. It is not a catalogue built from playlists.
 //
 // Once per feed for the back catalogue — `libraryWalkVersion` is what stops it — and afterwards the
 // Atom feed goes back to being the cheap signal for "are there new videos?". But that signal has a

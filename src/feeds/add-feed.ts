@@ -203,9 +203,10 @@ export async function addFeed(
  *
  * Costs one `playlists.list` call, plus ceil(N/50) per *podcast* playlist to read the video ids a
  * suggestion is made from. That's a few units for the one to three playlists a channel marks, and it is
- * knowingly paid twice — the refresh a moment later enumerates the same playlists for their membership.
- * Reusing this pass's ids would mean threading them through `syncPlaylists`' own change detection, which
- * is a lot of coupling to save four units once per feed.
+ * knowingly paid twice — the refresh a moment later enumerates the same playlists, now in the
+ * collaborator pass, whose answer syncPlaylists then reuses rather than making a third read. Reusing
+ * *this* pass's ids on top would mean threading them through a refresh that hasn't started yet, to
+ * save a few units once per feed.
  *
  * Every failure here degrades to no question at all: the playlists are enrichment, and a channel that
  * can't be asked about should still be added.

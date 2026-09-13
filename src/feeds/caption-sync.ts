@@ -171,6 +171,12 @@ export async function syncYouTubeCaptions(
 		.getByFeedUrl(feed.feedUrl)
 		.filter((entry) => entry.contentType === 'youtube-video' && isTranscriptUntracked(entry))
 		.map((entry) => ({ entry, ...facts(plugin, entry, itemsById.get(entry.sourceId)) }))
+		// A video this channel did not upload is one YouTube will never serve captions for: a track goes
+		// only to the account managing that video, and the feed-level gate above has already established
+		// that the connected account manages *this channel*. So a collaborator’s upload, ingested from a
+		// podcast playlist, is skipped rather than asked about — asking costs 50 units to be told
+		// something already known. See src/feeds/youtube-collaborator-videos.ts.
+		.filter(({ uploadedBy }) => uploadedBy === undefined)
 		// With the auto-generated fallback off, a video YouTube flags as captionless can only cost a
 		// listing that finds nothing to take. Only an explicit `false` skips: the flag's meaning for a
 		// video with an auto-generated track alone is not documented, and an absent value is no opinion.
@@ -202,17 +208,21 @@ export async function syncYouTubeCaptions(
 				break;
 			}
 
-			if (captions.status === 'forbidden') {
-				summary.remaining += batch.length - index;
-				summary.stopped = {
-					reason: 'forbidden',
-					message: "YouTube refused to list this channel's captions — the connected account may not manage it",
-				};
-				break;
-			}
-
 			const now = new Date().toISOString();
 			entry.captionsCheckedAt = now;
+
+			// A listing YouTube refuses is now about **this video**, not this channel: the gate at the top
+			// has already established that the connected account manages the channel, so a 403 here means
+			// the video isn't its upload — a collaborator's, most likely. Settled like any other refusal
+			// rather than breaking the batch, which is what it used to do: unstamped, the video stayed a
+			// candidate, sorted newest-first again, and killed caption ingestion for the whole channel on
+			// every refresh after it, at 50 units a time.
+			if (captions.status === 'forbidden') {
+				claim(entry, []);
+				entry.captionRefusedAt = now;
+				summary.refused++;
+				continue;
+			}
 
 			if (captions.status === 'refused') {
 				claim(entry, []);
@@ -277,14 +287,16 @@ function facts(
 	plugin: DownlinkPlugin,
 	entry: DownlinkManifestEntry,
 	item: YouTubeVideo | undefined,
-): { publishedAt: string | undefined; hasCaptions: boolean | undefined } {
+): { publishedAt: string | undefined; hasCaptions: boolean | undefined; uploadedBy: string | undefined } {
 	const file = plugin.app.vault.getAbstractFileByPath(entry.path);
 	const fm = file instanceof TFile ? plugin.app.metadataCache.getFileCache(file)?.frontmatter : undefined;
 	const published = fm?.published as unknown;
 	const flagged = fm?.['has-captions'] as unknown;
+	const uploader = fm?.['uploaded-by'] as unknown;
 	return {
 		publishedAt: item?.publishedAt ?? (typeof published === 'string' ? published : undefined),
 		hasCaptions: item?.hasCaptions ?? (typeof flagged === 'boolean' ? flagged : undefined),
+		uploadedBy: item?.ownerChannelTitle ?? (typeof uploader === 'string' ? uploader : undefined),
 	};
 }
 

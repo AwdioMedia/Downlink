@@ -243,16 +243,23 @@ interface ApiPlaylistEntry {
 }
 
 /**
- * Shape of the subset of playlistItems.list we read when walking a channel's *uploads* playlist,
- * where each entry has to stand in for an Atom `<entry>` rather than merely name a video.
+ * Shape of the subset of playlistItems.list we read when a row has to stand in for an Atom
+ * `<entry>` rather than merely name a video — a channel's *uploads* playlist, and a podcast playlist
+ * being read for videos the channel did not upload.
  *
  * Deliberately no `description`: that comes from videos.list, which withVideoDetails already calls
  * for every walked video, and whose copy is known to be the full text.
  */
-interface ApiUploadsItem {
+interface ApiPlaylistRow {
 	snippet?: {
 		title?: string;
 		thumbnails?: Record<string, { url?: string } | undefined>;
+		/** The channel that uploaded the video. **Not** `snippet.channelId`, which is whoever added the
+		 *  row to the playlist: for an uploads playlist the two agree, and for any other playlist they
+		 *  need not. Absent on a deleted or private placeholder row, which is why callers test presence
+		 *  rather than difference — `!== channelId` alone reads "didn't say" as "somebody else". */
+		videoOwnerChannelId?: string;
+		videoOwnerChannelTitle?: string;
 	};
 	contentDetails?: {
 		videoId?: string;
@@ -516,6 +523,10 @@ export async function fetchVideoCategories(apiKey: string): Promise<Map<string, 
  * Lists the playlists a channel publishes. Only the channel's own — the API has **no reverse
  * lookup** from a video to the playlists containing it, so third-party playlists a video appears in
  * are simply not discoverable at any price.
+ *
+ * Two callers, one call: syncPlaylists mirrors these as notes, and the collaborator pass reads the
+ * podcast-marked ones for videos the channel published but did not upload. The pass runs first and
+ * hands its answer on, so a refresh makes this call once.
  */
 export async function fetchChannelPlaylists(apiKey: string, channelId: string): Promise<YouTubePlaylist[]> {
 	// `status` rides along on a call already being made — quota is charged per call, not per part.
@@ -616,7 +627,9 @@ export interface YouTubeUploadsWalk {
  *
  * **The uploads playlist, never the channel's own playlists**, and that isn't a preference: a
  * channel's playlists can hold other creators' videos, where the uploads playlist holds nothing but
- * its own. `fetchChannelPlaylists` answers a different question and must not be used for this.
+ * its own. `fetchChannelPlaylists` answers a different question and must not be used to build *this*
+ * — the library. A playlist the channel has marked as a podcast is a separate and much narrower
+ * source, read by fetchPlaylistVideos below for the videos this walk structurally cannot see.
  *
  * **Nothing here throws.** A failed page ends the walk with what it has and an `end` of 'error',
  * which is what the caller reads to decide the library still hasn't been read. Swallowing it hides
@@ -633,7 +646,7 @@ export async function fetchUploadsPlaylistVideos(
 	uploadsPlaylistId: string,
 	options: { onProgress?: (found: number) => void; maxPages?: number } = {},
 ): Promise<YouTubeUploadsWalk> {
-	const { items, end } = await listAllPages<ApiUploadsItem>(
+	const { items, end } = await listAllPages<ApiPlaylistRow>(
 		apiKey,
 		'playlistItems',
 		['snippet', 'contentDetails', 'status'],
@@ -643,25 +656,8 @@ export async function fetchUploadsPlaylistVideos(
 
 	const videos: YouTubeVideo[] = [];
 	for (const item of items) {
-		const videoId = item.contentDetails?.videoId;
-		const title = item.snippet?.title;
-		const publishedAt = parsePubDate(item.contentDetails?.videoPublishedAt);
-		// An upload taken private, or deleted, is still listed as a placeholder. Both tests are
-		// structural because the placeholder's *title* is localized — matching "Private video" would
-		// ingest every one of them for a non-English user and none for an English one.
-		if (!videoId || !title || !publishedAt) continue;
-		if (item.status?.privacyStatus === 'private') continue;
-
-		videos.push({
-			videoId,
-			title,
-			// Deliberately the 4:3 `high`, not the 16:9 pick a playlist cover takes: the Atom feed hands
-			// every video in its window `hqdefault.jpg`, and a walked video's `thumbnail-url` should be the
-			// size the feed would have written, or one field means two things across one channel.
-			// Nothing crops a video's thumbnail — Preview shows the embed instead.
-			thumbnailUrl: pickThumbnail(item.snippet?.thumbnails),
-			publishedAt,
-		});
+		const video = playlistItemVideo(item);
+		if (video) videos.push(video);
 	}
 
 	return { videos, end };
@@ -759,6 +755,78 @@ export async function fetchPlaylistVideoIds(apiKey: string, playlistId: string):
 	return items
 		.map((item) => item.contentDetails?.videoId)
 		.filter((videoId): videoId is string => typeof videoId === 'string');
+}
+
+/**
+ * One playlistItems row as a YouTubeVideo, or undefined for a row naming no usable video.
+ *
+ * Shared by every full-row read of a playlist, so the uploads walk and the collaborator pass cannot
+ * drift about what a row means. It deliberately sets **no** owner fields: in an uploads playlist the
+ * uploader is the channel itself, so a row that carried `ownerChannelTitle` would put an
+ * `uploaded-by` on every video in the vault. fetchPlaylistVideos attaches them where they mean
+ * something.
+ */
+function playlistItemVideo(item: ApiPlaylistRow): YouTubeVideo | undefined {
+	const videoId = item.contentDetails?.videoId;
+	const title = item.snippet?.title;
+	const publishedAt = parsePubDate(item.contentDetails?.videoPublishedAt);
+	// An upload taken private, or deleted, is still listed as a placeholder. Both tests are
+	// structural because the placeholder's *title* is localized — matching "Private video" would
+	// ingest every one of them for a non-English user and none for an English one.
+	if (!videoId || !title || !publishedAt) return undefined;
+	if (item.status?.privacyStatus === 'private') return undefined;
+
+	return {
+		videoId,
+		title,
+		// Deliberately the 4:3 `high`, not the 16:9 pick a playlist cover takes: the Atom feed hands
+		// every video in its window `hqdefault.jpg`, and a walked video's `thumbnail-url` should be the
+		// size the feed would have written, or one field means two things across one channel.
+		// Nothing crops a video's thumbnail — Preview shows the embed instead.
+		thumbnailUrl: pickThumbnail(item.snippet?.thumbnails),
+		publishedAt,
+	};
+}
+
+/**
+ * Every video in a playlist as a full row, each carrying the channel that uploaded it.
+ *
+ * `fetchPlaylistVideoIds` above answers "what is in this playlist"; this answers "what is in it, and
+ * who published each one" — which is the only way to reach a video a *collaborating* channel
+ * uploaded, since such a video appears in no uploads playlist and no Atom feed of the channel it was
+ * published under. See src/feeds/youtube-collaborator-videos.ts.
+ *
+ * **Same endpoint, same pages, same cost.** Quota is charged per call rather than per part, so asking
+ * for snippet and status alongside contentDetails is free.
+ *
+ * **Throws on a failed page rather than returning what it has**, `tolerateFailure` being off — the
+ * rule every membership enumeration keeps, because a half-read playlist that looked whole would
+ * strip the `playlists` key off every video below the lost page. `end` is returned for the same
+ * reason: only 'end' means this is the whole list, and a caller recording membership must check it.
+ */
+export async function fetchPlaylistVideos(
+	apiKey: string,
+	playlistId: string,
+): Promise<{ videos: YouTubeVideo[]; end: PageWalkEnd }> {
+	const { items, end } = await listAllPages<ApiPlaylistRow>(
+		apiKey,
+		'playlistItems',
+		['snippet', 'contentDetails', 'status'],
+		{ playlistId },
+	);
+
+	const videos: YouTubeVideo[] = [];
+	for (const item of items) {
+		const video = playlistItemVideo(item);
+		if (!video) continue;
+
+		const ownerChannelId = item.snippet?.videoOwnerChannelId;
+		videos.push(
+			ownerChannelId ? { ...video, ownerChannelId, ownerChannelTitle: item.snippet?.videoOwnerChannelTitle } : video,
+		);
+	}
+
+	return { videos, end };
 }
 
 /** What Downlink reads out of a channel search. Everything but `channelId` is for the user's eyes —

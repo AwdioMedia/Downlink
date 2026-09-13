@@ -71,6 +71,11 @@ import {
 	walkChannelLibrary,
 	windowSlipped,
 } from './youtube-library';
+import {
+	COLLABORATOR_WALK_VERSION,
+	CollaboratorWalkResult,
+	walkCollaboratorVideos,
+} from './youtube-collaborator-videos';
 import { syncShorts } from './youtube-shorts';
 import { descriptionSweepDue, sweepYouTubeDescriptions } from './youtube-description-sweep';
 import { CaptionSyncSummary, captionsSentence, syncYouTubeCaptions } from './caption-sync';
@@ -228,6 +233,17 @@ export async function refreshFeed(
 		/** What the YouTube branch's uploads-playlist walk did, if anything. Podcast feeds never walk. */
 		let library: LibraryWalkResult = { videos: [], walked: false, complete: false, firstWalk: false };
 		/**
+		 * What this channel's podcast playlists hold that it did not upload, and the playlist reads that
+		 * found it — see src/feeds/youtube-collaborator-videos.ts.
+		 */
+		let collaborators: CollaboratorWalkResult = {
+			videos: [],
+			playlists: [],
+			members: new Map(),
+			walked: false,
+			complete: false,
+		};
+		/**
 		 * Set when the uploads page that stood in for the feed during an outage may itself have slid past
 		 * videos. Read at the stamps below, because there is no window for the *next* refresh to notice it
 		 * on — that page has just tracked everything a window would have shown. See RecentUploads.
@@ -254,13 +270,16 @@ export async function refreshFeed(
 			const networkNote = await syncPodcastNetworkNote(plugin, feedNetworkPath(feed), feed);
 			await updateChannelNote(plugin, feed, parsed.podcast, networkNote, countEpisodes(parsed.episodes));
 		} else {
-			// Three sources, and each answers something the others can't. The Atom feed is the cheap
+			// Four sources, and each answers something the others can't. The Atom feed is the cheap
 			// **polling signal** — it's what answers "are there new videos?" for nothing, and it carries
 			// the entries for the ~15 it holds. The Data API is the **metadata source**: everything
-			// written to the channel note comes from channels.list, which is why a key is mandatory. And
-			// the channel's uploads playlist is the **library** — walked once per feed, because a fixed
-			// 15-entry window puts a channel's back catalogue out of reach at any price. See
-			// src/feeds/youtube-library.ts and src/feeds/youtube-api.ts.
+			// written to the channel note comes from channels.list, which is why a key is mandatory. The
+			// channel's uploads playlist is the **library** — walked once per feed, because a fixed
+			// 15-entry window puts a channel's back catalogue out of reach at any price. And a playlist
+			// the channel has **marked as a podcast** is the only place a video it published but did not
+			// upload is visible at all: a collaborator's upload lives on the uploader's channel, so it is
+			// in none of the three above. See src/feeds/youtube-library.ts,
+			// src/feeds/youtube-collaborator-videos.ts and src/feeds/youtube-api.ts.
 			const apiKey = requireYouTubeApiKey(plugin.app, plugin.settings.youtubeApiKeySecretId);
 			// With the feed in hand, the channel record and the window come out of it. Without it, the record
 			// is built from the id the feed URL carries and the window is read from the uploads playlist
@@ -300,28 +319,40 @@ export async function refreshFeed(
 					recentUploadsSlipped = !recent.continuous;
 				}
 			}
+			// The fourth source. **After** the outage branch above, not before it: fetchRecentUploads
+			// throws and fails the whole refresh, so running first would spend quota on a pass that is
+			// about to abort — and by here feedVideos is settled, so the merge is one shape. It reads the
+			// podcast playlists syncPlaylists was going to read anyway and hands them on below, so a
+			// playlist is read once per refresh rather than twice.
+			collaborators = await walkCollaboratorVideos(plugin, feed, apiKey, channel, entryBySourceId, {
+				force: options.rereadLibrary === true,
+			});
 			// withVideoDetails after the merge, so the back catalogue gets its durations, categories and
-			// descriptions in the same batched videos.list pass the window's new videos get.
+			// descriptions in the same batched videos.list pass the window's new videos get. mergeUploads
+			// twice rather than one concatenation: it owns both the dedupe and the already-tracked drop,
+			// and returns its input by identity when there is nothing to add — which is what keeps a
+			// steady-state refresh provably unchanged by any of this.
 			items = await withVideoDetails(
 				plugin,
 				apiKey,
-				mergeUploads(feedVideos, library.videos, entryBySourceId),
+				mergeUploads(
+					mergeUploads(feedVideos, library.videos, entryBySourceId),
+					collaborators.videos,
+					entryBySourceId,
+				),
 				entryBySourceId,
 			);
 			// Deferred until after the item loop below, so newly created video notes exist to be
 			// linked — see the playlistSync call after it. The walk is what forces membership: see
 			// syncPlaylists.
 			playlistSync = () =>
-				syncPlaylists(
-					plugin,
-					feed,
-					channel.channelId,
-					apiKey,
+				syncPlaylists(plugin, feed, channel.channelId, apiKey, {
 					// A completed walk, or a repair that trashed a twin the playlist notes were linking to — see
 					// DownlinkFeed.rebuildPlaylistMembership.
-					(library.walked && library.complete) || feed.rebuildPlaylistMembership === true,
-					options.podcastLinks,
-				);
+					forceMembership: (library.walked && library.complete) || feed.rebuildPlaylistMembership === true,
+					podcastLinks: options.podcastLinks,
+					prefetched: collaborators,
+				});
 			// The rest of the library, once a week — the loop below reaches only the window. Not in the
 			// refresh that just completed the walk: every note is then either in that window or freshly
 			// created with its hashes seeded, so a sweep would spend ceil(N/50) units to learn nothing. The
@@ -448,6 +479,13 @@ export async function refreshFeed(
 			// window left to detect it on. A no-op where the field was never set.
 			delete feed.libraryWalkVersion;
 		}
+		// The collaborator pass keeps a version of its own, for the reason COLLABORATOR_WALK_VERSION
+		// gives. Recorded only for a pass that read every podcast playlist it meant to, and cleared
+		// otherwise so the next refresh retries at the cost of those pages alone — a no-op where it was
+		// never set. Nothing here touches descriptionSweepAt: this pass creates notes with their hashes
+		// seeded, exactly as the item loop does for any other new video.
+		if (collaborators.walked && collaborators.complete) feed.collaboratorWalkVersion = COLLABORATOR_WALK_VERSION;
+		else if (collaborators.walked) delete feed.collaboratorWalkVersion;
 		await plugin.feedRegistry.update(feed);
 
 		if (newItemCount > 0) {
@@ -772,16 +810,33 @@ async function syncPlaylists(
 	feed: DownlinkFeed,
 	channelId: string,
 	apiKey: string,
-	forceMembership = false,
-	/**
-	 * Podcast links the user just chose, applied as each playlist note is written — see
-	 * src/feeds/podcast-playlist-link.ts. Only ever supplied by the add-feed flow, where the notes don't
-	 * exist yet; an ordinary refresh passes nothing and never touches the key.
-	 */
-	podcastLinks?: PodcastLinkChoices,
+	options: {
+		/**
+		 * Re-enumerate every playlist's membership whatever its own count says — a completed library walk,
+		 * or a repair that trashed a twin the playlist notes were linking to. See
+		 * DownlinkFeed.rebuildPlaylistMembership.
+		 */
+		forceMembership?: boolean;
+		/**
+		 * Podcast links the user just chose, applied as each playlist note is written — see
+		 * src/feeds/podcast-playlist-link.ts. Only ever supplied by the add-feed flow, where the notes don't
+		 * exist yet; an ordinary refresh passes nothing and never touches the key.
+		 */
+		podcastLinks?: PodcastLinkChoices;
+		/**
+		 * What the collaborator pass already read this refresh — see youtube-collaborator-videos.ts. It
+		 * makes the same playlists.list call and enumerates the same podcast playlists under the same
+		 * change detector, so taking its answers is the whole of what keeps a playlist read once per
+		 * refresh rather than twice.
+		 */
+		prefetched?: CollaboratorWalkResult;
+	} = {},
 ): Promise<void> {
+	const { forceMembership = false, podcastLinks, prefetched } = options;
+
 	try {
-		const playlists = await fetchChannelPlaylists(apiKey, channelId);
+		// Made once per refresh: the collaborator pass needs the same list, and gets here first.
+		const playlists = prefetched?.walked === true ? prefetched.playlists : await fetchChannelPlaylists(apiKey, channelId);
 		if (playlists.length === 0) return;
 
 		const { vault } = plugin.app;
@@ -919,11 +974,17 @@ async function syncPlaylists(
 			const previousCount = plugin.app.metadataCache.getFileCache(file)?.frontmatter?.['item-count'] as unknown;
 			const membershipChanged = forceMembership || previousCount !== playlist.itemCount;
 
-			const members = membershipChanged
-				? (await fetchPlaylistVideoIds(apiKey, playlist.playlistId))
-						.map((videoId) => noteByVideoId.get(videoId))
-						.filter((entry): entry is DownlinkManifestEntry => entry !== undefined)
-				: undefined;
+			// Already read, in full, by the collaborator pass before the item loop — the same enumeration
+			// this would make, at the same cost, from a call that also had to learn who uploaded each row.
+			// Absent means that pass skipped this playlist or couldn't finish it, so the gate above decides.
+			// It holds only playlists read to the end, which is what stops a partial list reaching
+			// syncVideoPlaylists and stripping the `playlists` key off every video below a lost page.
+			const ids =
+				prefetched?.members.get(playlist.playlistId) ??
+				(membershipChanged ? await fetchPlaylistVideoIds(apiKey, playlist.playlistId) : undefined);
+			const members = ids
+				?.map((videoId) => noteByVideoId.get(videoId))
+				.filter((entry): entry is DownlinkManifestEntry => entry !== undefined);
 			if (members) membership.set(playlist.playlistId, members);
 			const videoLinks = members
 				?.map((video) => wikilinkTo(plugin, video.path, file.path))
@@ -1720,6 +1781,14 @@ function applyItemFrontmatter(
 		// that has a real value, because a walked video is only ever in `items` on the pass that
 		// creates it — the Atom window can never re-reach it.
 		if (video.isShort !== undefined) fm['is-short'] = video.isShort;
+		// The channel that actually uploaded this video, where that is not the feed's own — YouTube's
+		// collaborators feature, and otherwise the note would present another channel's upload as this
+		// one's with nothing anywhere saying so. Write-if-present, because only the collaborator pass
+		// sets it and only where the uploader differs: every ordinary video carries neither field, so
+		// every note already in a vault stays byte-identical. A plain string, never a wikilink when the
+		// uploader happens to be tracked too — one property holding two shapes is worse in Bases than a
+		// missing one, the rule `network` already follows.
+		if (video.ownerChannelTitle) fm['uploaded-by'] = video.ownerChannelTitle;
 		// Write-if-present, not set-or-delete: a refresh only carries details for videos that didn't
 		// already have them (see withVideoDetails), so clearing on absence would wipe the values off
 		// every note it had already collected.
