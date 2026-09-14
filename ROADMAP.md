@@ -469,6 +469,46 @@ fits today — the feed settings modal is per feed, and Preview is a preview, no
 natural home is the per-feed view under Views, where a row per episode has room for a video column
 and a picker beside it. Until then the video note's `episode` key is the door.
 
+**That door now does more than write one key.** A hand-made link is a cut point for `alignBySequence`
+(CLAUDE.md, "A video is linked to the episode it is"), so two of them establish a correspondence and
+every video consistent with it is suggested. That turns this from a per-item chore into the way a
+user teaches Downlink a show whose two sides share no text at all — which raises what the door is
+worth building, and means it should sit next to whatever surfaces the resulting suggestions.
+
+### Opening boilerplate is measured only over the in-window episodes
+
+A video↔episode match on a shared opening run has to beat the longest opening two of the show's own
+episodes share, so a standing intro sentence can't match every video to every episode (`openingBoilerplate`
+in `episode-video-match.ts`). That guard reads `PreparedEpisode.words`, which `syncEpisodeLinks` fills
+only for episodes inside some video's published window — so a show publishing less often than
+fortnightly can present **fewer than two** of them, and then the guard is 0 and does nothing.
+
+**Why it wasn't fixed here.** The case it leaves open is a show with one episode in a fourteen-day
+window, where the uniqueness rule already leaves exactly one candidate and the outcome is a strength-1
+suggestion a person reads in Downlink Review. The fix is to sample the newest `FOOTER_SAMPLE` episodes'
+show notes the way `recurringVideoIds` samples their bodies, and hand the run in through
+`MatchOptions` beside `footerVideoIds` — which costs ten `readSection` calls per pass (cheap, since
+those bodies are in Obsidian's read cache by then) to guard a case that can't currently produce a wrong
+*write*. Do it if a suggestion ever lands on the wrong episode of a monthly show.
+
+### Two gaps in positional link inference
+
+`alignBySequence` pairs the videos and episodes left between confirmed links. Two things it doesn't do:
+
+**A declined suggestion blocks its segment.** Declining stamps the video keyless, which is the state a
+hand-removed link leaves and which the pass skips — so that video is neither a cut point nor free, its
+segment comes out with one fewer video than episodes, and the whole segment is refused. Safe, but one
+decline holds up its neighbours. The fix is to treat a declined video as a cut point whose episode is
+unknown, which means teaching the segment walk to tolerate a one-sided cut: the episode across from it
+has to be consumed without being paired.
+
+**Nothing re-examines a textual match that was wrong.** The alignment only ever sees videos that scored
+nothing, which is what guarantees it can't overrule evidence — but it also means a prose or
+contained-title match that landed on the wrong episode is never contradicted by a positional reading
+that would have been right. Correcting one is still a hand edit. Reversing the precedence is not the
+answer; surfacing the disagreement might be, if a review row could say "the sequence disagrees with
+this".
+
 ### Item links for playlists not marked as podcasts
 
 Every picker filters on `is-podcast: true`, so a channel that mirrors a show without ticking the

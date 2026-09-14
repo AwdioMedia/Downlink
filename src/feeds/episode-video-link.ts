@@ -49,7 +49,15 @@ import { publicationTimestamp } from '../utils/file-times';
 import { flattenHtmlToText } from '../utils/html-text';
 import { resolveLink, wikilinkTo } from '../utils/wikilinks';
 import { DESCRIPTION_HEADING, SHOW_NOTES_HEADING } from './description-sync';
-import { AUTO_LINK_STRENGTH, EpisodeCandidate, EpisodeMatch, VideoCandidate, matchVideos, withinWindow } from './episode-video-match';
+import {
+	AUTO_LINK_STRENGTH,
+	EpisodeCandidate,
+	EpisodeMatch,
+	SequenceAnchor,
+	VideoCandidate,
+	matchVideos,
+	withinWindow,
+} from './episode-video-match';
 import { stampModifiedTime } from './note-dates';
 import { noteFrontmatter } from './note-frontmatter';
 import { readSection } from './note-sections';
@@ -129,6 +137,10 @@ export async function syncEpisodeLinks(
 	try {
 		const candidates = new Map<string, TrackedNote>();
 		const linkedEpisodeIds = new Set<string>();
+		/** The same links as linkedEpisodeIds, kept as pairs: which video claimed which episode, and when
+		 *  that video published. It's what alignBySequence partitions the two lists on, and it costs
+		 *  nothing to collect — the frontmatter is already in hand. */
+		const anchors: SequenceAnchor[] = [];
 		const episodeByPath = new Map(episodes.map((episode) => [episode.file.path, episode]));
 		// One scan for every playlist here rather than one per playlist: membership is read off the video
 		// notes now, so asking each playlist separately would walk the channel's library once per show.
@@ -154,7 +166,10 @@ export async function syncEpisodeLinks(
 					// episode is spoken for at the inferred strengths.
 					const target = resolveLink(plugin, current, file.path);
 					const episode = target ? episodeByPath.get(target.path) : undefined;
-					if (episode) linkedEpisodeIds.add(episode.entry.downlinkId);
+					if (episode) {
+						linkedEpisodeIds.add(episode.entry.downlinkId);
+						anchors.push({ videoPublishedAt: publicationTimestamp(fm.published), episode: episode.entry.downlinkId });
+					}
 					continue;
 				}
 				// Stamped and keyless: Downlink linked it once and the user removed the link, or the
@@ -198,7 +213,7 @@ export async function syncEpisodeLinks(
 			}
 			const footerVideoIds = readAny ? await recurringVideoIds(bodies, episodes) : new Set<string>();
 
-			const matches = matchVideos(videos, [...facts.values()], { linkedEpisodeIds, footerVideoIds });
+			const matches = matchVideos(videos, [...facts.values()], { linkedEpisodeIds, footerVideoIds, anchors });
 			const episodeById = new Map(episodes.map((episode) => [episode.entry.downlinkId, episode]));
 			const review = reviewsUpdates(show, 'links', plugin.settings);
 			const decided = new Set<string>();

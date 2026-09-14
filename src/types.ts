@@ -577,7 +577,8 @@ export type DownlinkEpisodeEvidence =
 	| 'body-reference'
 	| 'contained-title'
 	| 'prose'
-	| 'live-cut';
+	| 'live-cut'
+	| 'sequence';
 
 export interface DownlinkFeed {
 	/** UUID, this feed's key in DownlinkFeedRegistryData. */

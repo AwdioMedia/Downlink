@@ -27,10 +27,19 @@
 //   the window and the duration check like every inference, and ranks below a title that agrees. Ids
 //   that recur across the show's newest bodies are a footer and count for nothing.
 // - **1 — a contained title, agreeing prose, or a live cut.** A contained title includes a word
-//   inserted anywhere, never a word replaced (below). Prose is the first sixty words of each side. A
-//   live cut is a broadcast whose episode was published within hours of the stream ending — the
-//   channel went live, then shipped the audio — which is the only evidence the "Apple Event LIVE
-//   Recap" pairs carry, their two titles sharing too few words for anything else.
+//   inserted anywhere, never a word replaced (below). Prose is the first sixty words of each side,
+//   agreeing two ways: as word sets, or by opening with the same run of words verbatim. A live cut
+//   is a broadcast whose episode was published within hours of the stream ending — the channel went
+//   live, then shipped the audio — which is the only evidence the "Apple Event LIVE Recap" pairs
+//   carry, their two titles sharing too few words for anything else.
+//
+// **Where a video sits between two confirmed links is the last resort.** Every strength above reads
+// something the two notes say; a show whose feed retitles and rewrites for YouTube says nothing the
+// same twice, and for those the answer is that the videos and the episodes are one sequence. Confirmed
+// links cut both lists into corresponding segments, and a segment holding as many unclaimed videos as
+// unclaimed episodes has exactly one order-preserving assignment. It runs only over what scored
+// nothing, so it can never overrule evidence — see alignBySequence for the four guards and for why
+// its real purpose is making a link the user made by hand do some work.
 //
 // **What writes and what asks.** A match at AUTO_LINK_STRENGTH or above is written by the pass. Below
 // it, the match is recorded as a suggestion and offered in Downlink Review with its reason, unless the
@@ -59,6 +68,19 @@
 //   form reads "Foo (Full Episode)" against "Foo"; the set form reads "Prime Video Price Gouging"
 //   against "Prime Video Gouging". "Monday" against "Tuesday", or "Part 1" against "Part 2", is a
 //   different episode wearing the same boilerplate, and a subset rule refuses those on its own.
+// - **Prose agrees two ways, and the second is there because the first is diluted by boilerplate.**
+//   The word-set form asks whether the two openings are made of the same words, which is right where
+//   both ends publish a blurb and little else. It fails on a publisher who pads: In the Booth with
+//   Babish pastes one paragraph to both ends, then the feed adds a standing credits block and the
+//   video adds its chapter list — so each side spends half its sixty words on boilerplate the other
+//   hasn't got, and twenty-eight verbatim shared words score 0.39 against a threshold of 0.7. Nothing
+//   else in that show reaches any strength either, because the feed retitles most episodes, so the
+//   pairs simply never linked. Hence a shared **opening run**: OPENING_RUN_WORDS leading words
+//   agreeing in sequence is one blurb pasted to both ends, whatever either end pads after it. What
+//   that risks is a show whose every episode opens with the same sentence, and the answer is the one
+//   sharedVideoIds and footerVideoIds already give — what recurs across a show's own episodes is
+//   boilerplate, so the run has to be longer than the one those episodes share with each other.
+//   Timecodes are dropped before any of this: a chapter list is numbering, not prose.
 //
 // Every threshold is a constant rather than a setting, for the reason the transcript caps are: two
 // machines sharing a vault have to decide the same way, or each refresh on one undoes the other's.
@@ -106,6 +128,11 @@ export const DESCRIPTION_WORDS = 60;
 export const DESCRIPTION_MIN_WORDS = 15;
 /** Jaccard similarity of the two word sets at which descriptions are taken to agree. */
 export const DESCRIPTION_SIMILARITY = 0.7;
+
+/** How many leading words the two descriptions must share verbatim to agree that way instead — one
+ *  blurb pasted to both ends, which is what the word sets stop seeing once each end pads its own.
+ *  See the header. */
+export const OPENING_RUN_WORDS = 12;
 
 /** 4 the publisher named the video; 3 an equal title; 2 a body naming the other side; 1 a contained
  *  title, agreeing prose, or a live cut. See the header. */
@@ -155,12 +182,25 @@ export interface EpisodeMatch {
 	evidence: DownlinkEpisodeEvidence;
 }
 
+/** One confirmed video↔episode link, as the alignment needs it. */
+export interface SequenceAnchor {
+	/** When the video was published, unix ms — undefined where its `published` didn't parse, which
+	 *  costs the anchor rather than the show. */
+	videoPublishedAt?: number;
+	/** The episode candidate's id. */
+	episode: string;
+}
+
 export interface MatchOptions {
 	/** Episodes some other video in the same playlist already links to: one video per episode per
 	 *  playlist at the inferred strengths, where the publisher's own word may double up. */
 	linkedEpisodeIds: ReadonlySet<string>;
 	/** Video ids that recur across the show's episode bodies — a "subscribe" footer, not evidence. */
 	footerVideoIds: ReadonlySet<string>;
+	/** Every link in this pairing already confirmed — written by Downlink at a strength it doesn't
+	 *  argue with, accepted in Downlink Review, or made by hand. What alignBySequence rests on; the
+	 *  pass has always had these and kept only the episode ids, to exclude them. */
+	anchors: readonly SequenceAnchor[];
 }
 
 /** Whether two publication instants are close enough for an inferred match to be considered at all. */
@@ -236,17 +276,22 @@ export function titlesOverlap(a: string, b: string): boolean {
 
 const MARKDOWN_LINK = /\[([^\]]*)\]\([^)]*\)/g;
 const URL_TOKEN = /^(?:https?:\/\/|www\.)/i;
+/** A chapter list's timecodes, which NOT_WORD would otherwise split into two or three separate digit
+ *  tokens apiece — half a video description's window spent on numbering. Not every all-digit token,
+ *  because "2024" in "2024 Year in Review" is real signal where a timecode never is. */
+const TIMECODE = /\b\d{1,2}:\d{2}(?::\d{2})?\b/g;
 
 /**
  * The first DESCRIPTION_WORDS words of a description, normalized the way a title is.
  *
  * A markdown link is read as its text (a video description's hashtags arrive as links to YouTube's
- * hashtag pages), bare URLs are dropped (they're the one thing the two ends never share verbatim), and
- * so is anything shorter than two letters.
+ * hashtag pages), bare URLs are dropped (they're the one thing the two ends never share verbatim), so
+ * are a chapter list's timecodes, and so is anything shorter than two letters.
  */
 export function descriptionWords(text: string): string[] {
 	return text
 		.replace(MARKDOWN_LINK, '$1')
+		.replace(TIMECODE, ' ')
 		.split(/\s+/)
 		.filter((token) => token.length > 0 && !URL_TOKEN.test(token))
 		.join(' ')
@@ -260,7 +305,11 @@ export function descriptionWords(text: string): string[] {
 		.slice(0, DESCRIPTION_WORDS);
 }
 
-/** Whether two descriptions open with the same prose — the same words, whatever their order. */
+/** Whether two descriptions open with the same prose — the same words, whatever their order.
+ *
+ *  The word-set form alone. `score` also takes a shared opening run (see the header), which this
+ *  cannot, because the boilerplate a run has to beat is a fact about the whole show rather than
+ *  about one pair. Keep that in view if this ever gains a caller. */
 export function descriptionsAgree(a: string | undefined, b: string | undefined): boolean {
 	if (!a || !b) return false;
 	return wordSetsAgree(descriptionWords(a), descriptionWords(b));
@@ -274,6 +323,19 @@ function wordSetsAgree(wordsA: string[], wordsB: string[]): boolean {
 	for (const word of setA) if (setB.has(word)) shared++;
 	const union = setA.size + setB.size - shared;
 	return union > 0 && shared / union >= DESCRIPTION_SIMILARITY;
+}
+
+/**
+ * How many leading words two normalized word lists share — the length of their common prefix.
+ *
+ * The evidence a word set can't hold: two descriptions opening with the same twenty-eight words in
+ * sequence are one blurb the publisher pasted to both ends, however differently each end pads after it.
+ */
+export function sharedOpeningRun(a: string[], b: string[]): number {
+	const limit = Math.min(a.length, b.length);
+	let shared = 0;
+	while (shared < limit && a[shared] === b[shared]) shared++;
+	return shared;
 }
 
 /**
@@ -319,6 +381,9 @@ interface PreparedEpisode {
 interface MatchContext extends MatchOptions {
 	/** Video ids two or more episodes name in frontmatter — a show page, not an episode's. */
 	sharedVideoIds: ReadonlySet<string>;
+	/** The longest opening run two of the show's own episodes share — a standing intro sentence, which
+	 *  is boilerplate rather than evidence, so a pair's own run has to beat it. */
+	openingBoilerplate: number;
 }
 
 interface Scored {
@@ -350,7 +415,31 @@ function prepare(episodes: EpisodeCandidate[], options: MatchOptions): { ctx: Ma
 		};
 	});
 
-	return { ctx: { ...options, sharedVideoIds }, prepared };
+	return { ctx: { ...options, sharedVideoIds, openingBoilerplate: openingBoilerplate(prepared) }, prepared };
+}
+
+/**
+ * The longest opening run two of these episodes share — the show's standing intro sentence, where it
+ * has one. What recurs across a show's own episodes says nothing about which of them a video is, the
+ * rule sharedVideoIds and footerVideoIds already apply to ids.
+ *
+ * The longest common prefix over a set is maximised by an adjacent pair once they're in lexicographic
+ * order, so this is a sort and one pass rather than every episode against every other. Only an episode
+ * whose show notes were read carries `words`, and syncEpisodeLinks reads those only inside a video's
+ * own window — so this walks a handful, never a back catalogue.
+ */
+function openingBoilerplate(prepared: PreparedEpisode[]): number {
+	const lists = prepared.map((episode) => episode.words).filter((words): words is string[] => words !== undefined);
+	if (lists.length < 2) return 0;
+	const sorted = [...lists].sort((a, b) => (a.join(' ') < b.join(' ') ? -1 : 1));
+	let longest = 0;
+	for (let at = 1; at < sorted.length; at++) {
+		const previous = sorted[at - 1];
+		const current = sorted[at];
+		if (!previous || !current) continue;
+		longest = Math.max(longest, sharedOpeningRun(previous, current));
+	}
+	return longest;
 }
 
 function score(video: PreparedVideo, episode: PreparedEpisode, ctx: MatchContext): Scored | undefined {
@@ -386,7 +475,14 @@ function score(video: PreparedVideo, episode: PreparedEpisode, ctx: MatchContext
 	}
 
 	if (titlesOverlap(video.titleKey, episode.titleKey)) return { strength: 1, evidence: 'contained-title' };
-	if (video.words && episode.words && wordSetsAgree(video.words, episode.words)) return { strength: 1, evidence: 'prose' };
+	if (video.words && episode.words) {
+		// Two ways to agree — see the header. The word sets stop seeing a shared blurb once each end
+		// pads its own, and a run that only matches what every episode of this show opens with is
+		// boilerplate rather than evidence.
+		if (wordSetsAgree(video.words, episode.words)) return { strength: 1, evidence: 'prose' };
+		const run = sharedOpeningRun(video.words, episode.words);
+		if (run >= OPENING_RUN_WORDS && run > ctx.openingBoilerplate) return { strength: 1, evidence: 'prose' };
+	}
 	if (isLiveCut(video.candidate, facts.publishedAt)) return { strength: 1, evidence: 'live-cut' };
 	return undefined;
 }
@@ -395,13 +491,26 @@ function score(video: PreparedVideo, episode: PreparedEpisode, ctx: MatchContext
  * The video↔episode pairs that are safe to act on, each with its strength and its evidence — the
  * caller decides which strengths it writes and which it asks about.
  *
+ * Two stages, and the order between them is the whole of their relationship: everything the two notes
+ * say is scored first, and only the videos that came out of that with nothing are offered to the
+ * alignment. So a positional inference can never contradict evidence, and adding it changed nothing
+ * that linked before it existed.
+ */
+export function matchVideos(videos: VideoCandidate[], episodes: EpisodeCandidate[], options: MatchOptions): EpisodeMatch[] {
+	const scored = scoreVideos(videos, episodes, options);
+	return [...scored, ...alignBySequence(videos, episodes, options, scored)];
+}
+
+/**
+ * The pairs the two notes' own contents settle.
+ *
  * Each video takes the episodes at the best strength it reaches. Exactly one is the answer; several
  * at an inferred strength fall to the tiebreak — the one published within TIEBREAK_WINDOW_MS of the
  * video, if exactly one is — and several at the publisher's own strength are no answer at all, because
  * an id every episode carries is a footer, not evidence. Then one-to-one: the publisher's word stands
  * on its own; among inferred claims on one episode the strictly strongest wins, and a tie links neither.
  */
-export function matchVideos(videos: VideoCandidate[], episodes: EpisodeCandidate[], options: MatchOptions): EpisodeMatch[] {
+function scoreVideos(videos: VideoCandidate[], episodes: EpisodeCandidate[], options: MatchOptions): EpisodeMatch[] {
 	const { ctx, prepared } = prepare(episodes, options);
 	const tentative: EpisodeMatch[] = [];
 
@@ -459,4 +568,124 @@ export function matchVideos(videos: VideoCandidate[], episodes: EpisodeCandidate
 		const rivals = (claims.get(match.episode) ?? []).filter((other) => other !== match);
 		return rivals.every((other) => other.strength < match.strength);
 	});
+}
+
+/**
+ * The pairs forced by where they sit between confirmed links — the fallback for a show whose two sides
+ * share no text at all.
+ *
+ * Confirmed links, and the matches scoreVideos just made, are **cut points**: they partition the videos
+ * and the episodes into corresponding segments, and a segment holding as many unclaimed videos as
+ * unclaimed episodes has exactly one order-preserving assignment, so that assignment is the answer. In
+ * the Booth with Babish publishes nine of each on the same days, and "The RELENTLESS Comedy of Josh
+ * Scherer" is the only video left between two linked pairs — which is what makes it "Tony Hale's
+ * Characters", a title it shares not one word with.
+ *
+ * **It exists mostly so a link the user made by hand does some work.** Downlink has never learned
+ * anything from one; two of them are a correspondence, and everything consistent with it follows.
+ *
+ * Four guards, every one of which refuses rather than guesses:
+ *
+ * - **Cardinality is checked per segment, never assumed of the show.** A clip in the playlist, or an
+ *   episode the feed's window dropped, leaves one segment's counts unequal and only that segment is
+ *   skipped. The 1:1 correspondence is therefore verified locally rather than asserted globally.
+ * - **The anchors have to be monotonic.** If their episodes aren't in the same order as their videos
+ *   then the correspondence this rests on isn't there, and nothing is inferred for the show at all.
+ * - **Two confirmed anchors at least.** One is a coincidence; two are a correspondence. A match
+ *   scoreVideos just made counts as a cut point but never towards this floor — it is inference, and
+ *   inference doesn't get to bootstrap itself.
+ * - **Every pair still takes the window and the duration check**, and one failure refuses the whole
+ *   segment, because a pair that doesn't hold means the alignment doesn't either. That is what stops a
+ *   trailing segment marrying a one-minute trailer to a forty-five-minute episode when the feed's
+ *   window has dropped the old episodes out from under it.
+ *
+ * Strength 1 throughout: a one-to-one correspondence is Downlink's own reading and not anything a
+ * publisher asserted, so it is offered in Downlink Review rather than written.
+ */
+function alignBySequence(
+	videos: VideoCandidate[],
+	episodes: EpisodeCandidate[],
+	options: MatchOptions,
+	decided: EpisodeMatch[],
+): EpisodeMatch[] {
+	if (options.anchors.length < 2) return [];
+
+	const videoById = new Map(videos.map((video) => [video.id, video]));
+	const episodeById = new Map(episodes.map((episode) => [episode.id, episode]));
+
+	const cuts: { video: number; episode: number }[] = [];
+	for (const anchor of options.anchors) {
+		const episode = episodeById.get(anchor.episode);
+		if (anchor.videoPublishedAt === undefined || episode?.publishedAt === undefined) continue;
+		cuts.push({ video: anchor.videoPublishedAt, episode: episode.publishedAt });
+	}
+	// Counted before this pass's own matches join them, so inference can't make up the floor.
+	if (cuts.length < 2) return [];
+	for (const match of decided) {
+		const video = videoById.get(match.video);
+		const episode = episodeById.get(match.episode);
+		if (video?.publishedAt === undefined || episode?.publishedAt === undefined) continue;
+		cuts.push({ video: video.publishedAt, episode: episode.publishedAt });
+	}
+
+	cuts.sort((a, b) => b.video - a.video);
+	for (let at = 1; at < cuts.length; at++) {
+		const above = cuts[at - 1];
+		const below = cuts[at];
+		if (!above || !below || below.episode >= above.episode) return [];
+	}
+
+	const claimedVideos = new Set(decided.map((match) => match.video));
+	const claimedEpisodes = new Set(decided.map((match) => match.episode));
+	const freeVideos = videos
+		.filter((video) => !video.isShort && !claimedVideos.has(video.id) && video.publishedAt !== undefined)
+		.sort((a, b) => (b.publishedAt ?? 0) - (a.publishedAt ?? 0));
+	const freeEpisodes = episodes
+		.filter(
+			(episode) =>
+				!claimedEpisodes.has(episode.id) &&
+				!options.linkedEpisodeIds.has(episode.id) &&
+				episode.publishedAt !== undefined,
+		)
+		.sort((a, b) => (b.publishedAt ?? 0) - (a.publishedAt ?? 0));
+
+	const matches: EpisodeMatch[] = [];
+	// One more segment than there are cuts: the run newer than the first, each run between two, and the
+	// run older than the last. The ends are segments like any other — a channel trailer sits in one.
+	for (let at = 0; at <= cuts.length; at++) {
+		const above = at === 0 ? undefined : cuts[at - 1];
+		const below = at === cuts.length ? undefined : cuts[at];
+		const segmentVideos = between(freeVideos, above?.video, below?.video);
+		const segmentEpisodes = between(freeEpisodes, above?.episode, below?.episode);
+		if (segmentVideos.length === 0 || segmentVideos.length !== segmentEpisodes.length) continue;
+
+		const paired: EpisodeMatch[] = [];
+		for (let n = 0; n < segmentVideos.length; n++) {
+			const video = segmentVideos[n];
+			const episode = segmentEpisodes[n];
+			if (
+				!video ||
+				!episode ||
+				!withinWindow(video.publishedAt, episode.publishedAt) ||
+				!durationsAgree(video.durationSeconds, episode.durationSeconds, video.liveEndedAt !== undefined)
+			) {
+				paired.length = 0;
+				break;
+			}
+			paired.push({ video: video.id, episode: episode.id, strength: 1, evidence: 'sequence' });
+		}
+		matches.push(...paired);
+	}
+	return matches;
+}
+
+/** The items of a list sorted newest-first that fall strictly between two instants, either of which
+ *  may be absent for the open end of the first and last segments. */
+function between<T extends { publishedAt?: number }>(items: T[], newer: number | undefined, older: number | undefined): T[] {
+	return items.filter(
+		(item) =>
+			item.publishedAt !== undefined &&
+			(newer === undefined || item.publishedAt < newer) &&
+			(older === undefined || item.publishedAt > older),
+	);
 }

@@ -176,10 +176,13 @@ function comparisonRows(
 ): ComparisonRow[] {
 	const titleEvidence = evidence === 'equal-title' || evidence === 'contained-title';
 	const liveEvidence = evidence === 'live-cut';
+	// Where the pair sits in publication order is the whole of a sequence match, so it marks the same row
+	// a live cut does — the two strengths that rest on when rather than on what.
+	const publishedEvidence = liveEvidence || evidence === 'sequence';
 
 	const rows: ComparisonRow[] = [
 		{ label: 'Title', left: value(stringOf(videoFm.title)), right: value(stringOf(episodeFm.title)), evidence: titleEvidence },
-		{ label: 'Published', left: value(dateText(videoFm.published)), right: value(dateText(episodeFm.published)), evidence: liveEvidence },
+		{ label: 'Published', left: value(dateText(videoFm.published)), right: value(dateText(episodeFm.published)), evidence: publishedEvidence },
 	];
 
 	// Only a broadcast carries these, and only a live cut turns on them; drawn whenever the video has
@@ -362,6 +365,8 @@ function reasonFor(
 			}
 			return 'Published while or just after this stream aired';
 		}
+		case 'sequence':
+			return 'The videos and episodes either side of it are already linked, in the same order';
 	}
 }
 
@@ -382,6 +387,8 @@ function summaryFor(evidence: DownlinkEpisodeEvidence, direction: BodyDirection 
 			return 'Matching prose';
 		case 'live-cut':
 			return 'Live cut';
+		case 'sequence':
+			return 'In sequence';
 	}
 }
 
