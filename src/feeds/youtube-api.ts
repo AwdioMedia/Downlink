@@ -229,9 +229,11 @@ interface ApiPlaylistItem {
 		podcastStatus?: string;
 		// TODO(youtube-shows): YouTube Studio lets a creator add *show features* to a playlist —
 		// seasons and episodes, which is the same shape Downlink already models for podcast episodes
-		// (season-number / episode-number). No API field exposes it yet: checked 2026-09-12, nothing on
-		// playlists, playlistItems or videos. If one shows up on this resource it costs no extra quota —
-		// `status` is already requested here. See ROADMAP.md.
+		// (season-number / episode-number). No API field exposes it yet: checked 2026-09-12 and again
+		// 2026-09-13, nothing on playlists, playlistItems, videos or channelSections. If one shows up on
+		// this resource it costs no extra quota — `status` is already requested here. Note a show's own
+		// URL needs nothing from this resource: it is `show/VL` + the playlist id. Only the designation
+		// is missing, which is what makes this the field to watch. See ROADMAP.md.
 	};
 }
 

@@ -37,13 +37,28 @@ tier of YouTube's feature-access table; nothing published says the Partner Progr
 against Morning Brew's *Out There with Macy Gilliam*, which resolves to
 `youtube.com/playlist?list=PLflRwNbXC3ZchTO_f6yF9lJXnudZjvM4d` — a plain `PL…` playlist id.
 
+**A show has an address of its own:** `youtube.com/show/VL` + that playlist id, `VL` being
+YouTube's long-standing browse-id prefix. It is a *second surface on one playlist* rather than a
+second playlist — the way a channel answers to both `/channel/UC…` and `/@handle`. The flat
+`playlist?list=` page lists the videos; the `show/` page is the one carrying the season selector
+and the `S1:E12` badges. Verified 2026-09-13 against The Verge's *Version History*:
+`youtube.com/show/VLPLYm_OMbx2o5o`, whose playlist note in a tracked vault holds
+`playlist-id: PLYm_OMbx2o5o`. **Id shape is not a designation test, and the two verified shows
+rule it out between them** — this one's id is `PL` plus 11 characters where Morning Brew's is
+`PL` plus 32, so a show's id is neither a fixed length nor distinguishable from any other
+playlist's.
+
 **How it relates to podcasts:** it is the podcast checkbox's shape with more structure, and a
 *separate* designation. A podcast is still a playlist with `status.podcastStatus` set — its own
 Studio path ([Create a podcast in YouTube
 Studio](https://support.google.com/youtube/answer/12751636)) and its own feature tier — and the
 older "Set as official series for this playlist" flag (series playlists) is a third. Neither help
 article mentions the other, and whether one playlist can carry both isn't published; don't assume
-either way.
+either way. What one channel does is at least visible: The Verge's *Version History* publishes
+both, as **two separate playlists sharing one title** — the show `PLYm_OMbx2o5o` (4 seasons)
+beside the podcast `PLh7wKVQwYVgjiwxcWL7ZyaqlruMVodfsI` (30 episodes). A creator who wanted both
+making two is evidence, not proof, that one playlist can't carry both; the instruction above
+stands.
 
 **What Downlink already does with one:** ingests it. Because a show *is* a playlist,
 `playlists.list` returns it and `syncPlaylists` writes it as an ordinary `youtube-playlist` note —
@@ -52,13 +67,27 @@ note naming it in `playlists` — so the vault already holds the show as a conta
 linked. What it can't hold is the show designation,
 the season numbers, the episode numbers and the serial flag.
 
-**Why not yet:** the Data API exposes none of that. Checked 2026-09-12 against the `playlists`
-resource (only `status.podcastStatus`), `playlistItems` (`snippet.position`, nothing episodic),
-every part of `videos`, and `channels`; the revision history's newest entry was 2026-09-11, and no
-2025 or 2026 entry mentions shows, seasons, episodes or series. The private web API the site itself
-uses does know the concept (a `showRenderer`, the `/shows` tab), and reading it is refused for the
-reason the `timedtext` scrape is: it violates YouTube's ToS, breaks whenever the markup moves, and
-is a catalog-review risk.
+**Why not yet: the designation is missing, not the address.** The URL above needs no API field at
+all — it is `show/VL` plus a `playlist-id` already written on every playlist note — so a
+`show-url` is blocked by the same single fact that blocks the badge: nothing says *which* of a
+channel's playlists are shows. Writing either on a guess would mark every playlist a show and
+link most of them to nothing, which is `youtubeChannelUrl`'s `/c/` versus `/user/` refusal one
+level down. The Data API exposes none of the designation. Checked 2026-09-12 against the
+`playlists` resource (only `status.podcastStatus`), `playlistItems` (`snippet.position`, nothing
+episodic), every part of `videos`, and `channels`; re-checked 2026-09-13, adding `channelSections`
+(no `shows` type), all unchanged and the revision history's newest entry still 2026-09-11 with no
+2025 or 2026 entry mentioning shows, seasons, episodes or series. The private web API the site
+itself uses does know the concept (a `showRenderer`, the `/shows` tab), and reading it is refused
+for the reason the `timedtext` scrape is: it violates YouTube's ToS, breaks whenever the markup
+moves, and is a catalog-review risk.
+
+**Probing the `show/` URL to detect one does not work, and fails in the worst direction.** An
+unauthenticated request for `youtube.com/show/VLPLYm_OMbx2o5o` answered **404** on 2026-09-13 for
+a show that renders fine in a signed-in browser — so the probe reports "not a show" for a real
+show. That is a wrong answer rather than an absent one, which is the line `fetchShortVideoIds` is
+built along: it returns `undefined` for "didn't find out" precisely so a lookup that broke can
+never relabel anything. It is a scrape besides, refused for the same reason as the private web API
+above.
 
 **What to check when revisiting:** the `status` and `contentDetails` parts of `playlists.list` —
 Downlink already requests `status` there for `podcastStatus` (see `fetchChannelPlaylists`), so show
@@ -85,6 +114,27 @@ Video notes in a show gain `season-number` / `episode-number`, matching podcast 
 makes and is the natural source of episode order — but **only once a show flag exists**: a position
 in an arbitrary playlist is not an episode number (the Playlist view entry below has the same gap
 from the other side).
+
+**`show-url` is the second key, and it is gated on the designation despite needing nothing from
+the API.** It is not redundant with the `playlist-url` already written on every playlist note:
+that one addresses the flat list, this one the season-selector page, and a note standing for a
+show wants both for the reason a channel note carries `channel-url` beside its `@handle`. Write it
+set-or-delete alongside the designation and never on a playlist lacking one. It should arrive as a
+builder in `src/feeds/resolve-youtube-feed-url.ts`, beside `youtubeChannelUrl`, `youtubeVideoUrl`
+and `youtubeHashtagUrl` — and the same change should lift the inline
+`https://www.youtube.com/playlist?list=${playlist.playlistId}` template literal out of
+`syncPlaylists` into a `youtubePlaylistUrl` there, since that module's charter is being where
+Downlink keeps what it knows about YouTube URL shapes and the playlist URL is today its one
+exception.
+
+**The note name needs a `(Show)` qualifier, and a channel already in the wild needs it.** A show
+and a podcast published under one title collide on the playlist-note name, which is the case
+`playlistNoteNames` settles by naming the podcast `Title (Podcast)` and leaving its twin bare — so
+today the *show* is the note named for nothing (see "Filenames must survive all three platforms"
+in `CLAUDE.md`). The Verge's *Version History* is already in that state, `Version History` sitting
+beside `Version History (Podcast)`. Qualifying a show the same way is that rule with a second fact
+to name it by, and it would be decided from the fetched set rather than on collision for the
+reason the podcast qualifier is.
 
 **How this lands now that channel subfolders exist.** Filing a channel by year shipped without
 waiting for any of this (see "A channel's videos are filed by year" in `CLAUDE.md`), so the pieces a
