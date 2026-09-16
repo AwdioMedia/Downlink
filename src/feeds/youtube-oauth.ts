@@ -357,6 +357,25 @@ export function youtubeReconnectDue(account: DownlinkYouTubeAccount, now = Date.
 	return age !== undefined && age >= TESTING_TOKEN_LIFETIME_MS;
 }
 
+/**
+ * Whether the prediction above is the only thing speaking, and one request could settle it.
+ *
+ * `needsReconnect` and `longLived` are the two certain answers, so neither leaves anything to ask. What
+ * is left is a connection past the Testing window that nothing has exercised — which is the ordinary
+ * state of a published consent screen on a quiet channel, because the only caller of `accessToken` is
+ * the caption pass and that returns before any request when there is nothing to ingest. Left alone the
+ * prediction then stands forever, offering a reconnect about nothing.
+ *
+ * The **margin** bound rather than the bare window, so a success always lands inside `accessToken`'s own
+ * promotion condition and settles this in one go. The hour between the two is a button that is visible
+ * while the connection genuinely is unproven, which is the honest reading of it.
+ */
+export function youtubeLifetimeUnproven(account: DownlinkYouTubeAccount, now = Date.now()): boolean {
+	if (account.needsReconnect === true || account.longLived === true) return false;
+	const age = connectionAge(account, now);
+	return age !== undefined && age > TESTING_TOKEN_LIFETIME_MS + LONG_LIVED_MARGIN_MS;
+}
+
 // ---------------------------------------------------------------------------------------------------
 // Access tokens: in memory for their hour, refreshed on demand, once more on a 401.
 
@@ -470,6 +489,33 @@ function remember(secretId: string, grant: TokenGrant): void {
 		accessToken: grant.accessToken,
 		expiresAt: Date.now() + grant.expiresInSeconds * 1000 - EXPIRY_MARGIN_MS,
 	};
+}
+
+/**
+ * Spends one token refresh to find out whether this connection outlives the Testing window.
+ *
+ * A refresh-token exchange is a POST to Google's token endpoint rather than to the Data API, so it costs
+ * **no YouTube quota at all** — which is what makes it affordable to settle a question the prediction can
+ * otherwise only guess at. Both answers are exact and both are recorded by `accessToken` itself: a
+ * success past the window promotes `longLived`, and an `invalid_grant` has already gone through
+ * `markReconnect` before it rethrows. So this writes nothing of its own; a second writer here would be
+ * able to disagree with the one that runs on every other refresh.
+ *
+ * `force` is required, or an access token still inside its hour short-circuits the network call and the
+ * probe proves nothing. Every failure is swallowed: `invalid_grant` is already recorded, and a network
+ * failure or a missing client says nothing about the token's lifetime and must not take down the caption
+ * pass that follows. Once either flag is set `youtubeLifetimeUnproven` is false and this never runs again.
+ */
+export async function verifyYouTubeConnectionLifetime(
+	plugin: DownlinkPlugin,
+	account: DownlinkYouTubeAccount,
+): Promise<void> {
+	if (!youtubeLifetimeUnproven(account)) return;
+	try {
+		await accessToken(plugin, account, { force: true });
+	} catch {
+		// Recorded where it matters, or irrelevant to the lifetime. Either way, not this pass's business.
+	}
 }
 
 async function markReconnect(plugin: DownlinkPlugin, account: DownlinkYouTubeAccount): Promise<void> {
