@@ -142,17 +142,39 @@ Obsidian runs on Electron/Chromium, which — unlike Safari — cannot play `.m3
 therefore requires **hls.js**, which uses Media Source Extensions to feed segments into the element.
 `MediaPlayer.attach` tries three things in order:
 
-1. `canPlayType('application/vnd.apple.mpegurl')` — honored if Downlink ever runs somewhere with
-   native support. Not expected on desktop.
-2. `Hls.isSupported()` → attach hls.js.
+1. `Hls.isSupported()` → attach hls.js.
+2. Otherwise `canPlayType('application/vnd.apple.mpegurl')` → set `src` natively. A last resort for
+   an environment with no MSE at all.
 3. Neither → treat it as unrecoverable and take the fallback.
+
+**hls.js goes first regardless of what `canPlayType` answers.** That answer comes with the Chromium
+build inside the Obsidian installer, not with Downlink, and it differs by platform: Obsidian on
+Windows answers `""`, Obsidian on macOS answers `"maybe"` (verified 2026-10-01 on Apple Silicon)
+and then plays nothing, because Chromium has no HLS demuxer on either. An earlier build asked it
+first, so on the Mac the stream was routed onto the native path — which has no retries, no
+fallback and (until the `error` listener below) no error handling, so a failing stream was a
+blank stage with nothing to say for itself. hls.js is the path the
+checklist tests and the only one whose failures are observable, so it is the one that gets the
+stream whenever it can run. A `console.debug` line at attach records `Hls.version`, the
+`canPlayType` answer and the URL, so a report carries the environment without a devtools session.
 
 ### Error handling
 
 Non-fatal hls.js errors are ignored; the library recovers on its own. Fatal ones get **two** retries
 (`MAX_FATAL_RETRIES`), by type: `NETWORK_ERROR` → `startLoad()`, `MEDIA_ERROR` →
-`recoverMediaError()`. Past that, or for any other fatal type, playback falls back and the user gets a
-`Notice` saying so — a stream that dies silently reads as Downlink being broken.
+`recoverMediaError()`. Every fatal error is logged (`[Downlink] HLS error`, with its type, details,
+HTTP status and URL) **before** the retry, so the first failure is in the console rather than only
+the third. Past the retries, or for any other fatal type, playback falls back and the user gets a
+`Notice` saying so — a stream that dies silently reads as Downlink being broken. The Notice names the
+error's kind and hls.js's own `details` (`HLS network error (manifestLoadError)`), and says whether
+a fallback is coming or the episode has no other video source: on the reference feed below there
+is none, and a message promising one would be wrong.
+
+The media element itself also gets an `error` listener (`bindMedia`), covering the two paths hls.js
+doesn't own: a native HLS `src`, and a plain enclosure URL Chromium can't play. It logs the
+`MediaError` code by name and raises the same `Notice`, skipping `MEDIA_ERR_ABORTED` (a cancelled
+load, not a broken stream). It stands down while hls.js is attached, so a decode error has one
+owner, and ignores an element being torn down.
 
 ---
 

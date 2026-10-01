@@ -18,12 +18,52 @@
 // the play state carry across (see mount), and an HLS switch resumes from startPosition rather than
 // refetching from zero.
 
-import Hls from 'hls.js';
+import Hls, { ErrorData } from 'hls.js';
 import { Menu, setIcon, setTooltip } from 'obsidian';
 import { formatTimecode } from '../utils/duration';
 import { PlaybackKind, PlaybackTracks, SelectedSource } from '../utils/enclosure-selection';
 
 const MAX_FATAL_RETRIES = 2;
+
+/**
+ * What the Notice says when hls.js gives up: the error's own kind and name, and whether there is
+ * anywhere left to go. An earlier build said "network error — falling back to standard video" for
+ * every failure, including a decode error on a feed with no standard video at all — a message that
+ * named the wrong cause and promised a fallback that never came.
+ */
+function describeHlsFailure(source: SelectedSource, data: ErrorData): string {
+	const kind =
+		data.type === Hls.ErrorTypes.NETWORK_ERROR
+			? 'HLS network error'
+			: data.type === Hls.ErrorTypes.MEDIA_ERROR
+				? 'HLS media error'
+				: 'HLS error';
+	return `${kind} (${data.details})${fallbackSuffix(source)}`;
+}
+
+/** Only an HLS source ever carries a fallback (see selectPlaybackTracks), so only an HLS failure has
+ *  a next step worth naming — and when it has none, saying so beats leaving a blank stage to
+ *  explain itself. */
+function fallbackSuffix(source: SelectedSource): string {
+	if (!source.isHls) return '';
+	return source.fallback ? ' — falling back to standard video' : ' — this episode has no other video source';
+}
+
+/** The element's error code as the name the spec gives it, which is what a search turns up. */
+function mediaErrorName(code: number | undefined): string {
+	switch (code) {
+		case MediaError.MEDIA_ERR_ABORTED:
+			return 'MEDIA_ERR_ABORTED';
+		case MediaError.MEDIA_ERR_NETWORK:
+			return 'MEDIA_ERR_NETWORK';
+		case MediaError.MEDIA_ERR_DECODE:
+			return 'MEDIA_ERR_DECODE';
+		case MediaError.MEDIA_ERR_SRC_NOT_SUPPORTED:
+			return 'MEDIA_ERR_SRC_NOT_SUPPORTED';
+		default:
+			return 'unknown error';
+	}
+}
 
 /** What the speed menu offers. The range podcast apps have settled on: half speed to double, in
  *  quarter steps once past 1x, below which the difference stops being worth a menu entry. */
@@ -105,6 +145,9 @@ export interface MediaPlayerOptions {
 export class MediaPlayer {
 	private hls?: Hls;
 	private mediaEl?: HTMLMediaElement;
+	/** The element playback was declared unrecoverable on, so its own later `error` events are not
+	 *  reported a second time. See handleUnrecoverable. */
+	private failedEl?: HTMLMediaElement;
 	private tracks: PlaybackTracks = {};
 	private trackKind?: PlaybackKind;
 	private fatalRetryCount = 0;
@@ -615,7 +658,7 @@ export class MediaPlayer {
 		// lightbox.
 		if (source.kind === 'video') mediaEl.addEventListener('click', () => this.togglePlay());
 
-		this.bindMedia(mediaEl);
+		this.bindMedia(mediaEl, source, position);
 
 		// Registered before the source is attached: loading is asynchronous either way, but a listener
 		// that goes on afterwards is one that can be beaten by a cached response.
@@ -626,24 +669,43 @@ export class MediaPlayer {
 		this.syncPlayState();
 	}
 
-	/** Points the element at the source, natively or through hls.js. */
+	/** Points the element at the source, through hls.js or natively. */
 	private attach(source: SelectedSource, mediaEl: HTMLMediaElement, position: number): void {
 		if (!source.isHls) {
 			mediaEl.src = source.url;
 			return;
 		}
 
-		if (mediaEl.canPlayType('application/vnd.apple.mpegurl')) {
-			// Native HLS support (e.g. Safari). Not expected on Obsidian desktop (Electron/
-			// Chromium), but honored in case it ever runs somewhere that has it.
-			mediaEl.src = source.url;
+		// hls.js first, whatever canPlayType answers. Obsidian is Electron, so hls.js over Media Source
+		// Extensions is the path the checklist in SPEC.md tests, the only one with retries and a
+		// fallback, and the only one whose failures can be seen. What a given Chromium answers to
+		// canPlayType('application/vnd.apple.mpegurl') comes with the installer rather than with
+		// Downlink: Obsidian on Windows answers "" and Obsidian on macOS answers "maybe" (verified
+		// 2026-10-01 on Apple Silicon) — and then plays nothing, because Chromium has no HLS demuxer
+		// on either. An earlier build asked it *first*, which on the Mac sent the stream around all of
+		// that onto a native path with no error handling: a blank stage, a dead scrubber, no Notice.
+		// Native HLS is the last resort, for an environment with no MSE at all.
+		const nativeHls = mediaEl.canPlayType('application/vnd.apple.mpegurl');
+		if (!Hls.isSupported()) {
+			if (nativeHls) {
+				mediaEl.src = source.url;
+				return;
+			}
+			this.handleUnrecoverable(
+				source,
+				`HLS is not supported in this environment${fallbackSuffix(source)}`,
+				position,
+			);
 			return;
 		}
 
-		if (!Hls.isSupported()) {
-			this.handleUnrecoverable(source, 'HLS not supported in this environment', position);
-			return;
-		}
+		// The environment facts a failure report needs, at debug level so a working stream costs the
+		// console nothing.
+		console.debug('[Downlink] HLS via hls.js', {
+			version: Hls.version,
+			nativeHls: nativeHls || 'none',
+			url: source.url,
+		});
 
 		this.fatalRetryCount = 0;
 		// startPosition is what makes a mid-playback switch cheap: without it hls.js buffers from the
@@ -655,6 +717,17 @@ export class MediaPlayer {
 
 		hls.on(Hls.Events.ERROR, (_event, data) => {
 			if (!data.fatal) return;
+
+			// Before any retry, so the first failure is in the console rather than only the third —
+			// a stream that fails the same way three times logs the same thing three times, which is
+			// the record a report needs.
+			console.warn('[Downlink] HLS error', {
+				type: data.type,
+				details: data.details,
+				status: data.response?.code,
+				url: data.url ?? source.url,
+				retry: this.fatalRetryCount,
+			});
 
 			if (this.fatalRetryCount < MAX_FATAL_RETRIES) {
 				this.fatalRetryCount++;
@@ -668,8 +741,7 @@ export class MediaPlayer {
 				}
 			}
 
-			console.warn('[Downlink] HLS playback failed for', source.url, data);
-			this.handleUnrecoverable(source, 'HLS network error — falling back to standard video', position);
+			this.handleUnrecoverable(source, describeHlsFailure(source, data), position);
 		});
 
 		hls.loadSource(source.url);
@@ -684,7 +756,26 @@ export class MediaPlayer {
 	 * Nothing is unregistered: every listener is on an element that teardownMedia() discards, so they
 	 * go with it.
 	 */
-	private bindMedia(mediaEl: HTMLMediaElement): void {
+	private bindMedia(mediaEl: HTMLMediaElement, source: SelectedSource, position: number): void {
+		// The element's own failure: a native HLS source Chromium turned out not to play, or an
+		// enclosure URL that isn't media. Before this listener those were a blank stage and nothing
+		// else. hls.js owns recovery while it's attached (its MEDIA_ERROR path reaches
+		// handleUnrecoverable itself), and an element being torn down — src removed, load() called —
+		// is no longer this.mediaEl by the time its events arrive.
+		mediaEl.addEventListener('error', () => {
+			if (this.mediaEl !== mediaEl || this.hls || this.failedEl === mediaEl) return;
+			const error = mediaEl.error;
+			const name = mediaErrorName(error?.code);
+			console.warn('[Downlink] playback failed', {
+				code: name,
+				message: error?.message,
+				url: source.url,
+			});
+			// An abort is the load being cancelled, which is a thing done to the element rather than
+			// something wrong with the stream.
+			if (error?.code === MediaError.MEDIA_ERR_ABORTED) return;
+			this.handleUnrecoverable(source, `Playback failed (${name})${fallbackSuffix(source)}`, position);
+		});
 		mediaEl.addEventListener('loadedmetadata', () => {
 			// Chromium resets playbackRate when a new source loads, so it's re-asserted here rather
 			// than only at mount — otherwise a track switch silently drops back to 1x.
@@ -819,6 +910,10 @@ export class MediaPlayer {
 	}
 
 	private handleUnrecoverable(source: SelectedSource, reason: string, position: number): void {
+		// One Notice per failure. With no fallback the element stays on the stage after hls.js has
+		// been destroyed, which is exactly when the element's own `error` listener would otherwise
+		// start answering for a stream the player has already given up on.
+		this.failedEl = this.mediaEl;
 		this.destroyHls();
 		this.options.onFallback?.(reason);
 
@@ -859,6 +954,7 @@ export class MediaPlayer {
 		this.mediaEl.load();
 		this.mediaEl.remove();
 		this.mediaEl = undefined;
+		this.failedEl = undefined;
 	}
 
 	/** Back to a mounted-but-empty player: no source, controls reset, DOM still standing. */
