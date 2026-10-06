@@ -22,6 +22,10 @@ Downlink transforms RSS feeds (podcasts, YouTube, blogs, etc.) into a local know
 - stream or download media
 - file a long-running show into subfolders — by season, by year, or not at all
 - link a show to the YouTube playlists that carry its video version, from the show's own settings
+- know who hosts a show and who measures it: `hosting-provider` (Libsyn, Megaphone, Acast…) and
+  `analytics-providers` (Podtrac, Chartable, OP3…) are read off the newest episode's audio URL, using the
+  Open Podcast Analytics Working Group's [podcast-hosts](https://github.com/opawg/podcast-hosts) and
+  [podcast-prefixes](https://github.com/opawg/podcast-prefixes) lists (MIT; see `THIRD_PARTY_LICENSES.md`)
 - link each episode to the YouTube video that is the same episode, once the show and its playlist are linked —
   matched on the evidence already in the notes, written once, never overwritten
 

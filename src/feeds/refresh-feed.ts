@@ -16,6 +16,7 @@ import {
 	YouTubeVideo,
 } from '../types';
 import { FeedFetchError, fetchFeedXml } from './fetch-feed';
+import { identifyAnalyticsPrefixes, identifyPodcastHost, newestEnclosureUrl } from './podcast-host';
 import { parsePodcastFeed } from './podcast-rss-parser';
 import { parseYouTubeFeed } from './youtube-feed-parser';
 import { channelIdFromFeedUrl, youtubeChannelRecord } from './resolve-youtube-feed-url';
@@ -272,7 +273,14 @@ export async function refreshFeed(
 			feed.title = parsed.podcast.title;
 			// Before the show note, which links to whatever this returns.
 			const networkNote = await syncPodcastNetworkNote(plugin, feedNetworkPath(feed), feed);
-			await updateChannelNote(plugin, feed, parsed.podcast, networkNote, countEpisodes(parsed.episodes));
+			await updateChannelNote(
+				plugin,
+				feed,
+				parsed.podcast,
+				networkNote,
+				countEpisodes(parsed.episodes),
+				newestEnclosureUrl(parsed.episodes),
+			);
 		} else {
 			// Four sources, and each answers something the others can't. The Atom feed is the cheap
 			// **polling signal** — it's what answers "are there new videos?" for nothing, and it carries
@@ -570,13 +578,17 @@ export async function refreshFeed(
 }
 
 /** Re-synced on every refresh (not just at creation) since fields like `complete`, `block`, and
- *  `new-feed-url` can change over a show's lifetime. */
+ *  `new-feed-url` can change over a show's lifetime.
+ *
+ *  `enclosureUrl` is the newest episode's, the evidence `hosting-provider` and `analytics-providers`
+ *  are read from — undefined when the feed had no enclosure to judge, which leaves both keys alone. */
 async function updateChannelNote(
 	plugin: DownlinkPlugin,
 	feed: DownlinkFeed,
 	podcast: PodcastFeedMetadata,
 	networkNote: TFile | undefined,
 	episodeCount: number,
+	enclosureUrl: string | undefined,
 ): Promise<void> {
 	const channelFile = getFolderNote(plugin, feed);
 	if (!channelFile) return;
@@ -628,6 +640,12 @@ async function updateChannelNote(
 	const linkedPlaylists = playlistCacheReady(plugin)
 		? linkedPlaylistPaths(playlistLinkStates(plugin), feed.feedUrl)
 		: undefined;
+
+	// Who hosts the show and who measures it, read off the newest enclosure — derived, not parsed,
+	// which is why neither sits on PodcastFeedMetadata. Both are decided out here so the callback
+	// below stays a row of assignments. See src/feeds/podcast-host.ts.
+	const hostingProvider = enclosureUrl !== undefined ? identifyPodcastHost(enclosureUrl, feed.feedUrl) : undefined;
+	const analyticsProviders = enclosureUrl !== undefined ? identifyAnalyticsPrefixes(enclosureUrl) : [];
 
 	await plugin.app.fileManager.processFrontMatter(channelFile, (fm: Record<string, unknown>) => {
 		// Re-asserted on every refresh, not just at creation, so notes that predate the folder-note
@@ -708,6 +726,14 @@ async function updateChannelNote(
 		if (podcast.block !== undefined) fm.block = podcast.block;
 		if (podcast.complete !== undefined) fm.complete = podcast.complete;
 		if (podcast.generator) fm.generator = podcast.generator;
+		// Set-or-delete like `network`, because both are derived from what the feed publishes *now*: a
+		// show that moves to a host the list doesn't know, or drops a measurement company, loses the
+		// stale name rather than keeping it. Skipped entirely — keys left exactly as they are — when
+		// the feed gave no enclosure to judge; no evidence is not evidence of "unknown".
+		if (enclosureUrl !== undefined) {
+			setOrDelete(fm, 'hosting-provider', hostingProvider);
+			setOrDelete(fm, 'analytics-providers', analyticsProviders.length > 0 ? analyticsProviders : undefined);
+		}
 		if (podcast.applePodcastsVerify) fm['apple-podcasts-verify'] = podcast.applePodcastsVerify;
 		if (podcast.funding.length > 0) {
 			// Index-aligned flat Lists — same reasoning as categories above.

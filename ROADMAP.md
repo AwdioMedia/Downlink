@@ -723,6 +723,16 @@ before deciding anything: if it works, mobile needs nothing; if it doesn't, the 
 already exists and only `NEEDS_MODIFIED_DATE_FALLBACK` has to widen to admit it. Offering the
 fallback now, for a problem that may not exist, would be the worse of the two mistakes.
 
+### `<generator>` as a hosting-provider fallback
+
+`hosting-provider` is read off the newest episode's enclosure URL against the opawg hosts list and
+nothing else, so a show whose audio sits on an unlisted CDN gets no key even when its `<generator>`
+says `Libsyn WebEngine 2.0`. The tag is tempting as a fallback and refused for now: its values are
+freeform (`https://www.spreaker.com`, `Anchor Podcasts`, a WordPress plugin's name and version), so
+using it means a second heuristic table, and once two sources feed one key nothing on the note says
+which one produced the value. If it's ever built, it should write only where the enclosure matched
+nothing, and the rule file should say so. See `.claude/rules/hosting-provider.md`.
+
 ### `<podcast:podping>`
 
 Notify users when a podcast they follow goes live, and surface it in a dashboard health section.

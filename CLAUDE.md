@@ -52,6 +52,7 @@ Design rationale for each subsystem lives in `.claude/rules/`, one file per topi
 - `note-dates.md` — Note dates match publication dates
 - `descriptions.md` — Descriptions in the body, and description drift
 - `podcasting-2-channel-tags.md` — Podcasting 2.0 channel tags
+- `hosting-provider.md` — Who hosts a show and who measures it: `hosting-provider`, `analytics-providers`, the opawg lists
 - `chapters.md` — Chapters
 - `transcripts.md` — Transcripts
 - `raw-xml.md` — Raw XML lives in the note
