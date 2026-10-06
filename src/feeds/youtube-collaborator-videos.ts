@@ -188,8 +188,8 @@ function trackedItemCounts(plugin: DownlinkPlugin, feed: DownlinkFeed): Map<stri
 	const counts = new Map<string, unknown>();
 	for (const entry of plugin.manifestStore.getByFeedUrl(feed.feedUrl)) {
 		if (entry.contentType !== 'youtube-playlist') continue;
-		const file = plugin.app.vault.getAbstractFileByPath(entry.path);
-		if (!(file instanceof TFile)) continue;
+		const file = plugin.manifestStore.fileOf(entry);
+		if (!file) continue;
 		counts.set(entry.sourceId, plugin.app.metadataCache.getFileCache(file)?.frontmatter?.['item-count']);
 	}
 	return counts;

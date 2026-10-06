@@ -155,8 +155,8 @@ function episodeFiles(plugin: DownlinkPlugin, show: DownlinkFeed): TFile[] {
 	const files: TFile[] = [];
 	for (const entry of plugin.manifestStore.getByFeedUrl(show.feedUrl)) {
 		if (entry.contentType !== 'podcast-episode') continue;
-		const file = plugin.app.vault.getAbstractFileByPath(entry.path);
-		if (file instanceof TFile) files.push(file);
+		const file = plugin.manifestStore.fileOf(entry);
+		if (file) files.push(file);
 	}
 	return files;
 }

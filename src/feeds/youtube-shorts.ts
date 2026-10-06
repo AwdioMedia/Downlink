@@ -67,8 +67,8 @@ export async function syncShorts(plugin: DownlinkPlugin, feed: DownlinkFeed): Pr
 	plugin.manifestStore.suspendSaves();
 	try {
 		for (const entry of videos) {
-			const file = vault.getAbstractFileByPath(entry.path);
-			if (!(file instanceof TFile)) continue;
+			const file = plugin.manifestStore.fileOf(entry);
+			if (!file) continue;
 
 			const currentFolder = file.parent?.path ?? '';
 			if (currentFolder === folderPath) {
@@ -144,10 +144,10 @@ async function syncShortsFolderNote(
 	// claimLive rather than a bare find: a record whose note is gone is dropped before one is made
 	// again — see DownlinkManifestStore.claimLive.
 	const existing = await plugin.manifestStore.claimLive(feed.feedUrl, (entry) => entry.contentType === 'youtube-shorts');
-	const tracked = existing ? vault.getAbstractFileByPath(existing.path) : null;
+	const tracked = existing ? plugin.manifestStore.fileOf(existing) : undefined;
 
 	let file: TFile;
-	if (tracked instanceof TFile) {
+	if (tracked) {
 		file = tracked;
 	} else {
 		if (count === 0) return;

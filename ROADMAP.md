@@ -263,7 +263,7 @@ Caption ingestion (see CLAUDE.md, "YouTube captions, and the account behind them
 
   The original research, kept because it is what the refusal rests on: Google's OAuth policy forbids committing client credentials to a public repository, so the secret would live in a Cloudflare Worker like the Podcast Index key — one that sees every user's refresh token on every hourly refresh, a heavier claim than forwarding a search term. The sensitive scope needs Google's app verification (brand verification, then sensitive-scope review: a verified domain, a privacy policy on it, a demo video of the consent flow, a written scope justification; typically days to a few weeks), and until then only test users added by email can connect, with tokens expiring every 7 days. And YouTube charges quota to the client's project, so every user's captions would draw on one 10,000-unit pool — 40 videos a day across everyone — until a quota extension is granted after a compliance audit, which reviews how the app stores YouTube data against Developer Policy III.E.4's 30-day cap. Downlink's permanent local archive is the question that audit would put on the table. Build it only with verification and a grant in hand.
 - **Creator edits and the auto-generated → creator upgrade.** A track corrected on YouTube, or a creator uploading a real track over the auto-generated one Downlink already ingested, is never noticed: re-checking costs 50 units a video and re-downloading 200, and a 500-video channel re-checked weekly would be 25,000 units a week. The shape it would take is the `transcript` review kind opened to YouTube feeds, with a per-feed "Re-check captions" button in the Reorganize/Relink mould that lists the auto-generated-only videos within the same budget and offers a found creator track as a diff. Needs a cheaper change signal first; `captions.list`'s `lastUpdated` is one, but reading it is the 50 units.
-- **Several accounts, brand channels, and per-device connections.** One connected account per vault today. A manager of several channels — each a brand account, so each its own sign-in — connects them one at a time, and the connection lives on the device that made it (the record syncs, the token doesn't). A list of accounts keyed by channel id, and a "connect on this device" step per machine, would remove both limits.
+- **Several accounts, brand channels, and per-device connections.** One connected account per vault today. A manager of several channels — each a brand account, so each its own sign-in — connects them one at a time, and the connection lives on the device that made it (the record syncs, the token doesn't). A list of accounts keyed by channel id, and a "connect on this device" step per machine, would remove both limits. The per-device behaviour of the API key, the client secret and this token is pinned down by `QA.md`, run on a vault shared over a network folder; the same cases over **Obsidian Sync** — sync lag, conflict copies instead of silent overwrite, a device that was open when a sync landed — are written there as a deferred pass and wait on a Sync subscription or trial.
 - **`onBehalfOfContentOwner`** for CMS users acting for a content owner. Both caption endpoints accept it; nothing here sends it.
 
 ### Filtering shorts out of a channel's library
@@ -783,8 +783,20 @@ anyone reaches for that box on a graph they can already read.
 
 ### Refinements to the update review
 
-The review view (`src/ui/review-updates-view.ts`) covers what it needs to; three things were
+The review view (`src/ui/review-updates-view.ts`) covers what it needs to; four things were
 considered during its design and deliberately left out.
+
+**No "adopt or recreate" row for a disowned note.** When a record's path holds a note that can't
+prove it's the record's — the user's own `index.md` made after deleting Downlink's, a note of theirs
+sharing a tracked name — `DownlinkManifestStore.fileOf` leaves the note alone, drops the record, and
+the next refresh recreates Downlink's note beside it as `Title 2.md`; "Repair note tracking" reports
+the count. The alternative was a seventh review kind offering each such note as a choice: adopt it
+(stamp the id, take it over) or recreate beside it. Left out because the case is rare, the
+recreate-beside outcome is already the safe one, and a note that merely lost its `downlink-id` is
+handled without asking (`carriesSource` re-stamps it off `guid` / `video-url` / `feed-url` /
+`playlist-id`). If it's asked for, the shape is `PendingUpdate.apply` / `decline` as the links kind
+uses, with adopt as the accept — and adopt must never be the default, since it writes frontmatter
+into a note the user made.
 
 **No word-level diff inside a changed line.** The diff is line-level, which is right for what it
 compares — a `# XML` block is one element per line and a chapters table is one chapter per row, so

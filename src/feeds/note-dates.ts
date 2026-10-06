@@ -76,10 +76,10 @@ export async function syncNoteDates(plugin: DownlinkPlugin): Promise<void> {
 	let failed = 0;
 
 	for (const entry of entries) {
-		const file = plugin.app.vault.getAbstractFileByPath(entry.path);
+		const file = plugin.manifestStore.fileOf(entry);
 		// A path that no longer resolves is the manifest's problem, not this command's — "Repair
 		// note tracking" is what re-finds a moved note, and running it first is the fix.
-		if (!(file instanceof TFile)) continue;
+		if (!file) continue;
 
 		// `published` on an item, `created` on a YouTube channel — the two keys that record when the
 		// thing a note stands for came into being. Notes carrying neither (a podcast show, a network,

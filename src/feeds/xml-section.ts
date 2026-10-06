@@ -241,8 +241,8 @@ export async function collectXmlUpdates(plugin: DownlinkPlugin, feed: DownlinkFe
 	const collection = noUpdates('xml', feed);
 
 	for (const entry of pending) {
-		const file = plugin.app.vault.getAbstractFileByPath(entry.path);
-		if (!(file instanceof TFile)) continue;
+		const file = plugin.manifestStore.fileOf(entry);
+		if (!file) continue;
 
 		const xml = entry.contentType === 'podcast-show' ? showXml : xmlByGuid.get(entry.sourceId);
 		const block = xmlBlock(xml);

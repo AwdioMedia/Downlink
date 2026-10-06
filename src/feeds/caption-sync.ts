@@ -209,8 +209,8 @@ export async function syncYouTubeCaptions(
 			}
 			options.progress.update(`Downlink: ingesting captions for "${feed.title}" — ${index + 1} of ${batch.length}…`);
 
-			const file = plugin.app.vault.getAbstractFileByPath(entry.path);
-			if (!(file instanceof TFile)) continue;
+			const file = plugin.manifestStore.fileOf(entry);
+			if (!file) continue;
 
 			let captions;
 			try {
@@ -301,8 +301,8 @@ function facts(
 	entry: DownlinkManifestEntry,
 	item: YouTubeVideo | undefined,
 ): { publishedAt: string | undefined; hasCaptions: boolean | undefined; uploadedBy: string | undefined } {
-	const file = plugin.app.vault.getAbstractFileByPath(entry.path);
-	const fm = file instanceof TFile ? plugin.app.metadataCache.getFileCache(file)?.frontmatter : undefined;
+	const file = plugin.manifestStore.fileOf(entry);
+	const fm = file ? plugin.app.metadataCache.getFileCache(file)?.frontmatter : undefined;
 	const published = fm?.published as unknown;
 	const flagged = fm?.['has-captions'] as unknown;
 	const uploader = fm?.['uploaded-by'] as unknown;
@@ -383,8 +383,8 @@ export async function resetIngestedCaptions(
 			entry.captionsCheckedAt !== undefined || entry.captionTrackId !== undefined || entry.captionRefusedAt !== undefined;
 		if (!touched) continue;
 
-		const file = plugin.app.vault.getAbstractFileByPath(entry.path);
-		if (file instanceof TFile && entry.captionTrackId !== undefined) {
+		const file = plugin.manifestStore.fileOf(entry);
+		if (file && entry.captionTrackId !== undefined) {
 			const current = await readSection(plugin, file, TRANSCRIPT_HEADING);
 			const untouched = current !== undefined && hashTranscript(parseTranscriptSection(current)) === entry.transcriptHash;
 			if (untouched && (await removeSection(plugin, file, TRANSCRIPT_HEADING))) {

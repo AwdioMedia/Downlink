@@ -203,21 +203,25 @@ export async function refreshFeed(
 			.getByFeedUrl(feed.feedUrl)
 			.filter((entry) => entry.contentType === 'podcast-episode' || entry.contentType === 'youtube-video');
 
-		// A tracked item whose note was deleted (by the user, or lost some other way) is treated
-		// as no longer tracked — its stale manifest entry is dropped so the diff below re-creates
-		// it as if it were new, as long as it's still present in the live feed. This makes
-		// "refresh" restore manually deleted episode/video notes; there's currently no way to
-		// permanently drop a single item short of the feed itself removing it upstream.
-		const missingEntries = trackedEntries.filter(
-			(entry) => !(plugin.app.vault.getAbstractFileByPath(entry.path) instanceof TFile),
-		);
-		for (const entry of missingEntries) {
-			await plugin.manifestStore.unregister(entry.downlinkId);
+		// A tracked item whose note is no longer at its path is first looked for by its `downlink-id`
+		// — a sync client moving a note while Obsidian is open fires delete + create, never rename, so
+		// without this the note came back as a twin on the very next refresh. One found elsewhere is
+		// re-pointed; one whose path now holds a note that isn't it is dropped and the note left alone
+		// (see DownlinkManifestStore.fileOf). What's left is a note that was deleted (by the user, or
+		// lost some other way): its stale entry is dropped so the diff below re-creates it as if it
+		// were new, as long as it's still present in the live feed. This makes "refresh" restore
+		// manually deleted episode/video notes; there's currently no way to permanently drop a single
+		// item short of the feed itself removing it upstream.
+		const { missing } = await plugin.manifestStore.reconcile(trackedEntries);
+		for (const downlinkId of missing) {
+			await plugin.manifestStore.unregister(downlinkId);
 		}
 
-		const missingIds = new Set(missingEntries.map((entry) => entry.downlinkId));
+		// Through the store rather than the array: reconcile dropped the disowned records itself.
 		const entryBySourceId = new Map(
-			trackedEntries.filter((entry) => !missingIds.has(entry.downlinkId)).map((entry) => [entry.sourceId, entry]),
+			trackedEntries
+				.filter((entry) => plugin.manifestStore.get(entry.downlinkId) !== undefined)
+				.map((entry) => [entry.sourceId, entry]),
 		);
 
 		const isEpisode = feed.type === 'podcast';
@@ -374,6 +378,14 @@ export async function refreshFeed(
 		// body written. An existing note's body is never touched again after creation; see
 		// CLAUDE.md's Note Content Safety section for why.
 		let newItemCount = 0;
+		// A source this pass has already handled. `entryBySourceId` is built once, above, and
+		// createItemNote never adds to it — so a feed listing one `<guid>` twice (sloppy hosts re-list
+		// an episode) found the second copy untracked and made it a `Title 2.md` twin, which "Repair
+		// note tracking" trashed and the next refresh made again. First copy wins, as in every other
+		// dedupe pass; here rather than in the parser so it also covers a video reaching this loop
+		// twice from any source mergeUploads didn't see.
+		const processed = new Set<string>();
+		let repeated = 0;
 		// Every note created here costs two full data.json writes on its own — one registering it, one
 		// seeding its hashes — and each serializes the whole manifest alongside everything else in that
 		// file. That's quadratic in the notes being created, which a 15-item window hides and a back
@@ -383,6 +395,13 @@ export async function refreshFeed(
 		try {
 			for (const item of items) {
 				const sourceId = isEpisode ? (item as PodcastEpisode).guid : (item as YouTubeVideo).videoId;
+				if (processed.has(sourceId)) {
+					if (repeated++ === 0) {
+						console.warn(`[Downlink] "${feed.title}" lists ${sourceId} more than once; keeping the first.`);
+					}
+					continue;
+				}
+				processed.add(sourceId);
 				const existingEntry = entryBySourceId.get(sourceId);
 				if (existingEntry) {
 					await updateItemNoteFrontmatter(plugin, feed, existingEntry, item, isEpisode, channelLanguage);
@@ -890,13 +909,13 @@ async function syncPlaylists(
 				(entry) => entry.contentType === 'youtube-playlist' && entry.sourceId === playlist.playlistId,
 			);
 
-			const tracked = existing ? plugin.app.vault.getAbstractFileByPath(existing.path) : null;
+			const tracked = existing ? plugin.manifestStore.fileOf(existing) : undefined;
 			let file: TFile;
 			/** This playlist's record either way, for the Base-version gate on retiring `videos` below. */
 			let entry: DownlinkManifestEntry | undefined;
 			/** Change dates for the frontmatter below; empty for a note created this pass. */
 			let descriptionChanges: string[] = [];
-			if (tracked instanceof TFile) {
+			if (tracked) {
 				file = await flattenPlaylistNote(plugin, folderPath, tracked);
 				if (existing) {
 					// The description first, then the Base — the order a new note is written in, and where a
@@ -1185,8 +1204,8 @@ async function renameClashingPlaylistNotes(
 		.sort((a, b) => Number(takesQualifier(b.name)) - Number(takesQualifier(a.name)));
 
 	for (const { entry, name } of entries) {
-		const file = vault.getAbstractFileByPath(entry.path);
-		if (!(file instanceof TFile)) continue;
+		const file = plugin.manifestStore.fileOf(entry);
+		if (!file) continue;
 		if (file.parent?.path !== folderPath) continue;
 		if (file.basename.normalize('NFC').toLowerCase() === name.base.normalize('NFC').toLowerCase()) continue;
 		if (!namesPlaylist(file.basename, name)) continue;
@@ -1231,10 +1250,10 @@ async function syncPlaylistsFolderNote(
 
 	// claimLive for the reason syncPlaylists uses it: a stale record is dropped before a note is made.
 	const existing = await plugin.manifestStore.claimLive(feed.feedUrl, (entry) => entry.contentType === 'youtube-playlists');
-	const tracked = existing ? vault.getAbstractFileByPath(existing.path) : null;
+	const tracked = existing ? plugin.manifestStore.fileOf(existing) : undefined;
 
 	let file: TFile;
-	if (tracked instanceof TFile) {
+	if (tracked) {
 		file = tracked;
 	} else {
 		// Something already at that path which Downlink isn't tracking is the user's — an `index.md`
@@ -1564,8 +1583,8 @@ async function updateItemNoteFrontmatter(
 	isEpisode: boolean,
 	language: string | undefined,
 ): Promise<void> {
-	const file = plugin.app.vault.getAbstractFileByPath(entry.path);
-	if (!(file instanceof TFile)) return;
+	const file = plugin.manifestStore.fileOf(entry);
+	if (!file) return;
 
 	// First of the four body passes, because most of them can append and appends land at the end of
 	// the file — so the order they run in is the order a note gaining several of them comes out in.

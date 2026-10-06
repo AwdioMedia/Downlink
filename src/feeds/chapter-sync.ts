@@ -207,8 +207,8 @@ export async function collectChapterUpdates(plugin: DownlinkPlugin, feed: Downli
 	const collection = noUpdates('chapters', feed);
 
 	for (const entry of pending) {
-		const file = plugin.app.vault.getAbstractFileByPath(entry.path);
-		if (!(file instanceof TFile)) continue;
+		const file = plugin.manifestStore.fileOf(entry);
+		if (!file) continue;
 
 		const source = episodeByGuid.get(entry.sourceId)?.chapters;
 		if (!source) {

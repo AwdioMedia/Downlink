@@ -128,8 +128,12 @@ export default class DownlinkPlugin extends Plugin {
 	async onload() {
 		const data = await this.loadPluginData();
 		this.settings = data.settings;
-		this.manifestStore = new DownlinkManifestStore(data.manifest, this.app.vault, this.app.metadataCache, () =>
-			this.savePluginData(),
+		this.manifestStore = new DownlinkManifestStore(
+			data.manifest,
+			this.app.vault,
+			this.app.metadataCache,
+			this.app.fileManager,
+			() => this.savePluginData(),
 		);
 		this.feedRegistry = new DownlinkFeedRegistry(data.feeds, () => this.savePluginData());
 		this.activityLog = new DownlinkActivityLog(data.activity, () => this.savePluginData());
@@ -448,6 +452,9 @@ export default class DownlinkPlugin extends Plugin {
 	private async repairManifest(): Promise<void> {
 		const { repaired, missing } = await this.manifestStore.reconcile();
 		const dropped = await this.manifestStore.dropShadowedEntries(this.pinnedManifestIds());
+		// Records whose path held a note that isn't theirs — the user's own `index.md`, say — dropped by
+		// reconcile just now or by any refresh since the count was last taken. The note was left alone.
+		const disowned = this.manifestStore.takeDisownedCount();
 		// Two records can't own one source either. The twins a doubled refresh left behind go to the trash
 		// rather than being deleted, and the channels they came from are told to rebuild their playlist
 		// links, which were pointing at the twin that just went — see DownlinkFeed.rebuildPlaylistMembership.
@@ -488,6 +495,7 @@ export default class DownlinkPlugin extends Plugin {
 			missing.length === 0 &&
 			orphanedFeedCount === 0 &&
 			dropped.length === 0 &&
+			disowned === 0 &&
 			duplicates.trashed === 0
 		) {
 			new Notice('Downlink: all tracked notes are where expected.');
@@ -497,6 +505,7 @@ export default class DownlinkPlugin extends Plugin {
 			`Downlink: repaired ${repaired.length} moved note(s), ${missing.length} could not be found` +
 				(orphanedFeedCount > 0 ? `, ${orphanedFeedCount} orphaned feed(s) found` : '') +
 				(dropped.length > 0 ? `, ${dropped.length} duplicate record(s) dropped` : '') +
+				(disowned > 0 ? `, ${disowned} record(s) pointed at notes that aren't Downlink's and were dropped` : '') +
 				(duplicates.trashed > 0 ? `, ${duplicates.trashed} duplicate note(s) moved to trash` : '') +
 				'.',
 		);

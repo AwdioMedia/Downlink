@@ -25,7 +25,7 @@ export async function migrateChannelNotesIntoFeedFolders(plugin: DownlinkPlugin,
 		const entry = plugin.manifestStore.get(feed.channelNoteDownlinkId);
 		if (!entry) continue;
 
-		const file = vault.getAbstractFileByPath(entry.path);
+		const file = plugin.manifestStore.fileOf(entry);
 		if (!file || file.parent?.path !== legacyFolder) continue;
 
 		try {

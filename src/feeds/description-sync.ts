@@ -608,8 +608,8 @@ export async function collectDescriptionUpdates(
 	const collection = noUpdates('description', feed);
 
 	for (const entry of pending) {
-		const file = plugin.app.vault.getAbstractFileByPath(entry.path);
-		if (!(file instanceof TFile)) continue;
+		const file = plugin.manifestStore.fileOf(entry);
+		if (!file) continue;
 
 		const body = entry.contentType === 'podcast-show' ? showBody : bodyBySourceId.get(entry.sourceId);
 		if (body === undefined) {

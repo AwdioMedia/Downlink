@@ -510,8 +510,8 @@ export async function collectBaseUpdates(plugin: DownlinkPlugin, feed: DownlinkF
 	const collection = noUpdates('base', feed);
 
 	for (const entry of pendingBaseUpdates(plugin, feed)) {
-		const file = plugin.app.vault.getAbstractFileByPath(entry.path);
-		if (!(file instanceof TFile) || !isBaseContainerType(entry.contentType)) continue;
+		const file = plugin.manifestStore.fileOf(entry);
+		if (!file || !isBaseContainerType(entry.contentType)) continue;
 		const type = entry.contentType;
 
 		const { verdict, current } = await judgeBlock(plugin, file, entry, type);

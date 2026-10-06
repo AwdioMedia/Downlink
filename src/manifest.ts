@@ -8,15 +8,49 @@ export interface ManifestReconcileResult {
 	repaired: string[];
 	/** downlinkIds whose file could not be found anywhere in the vault. */
 	missing: string[];
+	/** downlinkIds whose path held a note that isn't theirs — dropped, the note left alone. See `fileOf`. */
+	disowned: string[];
 }
+
+/**
+ * What the file at a record's path is to that record. The verdict every write-side lookup is built
+ * on; `fileOf` and `reconcile` are the two readers.
+ */
+type Ownership =
+	/** The note the record describes. */
+	| { kind: 'ours'; file: TFile }
+	/** The record's note with its `downlink-id` removed — the source key still names the record's source. */
+	| { kind: 'unstamped'; file: TFile }
+	/** Nothing at the path. */
+	| { kind: 'absent' }
+	/** A note that is not the record's: a different id, or no id and nothing naming the source. */
+	| { kind: 'foreign'; file: TFile };
 
 /**
  * Tracks which notes Downlink created, keyed by the `downlink-id` written into each note's
  * frontmatter rather than by path, so a manual move/rename doesn't sever the link.
+ *
+ * The record is a claim; the note's own `downlink-id` is the proof. A path is only where the note
+ * was last seen, and the file there now may be anything — the user's own `index.md` made after
+ * theirs was deleted, a note of theirs that happens to share the name, a copy of a Downlink note
+ * carrying the original's id. So no writer resolves a tracked note by path alone: `fileOf` is the
+ * one way from a record to a file, and it answers only with a file that can prove it's the
+ * record's. That proof lives in frontmatter and nowhere else, deliberately — it's the only per-note
+ * metadata Obsidian indexes, which is what makes finding a note by id cheap and what travels with
+ * the note through a move or a sync.
  */
 export class DownlinkManifestStore {
 	private readonly manifest: DownlinkManifest;
 	private readonly pathIndex = new Map<string, string>();
+	/**
+	 * Ids stamped by this plugin instance, trusted without consulting the cache. The metadata cache
+	 * lags a `vault.create` + `processFrontMatter` by a tick, and the passes deferred past the item
+	 * loop — playlist links, captions, episode links — write to notes created seconds earlier.
+	 * Without this they'd read a stale cache with no id in it and refuse their own notes.
+	 */
+	private readonly assignedThisSession = new Set<string>();
+	/** Records dropped by `fileOf` since the count was last taken — see `takeDisownedCount`. */
+	private disownedCount = 0;
 	/**
 	 * How many suspendSaves calls are in flight.
 	 *
@@ -33,6 +67,7 @@ export class DownlinkManifestStore {
 		manifest: DownlinkManifest,
 		private readonly vault: Vault,
 		private readonly metadataCache: MetadataCache,
+		private readonly fileManager: FileManager,
 		private readonly onChange: () => Promise<void>,
 	) {
 		this.manifest = manifest;
@@ -57,6 +92,94 @@ export class DownlinkManifestStore {
 	/** All entries ingested from a given feed (episodes/videos and the channel/show note itself). */
 	getByFeedUrl(feedUrl: string): DownlinkManifestEntry[] {
 		return Object.values(this.manifest).filter((entry) => entry.feedUrl === feedUrl);
+	}
+
+	/**
+	 * The note this record describes — or undefined when nothing at `entry.path`, or something that
+	 * isn't it, is there. **The only way a writer may turn a record into a file.**
+	 *
+	 * A note proves itself with the `downlink-id` the record was keyed on. Two leniencies, both
+	 * bounded: an id stamped this session is trusted without the cache (`assignedThisSession`), and a
+	 * file the cache hasn't indexed at all is trusted the way every path lookup was until now — the
+	 * project already leans on the cache being warm by `onLayoutReady`.
+	 *
+	 * A note with **no** id but a source key naming the record's source (`guid`, the id in
+	 * `video-url`, `feed-url`, `playlist-id`) is the record's note with the property deleted by hand —
+	 * not a note of the user's, which would carry neither. It gets the id back: frontmatter is
+	 * Downlink's to keep, and a note that can't be found by id is one a sync-time move turns into a
+	 * twin. A note with a **different** id, or with no id and nothing naming the source, is the
+	 * user's. It is left exactly as it is, and the record is dropped — a claim that can't be proven
+	 * is withdrawn, and the next refresh recreates Downlink's note beside it. The count is surfaced
+	 * by "Repair note tracking" through `takeDisownedCount`.
+	 *
+	 * Synchronous on purpose — the callers it replaced were — so the re-stamp and the drop's write are
+	 * fired and not awaited. Both are safe to leave running: `processFrontMatter` goes through the
+	 * vault's per-file queue, so a frontmatter write the caller makes next is ordered after it, and
+	 * the manifest mutation itself is done before this returns.
+	 */
+	fileOf(entry: DownlinkManifestEntry): TFile | undefined {
+		const ownership = this.ownershipOf(entry);
+		switch (ownership.kind) {
+			case 'ours':
+				return ownership.file;
+			case 'unstamped':
+				void this.restamp(entry, ownership.file);
+				return ownership.file;
+			case 'absent':
+				return undefined;
+			case 'foreign':
+				this.disown(entry, ownership.file);
+				return undefined;
+		}
+	}
+
+	/** How many records `fileOf` has dropped since this was last called; resets the count. */
+	takeDisownedCount(): number {
+		const count = this.disownedCount;
+		this.disownedCount = 0;
+		return count;
+	}
+
+	private ownershipOf(entry: DownlinkManifestEntry): Ownership {
+		const file = this.vault.getAbstractFileByPath(entry.path);
+		if (!(file instanceof TFile)) return { kind: 'absent' };
+		if (this.assignedThisSession.has(entry.downlinkId)) return { kind: 'ours', file };
+
+		const cache = this.metadataCache.getFileCache(file);
+		if (!cache) return { kind: 'ours', file };
+
+		const frontmatter: Record<string, unknown> = cache.frontmatter ?? {};
+		const claimed = frontmatter[DOWNLINK_ID_FRONTMATTER_KEY];
+		if (claimed === entry.downlinkId) return { kind: 'ours', file };
+		// `null` is what an emptied `downlink-id:` line reads as; '' what the properties editor leaves.
+		const unstamped = claimed === undefined || claimed === null || claimed === '';
+		if (unstamped && carriesSource(entry, frontmatter)) return { kind: 'unstamped', file };
+		return { kind: 'foreign', file };
+	}
+
+	/** Puts a deleted `downlink-id` back. Trusted from here on, so a stale cache can't ask twice. */
+	private async restamp(entry: DownlinkManifestEntry, file: TFile): Promise<void> {
+		this.assignedThisSession.add(entry.downlinkId);
+		console.debug(`[Downlink] "${entry.path}" had lost its downlink-id; restored it.`);
+		try {
+			await this.fileManager.processFrontMatter(file, (frontmatter: Record<string, unknown>) => {
+				frontmatter[DOWNLINK_ID_FRONTMATTER_KEY] = entry.downlinkId;
+			});
+		} catch (error) {
+			this.assignedThisSession.delete(entry.downlinkId);
+			console.error(`[Downlink] Couldn't restore the downlink-id on "${entry.path}".`, error);
+		}
+	}
+
+	/** Drops a record whose path holds someone else's note. The manifest is changed before this returns. */
+	private disown(entry: DownlinkManifestEntry, file: TFile): void {
+		console.warn(
+			`[Downlink] "${file.path}" isn't the note Downlink made (its downlink-id doesn't match); leaving it alone and dropping the record.`,
+		);
+		delete this.manifest[entry.downlinkId];
+		if (this.pathIndex.get(entry.path) === entry.downlinkId) this.pathIndex.delete(entry.path);
+		this.disownedCount++;
+		void this.touch();
 	}
 
 	/** Stops tracking a single note — e.g. the channel note's own entry, once the user confirms
@@ -88,11 +211,12 @@ export class DownlinkManifestStore {
 		match: (entry: DownlinkManifestEntry) => boolean,
 	): Promise<DownlinkManifestEntry | undefined> {
 		const candidates = this.getByFeedUrl(feedUrl).filter(match);
-		const live = candidates.find((entry) => this.vault.getAbstractFileByPath(entry.path) instanceof TFile);
+		// fileOf once per candidate: a foreign note's record is dropped by the call itself, and the
+		// unregister below is then a no-op for it.
+		const alive = new Set(candidates.filter((entry) => this.fileOf(entry) !== undefined));
+		const live = candidates.find((entry) => alive.has(entry));
 		for (const entry of candidates) {
-			if (entry !== live && !(this.vault.getAbstractFileByPath(entry.path) instanceof TFile)) {
-				await this.unregister(entry.downlinkId);
-			}
+			if (entry !== live && !alive.has(entry)) await this.unregister(entry.downlinkId);
 		}
 		return live;
 	}
@@ -178,7 +302,15 @@ export class DownlinkManifestStore {
 	async register(entry: DownlinkManifestEntry): Promise<void> {
 		this.manifest[entry.downlinkId] = entry;
 		this.pathIndex.set(entry.path, entry.downlinkId);
+		this.assignedThisSession.add(entry.downlinkId);
 		await this.touch();
+	}
+
+	/** Points a record at the file its note turned up in. */
+	private relocate(entry: DownlinkManifestEntry, file: TFile): void {
+		this.pathIndex.delete(entry.path);
+		entry.path = file.path;
+		this.pathIndex.set(file.path, entry.downlinkId);
 	}
 
 	/** Call from a `vault.on('rename', ...)` handler to keep the manifest in sync live. */
@@ -224,30 +356,50 @@ export class DownlinkManifestStore {
 	}
 
 	/**
-	 * Repairs entries whose expected path no longer holds a file (e.g. moves made while Obsidian
-	 * was closed, or by an external sync client). Only scans the vault for entries that are
-	 * actually missing, so this stays cheap on the common case of nothing having moved.
+	 * Repairs entries whose expected path no longer holds their note — moved while Obsidian was
+	 * closed, by a sync client (which Obsidian sees as a delete and a create, never a rename), or
+	 * shadowed by a note of the user's at the old path — by finding the note by its `downlink-id`.
+	 *
+	 * Only `entries` (every record, by default) are looked at, and the vault is scanned once, and
+	 * only when at least one of them needs it, so the common case of nothing having moved is free.
+	 * A record whose note is found nowhere is reported as `missing` when its path was empty — the
+	 * caller decides what that means (the item loop recreates, the repair command prompts) — and is
+	 * dropped on the spot as `disowned` when its path holds someone else's note, which is the one
+	 * verdict `fileOf` would reach on its own. A note that merely lost its id gets it back here too.
 	 */
-	async reconcile(): Promise<ManifestReconcileResult> {
+	async reconcile(entries: DownlinkManifestEntry[] = Object.values(this.manifest)): Promise<ManifestReconcileResult> {
 		const repaired: string[] = [];
 		const missing: string[] = [];
+		const disowned: string[] = [];
 
-		for (const entry of Object.values(this.manifest)) {
-			if (this.vault.getAbstractFileByPath(entry.path) instanceof TFile) continue;
+		const unresolved: { entry: DownlinkManifestEntry; ownership: Ownership }[] = [];
+		for (const entry of entries) {
+			const ownership = this.ownershipOf(entry);
+			if (ownership.kind === 'ours') continue;
+			if (ownership.kind === 'unstamped') {
+				await this.restamp(entry, ownership.file);
+				continue;
+			}
+			unresolved.push({ entry, ownership });
+		}
+		if (unresolved.length === 0) return { repaired, missing, disowned };
 
-			const match = this.findFileByDownlinkId(entry.downlinkId);
+		const found = this.findFilesByDownlinkIds(new Set(unresolved.map(({ entry }) => entry.downlinkId)));
+		for (const { entry, ownership } of unresolved) {
+			const match = found.get(entry.downlinkId);
 			if (match) {
-				this.pathIndex.delete(entry.path);
-				entry.path = match.path;
-				this.pathIndex.set(match.path, entry.downlinkId);
+				this.relocate(entry, match);
 				repaired.push(entry.downlinkId);
+			} else if (ownership.kind === 'foreign') {
+				this.disown(entry, ownership.file);
+				disowned.push(entry.downlinkId);
 			} else {
 				missing.push(entry.downlinkId);
 			}
 		}
 
 		if (repaired.length > 0) await this.touch();
-		return { repaired, missing };
+		return { repaired, missing, disowned };
 	}
 
 	/**
@@ -344,8 +496,10 @@ export class DownlinkManifestStore {
 		try {
 			for (const group of groups.values()) {
 				if (group.length < 2) continue;
-				const files = group.map((entry) => this.vault.getAbstractFileByPath(entry.path));
-				if (!files.every((file): file is TFile => file instanceof TFile)) continue;
+				// fileOf, not a path probe: the one file-trash in Downlink must never reach a note that
+				// can't prove it's the record's.
+				const files = group.map((entry) => this.fileOf(entry));
+				if (!files.every((file): file is TFile => file !== undefined)) continue;
 
 				const keeper = group.reduce((best, entry) => (entry.path.length < best.path.length ? entry : best));
 				for (const [index, entry] of group.entries()) {
@@ -365,10 +519,46 @@ export class DownlinkManifestStore {
 		return { trashed, feedUrls };
 	}
 
-	private findFileByDownlinkId(downlinkId: string): TFile | undefined {
-		return this.vault
-			.getMarkdownFiles()
-			.find((file) => this.metadataCache.getFileCache(file)?.frontmatter?.[DOWNLINK_ID_FRONTMATTER_KEY] === downlinkId);
+	/**
+	 * One pass over the vault for every id asked about at once — `reconcile` used to scan per missing
+	 * record, which a deleted folder of five hundred notes turned into five hundred scans. First file
+	 * wins an id, so a copy the user made beside the original doesn't displace it.
+	 */
+	private findFilesByDownlinkIds(ids: ReadonlySet<string>): Map<string, TFile> {
+		const found = new Map<string, TFile>();
+		for (const file of this.vault.getMarkdownFiles()) {
+			const claimed: unknown = this.metadataCache.getFileCache(file)?.frontmatter?.[DOWNLINK_ID_FRONTMATTER_KEY];
+			if (typeof claimed !== 'string' || !ids.has(claimed) || found.has(claimed)) continue;
+			found.set(claimed, file);
+			if (found.size === ids.size) break;
+		}
+		return found;
+	}
+}
+
+/**
+ * Whether a note's frontmatter names the record's source — the second proof, for a note whose
+ * `downlink-id` was deleted. A note of the user's carries none of these keys with these values.
+ * The hub notes (`youtube-playlists`, `youtube-shorts`) and a network's note have no source key to
+ * check, so for them a missing id is a mismatch; they're created empty and their creation sites
+ * skip an existing file, so the cost is only that Downlink stops maintaining the note.
+ */
+function carriesSource(entry: DownlinkManifestEntry, frontmatter: Record<string, unknown>): boolean {
+	switch (entry.contentType) {
+		case 'podcast-episode':
+			return frontmatter.guid === entry.sourceId;
+		case 'youtube-video': {
+			// A video note has no `video-id` key; the id rides in `video-url` (watch or /shorts/ form).
+			const url = frontmatter['video-url'];
+			return typeof url === 'string' && url.includes(entry.sourceId);
+		}
+		case 'podcast-show':
+		case 'youtube-channel':
+			return frontmatter['feed-url'] === entry.sourceId;
+		case 'youtube-playlist':
+			return frontmatter['playlist-id'] === entry.sourceId;
+		default:
+			return false;
 	}
 }
 

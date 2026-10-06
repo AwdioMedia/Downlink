@@ -99,11 +99,11 @@ async function reorganizeFeed(
 		// folder notes and a note per playlist, none of which a structure has anything to say about.
 		if (entry.contentType !== itemType) continue;
 
-		const file = vault.getAbstractFileByPath(entry.path);
+		const file = plugin.manifestStore.fileOf(entry);
 		// A path that no longer resolves is the manifest's problem, not this command's — "Repair note
 		// tracking" is what re-finds a moved note, and running it first is the fix. Same stance as
 		// syncNoteDates.
-		if (!(file instanceof TFile)) continue;
+		if (!file) continue;
 
 		const currentFolder = file.parent?.path ?? '';
 		// Only notes sitting where Downlink would have put them. A note the user filed under a folder

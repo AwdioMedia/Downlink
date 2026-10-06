@@ -315,8 +315,8 @@ export async function collectTranscriptUpdates(plugin: DownlinkPlugin, feed: Dow
 	const collection = noUpdates('transcript', feed);
 
 	for (const entry of pending) {
-		const file = plugin.app.vault.getAbstractFileByPath(entry.path);
-		if (!(file instanceof TFile)) continue;
+		const file = plugin.manifestStore.fileOf(entry);
+		if (!file) continue;
 
 		const episode = episodeByGuid.get(entry.sourceId);
 		const transcript = episode ? selectTranscript(episode.transcripts, { language }) : undefined;

@@ -155,8 +155,8 @@ export async function syncEpisodeLinks(
 				playlistVideoEntries(plugin, playlist.notePath, index);
 			for (const entry of entries) {
 				if (candidates.has(entry.downlinkId)) continue;
-				const file = plugin.app.vault.getAbstractFileByPath(entry.path);
-				if (!(file instanceof TFile)) continue;
+				const file = plugin.manifestStore.fileOf(entry);
+				if (!file) continue;
 				const fm = await noteFrontmatter(plugin, file);
 				if (!fm) continue;
 
@@ -276,9 +276,9 @@ export async function writeEpisodeLink(
 	videoEntry: DownlinkManifestEntry,
 	episodeEntry: DownlinkManifestEntry,
 ): Promise<boolean> {
-	const videoFile = plugin.app.vault.getAbstractFileByPath(videoEntry.path);
-	const episodeFile = plugin.app.vault.getAbstractFileByPath(episodeEntry.path);
-	if (!(videoFile instanceof TFile) || !(episodeFile instanceof TFile)) return false;
+	const videoFile = plugin.manifestStore.fileOf(videoEntry);
+	const episodeFile = plugin.manifestStore.fileOf(episodeEntry);
+	if (!videoFile || !episodeFile) return false;
 	const videoFm = await noteFrontmatter(plugin, videoFile);
 	const episodeFm = await noteFrontmatter(plugin, episodeFile);
 	if (!videoFm || !episodeFm) return false;
@@ -353,8 +353,8 @@ export async function clearDerivedEpisodeLinks(
 				changed = true;
 			}
 			if (!entry.episodeLinkedAt) continue;
-			const file = plugin.app.vault.getAbstractFileByPath(entry.path);
-			if (!(file instanceof TFile)) continue;
+			const file = plugin.manifestStore.fileOf(entry);
+			if (!file) continue;
 
 			const fm = plugin.app.metadataCache.getFileCache(file)?.frontmatter;
 			const raw: unknown = fm?.[EPISODE_LINK_KEY];
@@ -439,8 +439,8 @@ async function syncLinkedVideosOnEpisodes(
 
 	for (const entry of Object.values(plugin.manifestStore.toJSON())) {
 		if (entry.contentType !== 'youtube-video') continue;
-		const file = plugin.app.vault.getAbstractFileByPath(entry.path);
-		if (!(file instanceof TFile)) continue;
+		const file = plugin.manifestStore.fileOf(entry);
+		if (!file) continue;
 
 		let target: string | undefined;
 		if (overlay.has(entry.downlinkId)) {
@@ -478,8 +478,8 @@ async function trackedEpisodes(plugin: DownlinkPlugin, show: DownlinkFeed): Prom
 	const episodes: TrackedNote[] = [];
 	for (const entry of plugin.manifestStore.getByFeedUrl(show.feedUrl)) {
 		if (entry.contentType !== 'podcast-episode') continue;
-		const file = plugin.app.vault.getAbstractFileByPath(entry.path);
-		if (!(file instanceof TFile)) continue;
+		const file = plugin.manifestStore.fileOf(entry);
+		if (!file) continue;
 		const fm = await noteFrontmatter(plugin, file);
 		if (!fm) continue;
 		episodes.push({ entry, file, fm });

@@ -61,8 +61,8 @@ export async function syncVideoPlaylists(
 
 	for (const entry of plugin.manifestStore.getByFeedUrl(feed.feedUrl)) {
 		if (entry.contentType !== 'youtube-video') continue;
-		const file = plugin.app.vault.getAbstractFileByPath(entry.path);
-		if (!(file instanceof TFile)) continue;
+		const file = plugin.manifestStore.fileOf(entry);
+		if (!file) continue;
 
 		const frontmatter = plugin.app.metadataCache.getFileCache(file)?.frontmatter;
 		const current: unknown = frontmatter?.[VIDEO_PLAYLISTS_KEY];
@@ -119,8 +119,8 @@ export function playlistMembershipIndex(plugin: DownlinkPlugin, feedUrls: Iterab
 		if (!feedUrl) continue;
 		for (const entry of plugin.manifestStore.getByFeedUrl(feedUrl)) {
 			if (entry.contentType !== 'youtube-video') continue;
-			const file = plugin.app.vault.getAbstractFileByPath(entry.path);
-			if (!(file instanceof TFile)) continue;
+			const file = plugin.manifestStore.fileOf(entry);
+			if (!file) continue;
 
 			const raw: unknown = plugin.app.metadataCache.getFileCache(file)?.frontmatter?.[VIDEO_PLAYLISTS_KEY];
 			if (!Array.isArray(raw)) continue;

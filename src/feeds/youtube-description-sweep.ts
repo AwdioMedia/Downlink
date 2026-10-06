@@ -96,8 +96,8 @@ export async function sweepYouTubeDescriptions(
 		);
 
 		for (const entry of targets) {
-			const file = plugin.app.vault.getAbstractFileByPath(entry.path);
-			if (!(file instanceof TFile)) continue;
+			const file = plugin.manifestStore.fileOf(entry);
+			if (!file) continue;
 
 			// A video YouTube no longer returns — deleted, gone private — reads as publishing nothing, and
 			// syncDescription leaves both hashes alone for that rather than blanking the note's copy.

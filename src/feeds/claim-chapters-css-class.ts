@@ -31,8 +31,8 @@ export async function claimChaptersCssClasses(plugin: DownlinkPlugin): Promise<v
 		if (entry.contentType !== 'podcast-episode') continue;
 		if (entry.chaptersHash === undefined || entry.chaptersHash === EMPTY_CHAPTERS_HASH) continue;
 
-		const file = plugin.app.vault.getAbstractFileByPath(entry.path);
-		if (!(file instanceof TFile)) continue;
+		const file = plugin.manifestStore.fileOf(entry);
+		if (!file) continue;
 
 		// processFrontMatter rewrites the file whether or not the callback changed anything, so a
 		// note that already has the class — one written since this shipped — is left alone rather

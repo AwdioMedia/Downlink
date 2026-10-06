@@ -59,6 +59,17 @@ export function podcastNetworks(plugin: DownlinkPlugin): string[] {
 }
 
 /**
+ * The network note Downlink made at `notePath`, or undefined — including when the file there is an
+ * `index.md` of the user's. A network's record is found by path rather than by feed (it belongs to
+ * none), so this is the by-path form of the lookup every other container note makes: the record
+ * names the path, and `fileOf` asks the file to prove it's the record's.
+ */
+function trackedNetworkNote(plugin: DownlinkPlugin, notePath: string): TFile | undefined {
+	const entry = plugin.manifestStore.getByPath(notePath);
+	return entry?.contentType === 'podcast-network' ? plugin.manifestStore.fileOf(entry) : undefined;
+}
+
+/**
  * Creates a network folder and its note, for a network a user is setting up before they have a show
  * to put in it. Returns the note.
  *
@@ -73,7 +84,7 @@ export async function createPodcastNetwork(plugin: DownlinkPlugin, name: string)
 	const notePath = `${folderPath}/${FOLDER_NOTE_BASENAME}.md`;
 	const existing = vault.getAbstractFileByPath(notePath);
 
-	if (existing && plugin.manifestStore.getByPath(notePath)?.contentType !== 'podcast-network') {
+	if (existing && !trackedNetworkNote(plugin, notePath)) {
 		throw new Error(`"${folderPath}" already holds a note called ${FOLDER_NOTE_BASENAME}.`);
 	}
 
@@ -108,13 +119,10 @@ export async function syncPodcastNetworkNote(
 	const { vault } = plugin.app;
 	const notePath = `${networkPath}/${FOLDER_NOTE_BASENAME}.md`;
 
-	const tracked =
-		plugin.manifestStore.getByPath(notePath)?.contentType === 'podcast-network'
-			? vault.getAbstractFileByPath(notePath)
-			: null;
+	const tracked = trackedNetworkNote(plugin, notePath);
 
 	let file: TFile;
-	if (tracked instanceof TFile) {
+	if (tracked) {
 		file = tracked;
 	} else {
 		// A record left at this path by a note since deleted goes before the note is made again, or the

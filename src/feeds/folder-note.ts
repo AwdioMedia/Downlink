@@ -102,8 +102,7 @@ function containerEntryAt(plugin: DownlinkPlugin, folderPath: string): DownlinkM
 /** The file that stands for `folderPath` itself — what clicking that folder opens. */
 export function folderNoteFile(plugin: DownlinkPlugin, folderPath: string): TFile | undefined {
 	const entry = folderNoteEntry(plugin, folderPath);
-	const file = entry ? plugin.app.vault.getAbstractFileByPath(entry.path) : undefined;
-	return file instanceof TFile ? file : undefined;
+	return entry ? plugin.manifestStore.fileOf(entry) : undefined;
 }
 
 /** Whether `path` is the folder note of the folder it sits in. */
@@ -140,11 +139,14 @@ export function folderNoteTitle(plugin: DownlinkPlugin, file: TFile): string | u
  * Distinct from folderNoteFile above: this follows the note wherever the user has put it (that's the
  * whole point of `channelNoteDownlinkId`), so a refresh keeps writing to a channel note that's been
  * moved or renamed out of folder-note shape.
+ *
+ * Every write to a channel note comes through here, and `fileOf` is what makes that safe: an
+ * `index.md` the user made in the folder after deleting Downlink's is not the record's note, and is
+ * neither written to nor adopted.
  */
 export function getFolderNote(plugin: DownlinkPlugin, feed: { channelNoteDownlinkId: string }): TFile | undefined {
 	const entry = plugin.manifestStore.get(feed.channelNoteDownlinkId);
-	const file = entry ? plugin.app.vault.getAbstractFileByPath(entry.path) : undefined;
-	return file instanceof TFile ? file : undefined;
+	return entry ? plugin.manifestStore.fileOf(entry) : undefined;
 }
 
 /**

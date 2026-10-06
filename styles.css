@@ -1986,6 +1986,15 @@ button.downlink-preview-section-tab {
 	max-width: none;
 }
 
+/* `downlink-id` is Downlink's bookkeeping — the key a note is tracked by (see DownlinkManifestStore
+ * in src/manifest.ts) — not a field anyone opens a note to read or edit, so the Properties panel
+ * doesn't show it. Obsidian names each property row by `data-property-key`, so this is the whole
+ * rule. The key is still there: Source mode shows it, Bases can read it, and a user who removes it
+ * anyway gets it back on the next refresh from the note's own source key (`fileOf`). */
+.metadata-property[data-property-key='downlink-id'] {
+	display: none;
+}
+
 /* Inline setting-description warning (e.g. "No API keys found in your keychain") — an ordinary
  * description line reads as neutral prose and gets skimmed past, which is the opposite of useful
  * for the one line explaining why the control next to it isn't a picker. */

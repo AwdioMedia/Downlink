@@ -92,10 +92,10 @@ export async function collectEpisodeLinkUpdates(plugin: DownlinkPlugin, feed: Do
 		const suggestion = entry.episodeSuggestion;
 		if (!suggestion) continue;
 
-		const video = plugin.app.vault.getAbstractFileByPath(entry.path);
+		const video = plugin.manifestStore.fileOf(entry);
 		const episodeEntry = plugin.manifestStore.get(suggestion.episode);
-		const episode = episodeEntry ? plugin.app.vault.getAbstractFileByPath(episodeEntry.path) : undefined;
-		if (!(video instanceof TFile) || !episodeEntry || !(episode instanceof TFile)) {
+		const episode = episodeEntry ? plugin.manifestStore.fileOf(episodeEntry) : undefined;
+		if (!video || !episodeEntry || !episode) {
 			delete entry.episodeSuggestion;
 			collection.settled.gone++;
 			continue;
@@ -216,8 +216,8 @@ function episodeMedia(episode: PodcastEpisode, showCover: string | undefined): C
 
 async function showCoverUrl(plugin: DownlinkPlugin, feed: DownlinkFeed): Promise<string | undefined> {
 	const channel = plugin.manifestStore.get(feed.channelNoteDownlinkId);
-	const file = channel ? plugin.app.vault.getAbstractFileByPath(channel.path) : undefined;
-	if (!(file instanceof TFile)) return undefined;
+	const file = channel ? plugin.manifestStore.fileOf(channel) : undefined;
+	if (!file) return undefined;
 	return stringOf((await noteFrontmatter(plugin, file))?.['image-url']);
 }
 

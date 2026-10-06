@@ -148,8 +148,8 @@ function readPodcastLinks(plugin: DownlinkPlugin, feed: DownlinkFeed): PodcastLi
 
 	for (const entry of plugin.manifestStore.getByFeedUrl(feed.feedUrl)) {
 		if (entry.contentType !== 'youtube-playlist') continue;
-		const file = plugin.app.vault.getAbstractFileByPath(entry.path);
-		if (!(file instanceof TFile)) continue;
+		const file = plugin.manifestStore.fileOf(entry);
+		if (!file) continue;
 
 		const raw: unknown = plugin.app.metadataCache.getFileCache(file)?.frontmatter?.[PODCAST_LINK_KEY];
 		if (typeof raw !== 'string') continue;
@@ -177,8 +177,8 @@ export function trackedPodcastPlaylists(plugin: DownlinkPlugin, feed: DownlinkFe
 
 	for (const entry of plugin.manifestStore.getByFeedUrl(feed.feedUrl)) {
 		if (entry.contentType !== 'youtube-playlist') continue;
-		const file = plugin.app.vault.getAbstractFileByPath(entry.path);
-		if (!(file instanceof TFile)) continue;
+		const file = plugin.manifestStore.fileOf(entry);
+		if (!file) continue;
 
 		const fm = plugin.app.metadataCache.getFileCache(file)?.frontmatter;
 		// `=== true` specifically: undefined means YouTube didn't say, which is not a yes.
@@ -340,8 +340,8 @@ export function playlistLinkStates(
 export function playlistCacheReady(plugin: DownlinkPlugin): boolean {
 	for (const entry of Object.values(plugin.manifestStore.toJSON())) {
 		if (entry.contentType !== 'youtube-playlist') continue;
-		const file = plugin.app.vault.getAbstractFileByPath(entry.path);
-		if (file instanceof TFile && !plugin.app.metadataCache.getFileCache(file)) return false;
+		const file = plugin.manifestStore.fileOf(entry);
+		if (file && !plugin.app.metadataCache.getFileCache(file)) return false;
 	}
 	return true;
 }
@@ -453,8 +453,11 @@ async function writePodcastLinks(
 		if (chosen) affected.add(chosen);
 		if (chosen === (row.currentFeedUrl ?? '')) continue;
 
-		const file = plugin.app.vault.getAbstractFileByPath(row.notePath);
-		if (!(file instanceof TFile)) continue;
+		// Back through the record rather than the path the row remembers: the row was read off a note
+		// that proved itself then, and the write asks it to again.
+		const entry = plugin.manifestStore.getByPath(row.notePath);
+		const file = entry ? plugin.manifestStore.fileOf(entry) : undefined;
+		if (!file) continue;
 
 		await plugin.app.fileManager.processFrontMatter(file, (fm: Record<string, unknown>) => {
 			applyPodcastLink(plugin, fm, file.path, chosen);
