@@ -1,4 +1,5 @@
-// A Notice that rewrites itself in place, for the one pass in Downlink long enough to need it.
+// A Notice that rewrites itself in place, for the passes in Downlink long enough to need it: a
+// channel's library walk, and the note-dates repair over a whole vault.
 //
 // Everything else here reports when it finishes, because everything else finishes in seconds. Reading
 // a channel's whole library does not: it's a few thousand notes, and on the add path the modal has
