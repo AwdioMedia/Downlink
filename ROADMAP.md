@@ -689,7 +689,10 @@ wants a directory's opinion about a feed the user already has — a "this show h
 Podcast analytics (OP3, Podtrac) count requests for the media file, and Downlink's already arrive
 identifiable as Obsidian — Electron puts the app name in the User-Agent by default, so a play shows
 up as `... obsidian/1.8.9 Chrome/132.0.6834.210 Electron/34.3.0 ...`. This traffic is not anonymous
-and never was.
+and never was. Since 2026-10-07 it is also only ever a *play*: the player attaches nothing until a
+gesture (see `.claude/rules/media-playback.md`), so a note opened and closed sends no request to be
+counted at all. Before that, Chromium's default `preload` fetched metadata on every note open, which
+a redirect prefix cannot tell from a download.
 
 So the work is **asking OP3 to map the `obsidian/` token** in their app identification, which is a
 conversation with an open-source project rather than a code change, and close to accurate for as
@@ -707,6 +710,22 @@ chapter fetches, which is not what analytics count. That work does nothing for t
 If listenership attribution ever becomes a feature rather than a mapping request, note that it needs
 the explicit opt-in Obsidian requires for analytics: retaining who played what is a different thing
 from a proxy that forgets.
+
+### A "remove this feed" command — refused
+
+Considered twice and refused twice, most recently 2026-10-07, when an opt-in "also move this feed's
+notes to the trash" switch on the stop-monitoring confirmation was built and pulled the same day.
+**Downlink does not delete notes, and does not offer to.** A feed's notes are the user's archive —
+the product is the archive — and the one thing that removes them is the user, in Obsidian, where
+deleting a note or a folder is core behaviour that needs no help from a plugin. A delete command,
+however hedged, is a surface on which the wrong click empties a library; the identity proof `fileOf`
+gives makes it *safe* to build, which is not the same as a reason to.
+
+What a user actually wants when they ask for this is "stop polling it", and that has an answer that
+isn't deletion: **Pause feed**, the last setting in a feed's settings, which the dashboard row
+reports with a "Feed paused" button leading back to it. Stopping a feed outright is deleting its
+show or channel note, which drops the registration and nothing else. The one file-trash in Downlink
+remains `dropDuplicateItems`, for twins Downlink itself created; don't add a second.
 
 ### Created dates on mobile
 

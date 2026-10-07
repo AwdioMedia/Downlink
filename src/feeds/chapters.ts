@@ -34,7 +34,7 @@ import { PodcastChapter } from '../types';
 import { formatTimecode, parseTimecode } from '../utils/duration';
 import { ensureListEntry } from '../utils/frontmatter';
 import { hashText } from '../utils/hash';
-import { httpUrl } from '../utils/urls';
+import { hostOf, httpUrl } from '../utils/urls';
 import { queryNodes, queryText } from './xpath-utils';
 
 /** The H1 an episode note's chapters table lives under, after `# Show Notes`. */
@@ -149,19 +149,21 @@ export async function fetchChapters(url: string, validators?: ChaptersValidators
 			headers: { 'User-Agent': downlinkUserAgent(), ...conditionalHeaders(validators) },
 		});
 	} catch (error) {
-		console.warn('[Downlink] Could not reach the chapters file at', url, error);
+		// The host, never the URL: a chapters URL can carry the same per-listener tokens an enclosure
+		// does, and the console is not where those belong.
+		console.warn('[Downlink] Could not reach the chapters file on', hostOf(url), error);
 		return { status: 'unavailable' };
 	}
 
 	if (response.status === 304) return { status: 'unchanged' };
 
 	if (response.status >= 500) {
-		console.warn('[Downlink] Chapters file at', url, 'returned HTTP', response.status);
+		console.warn('[Downlink] Chapters file on', hostOf(url), 'returned HTTP', response.status);
 		return { status: 'unavailable' };
 	}
 
 	if (response.status >= 400) {
-		console.warn('[Downlink] Chapters file at', url, 'returned HTTP', response.status);
+		console.warn('[Downlink] Chapters file on', hostOf(url), 'returned HTTP', response.status);
 		return { status: 'fetched', chapters: [] };
 	}
 

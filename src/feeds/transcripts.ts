@@ -29,6 +29,7 @@ import { downlinkUserAgent } from './user-agent';
 import { PodcastTranscript } from '../types';
 import { formatTimecode, parseTimecode } from '../utils/duration';
 import { hashText } from '../utils/hash';
+import { hostOf } from '../utils/urls';
 
 /** The H1 an episode note's transcript lives under, after `# Chapters` and before `# XML`. */
 export const TRANSCRIPT_HEADING = 'Transcript';
@@ -219,19 +220,20 @@ export async function fetchTranscript(
 			headers: { 'User-Agent': downlinkUserAgent(), ...conditionalHeaders(validators) },
 		});
 	} catch (error) {
-		console.warn('[Downlink] Could not reach the transcript at', transcript.url, error);
+		// The host, never the URL — the same rule the chapters fetch and the player follow.
+		console.warn('[Downlink] Could not reach the transcript on', hostOf(transcript.url), error);
 		return { status: 'unavailable' };
 	}
 
 	if (response.status === 304) return { status: 'unchanged' };
 
 	if (response.status >= 500) {
-		console.warn('[Downlink] Transcript at', transcript.url, 'returned HTTP', response.status);
+		console.warn('[Downlink] Transcript on', hostOf(transcript.url), 'returned HTTP', response.status);
 		return { status: 'unavailable' };
 	}
 
 	if (response.status >= 400) {
-		console.warn('[Downlink] Transcript at', transcript.url, 'returned HTTP', response.status);
+		console.warn('[Downlink] Transcript on', hostOf(transcript.url), 'returned HTTP', response.status);
 		return { status: 'fetched', cues: [] };
 	}
 

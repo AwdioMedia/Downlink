@@ -1229,9 +1229,14 @@ async function apiRequest(auth: YouTubeAuth, request: ApiRequest): Promise<ApiAn
 			headers,
 		});
 	} catch (error) {
-		const message = `Couldn't reach the YouTube Data API: ${
-			error instanceof Error ? error.message : String(error)
-		}`;
+		// Obsidian's own wording for a failed request, which is the one string here Downlink didn't
+		// write. There is no reason to think it ever quotes the URL — but the URL carries the key, this
+		// message is persisted to data.json by the reporter, and one line of code is a stronger
+		// guarantee than "no reason to think so".
+		const message = `Couldn't reach the YouTube Data API: ${withoutKey(
+			error instanceof Error ? error.message : String(error),
+			auth,
+		)}`;
 		reporter?.error('network', message);
 		throw new YouTubeApiError(message, 'network');
 	}
@@ -1326,6 +1331,12 @@ function describeApiError(
 		default:
 			return failure('unknown', `YouTube API request failed: ${detail}`);
 	}
+}
+
+/** `text` with the API key removed, should it be in there. split/join rather than a regex: a key can
+ *  hold characters a pattern would read as syntax. */
+function withoutKey(text: string, auth: YouTubeAuth): string {
+	return 'key' in auth && auth.key ? text.split(auth.key).join('[redacted]') : text;
 }
 
 function parseJson(text: string): Record<string, unknown> | undefined {

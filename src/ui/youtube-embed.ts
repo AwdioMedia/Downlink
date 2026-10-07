@@ -1,6 +1,13 @@
 // The YouTube iframe, as one function — so Preview and the video-link review embed a video the same
 // way, into the same stage.
 //
+// **`youtube-nocookie.com`, not `youtube.com`.** Google's own privacy-enhanced embed host — the one
+// its share dialog offers as "Enable privacy-enhanced mode" — under which YouTube stores nothing about
+// the viewer until they play. The player still loads when a video note is shown, as it does on any
+// page that embeds YouTube: a thumbnail-first facade was built and reverted (2026-10-07), because the
+// panel is a preview and a video that looks like a video is the point of it. The host switch is the
+// proportionate measure, and it costs nothing on screen.
+//
 // The embed keeps YouTube's own controls (see CLAUDE.md, Media Playback): driving an iframe means
 // talking to it over an interface YouTube doesn't guarantee, and the failure mode is a player that
 // goes dead the day they change it. So this is the whole of it — a src and the permissions the
@@ -30,5 +37,5 @@ export function youtubeEmbedUrl(videoId: string, options: { start?: number; auto
 	if (options.start !== undefined && options.start > 0) params.set('start', String(Math.floor(options.start)));
 	if (options.autoplay) params.set('autoplay', '1');
 	const query = params.toString();
-	return `https://www.youtube.com/embed/${videoId}${query ? `?${query}` : ''}`;
+	return `https://www.youtube-nocookie.com/embed/${videoId}${query ? `?${query}` : ''}`;
 }

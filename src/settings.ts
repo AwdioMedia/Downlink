@@ -21,6 +21,9 @@ import {
 	DownlinkYouTubeSubfolderStructure,
 } from './types';
 
+/** The privacy policy, at the one address that is checkable against the code beside it. */
+const PRIVACY_POLICY_URL = 'https://github.com/AwdioMedia/Downlink/blob/main/PRIVACY.md';
+
 export interface DownlinkSettings {
 	preferStandardVideoOverHls: boolean;
 	/** Seconds the player's jump-back button rewinds by. */
@@ -391,6 +394,24 @@ export class DownlinkSettingTab extends PluginSettingTab {
 		this.addYouTubeAccountSettings(containerEl);
 
 		new Setting(containerEl).setName('Advanced').setHeading();
+
+		// Where the privacy policy is, from inside the app: the three searches below each send a term
+		// somewhere, and the policy is the one document that says exactly what leaves this machine and
+		// what Downlink writes about other people into your notes. CalOPPA wants it findable, and so
+		// does anyone who just toggled the Podcast Index on.
+		new Setting(containerEl)
+			.setName('Privacy')
+			.setDesc(
+				createFragment((desc) => {
+					desc.appendText(
+						'Downlink has no telemetry and runs no account. What it connects to, what each ' +
+							'connection sends, what it stores and what it writes about the people behind a feed ' +
+							'is set out in full in the ',
+					);
+					desc.createEl('a', { text: 'privacy policy', href: PRIVACY_POLICY_URL });
+					desc.appendText('.');
+				}),
+			);
 
 		new Setting(containerEl)
 			.setName('Search Apple Podcasts')

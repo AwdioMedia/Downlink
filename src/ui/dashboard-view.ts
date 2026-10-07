@@ -953,16 +953,21 @@ export class DownlinkDashboardView extends ItemView {
 			text: feed.lastRefreshedAt ? ` · Refreshed ${moment(feed.lastRefreshedAt).fromNow()}` : ' · Never refreshed',
 		});
 
-		const nextDueAt = getNextRefreshDueAt(feed, this.plugin.settings.refreshIntervalMinutes);
-		meta.createSpan({
-			text: !nextDueAt || nextDueAt.getTime() <= Date.now() ? ' · Next refresh due now' : ` · Next refresh ${moment(nextDueAt).fromNow()}`,
-		});
+		// A paused feed has no next refresh, so the row doesn't name one — the button in its actions says
+		// what's going on instead.
+		if (!feed.paused) {
+			const nextDueAt = getNextRefreshDueAt(feed, this.plugin.settings.refreshIntervalMinutes);
+			meta.createSpan({
+				text: !nextDueAt || nextDueAt.getTime() <= Date.now() ? ' · Next refresh due now' : ` · Next refresh ${moment(nextDueAt).fromNow()}`,
+			});
+		}
 
 		if (feed.lastRefreshError) {
 			meta.createSpan({ cls: 'downlink-feed-row-error', text: ` · Error: ${feed.lastRefreshError}` });
 		}
 
 		const actions = row.createDiv({ cls: 'downlink-feed-row-actions' });
+		if (feed.paused) this.renderPausedButton(actions, feed);
 		this.renderReconnectButton(actions, feed);
 		this.renderUpdateButtons(actions, feed);
 		this.renderIconButton(actions, 'refresh-cw', 'Refresh feed', () => void refreshFeed(this.plugin, feed.feedId));
@@ -1007,6 +1012,28 @@ export class DownlinkDashboardView extends ItemView {
 				void this.plugin.activateReviewUpdatesView({ feedId: feed.feedId, kind: action.kind });
 			});
 		}
+	}
+
+	/**
+	 * What a paused feed's row says in place of its next-refresh time, leading the drift and reconnect
+	 * buttons rather than replacing them: an update detected before the pause is still there to review,
+	 * and pausing is about polling, not about what the vault already knows. Pressing it opens the feed's
+	 * settings scrolled to the Pause feed toggle, which is both the explanation of the state and the way
+	 * out of it.
+	 */
+	private renderPausedButton(container: HTMLElement, feed: DownlinkFeed): void {
+		const button = container.createEl('button', {
+			cls: 'downlink-feed-row-update downlink-feed-row-paused',
+			attr: {
+				'aria-label': 'Feed paused — open this feed’s settings to resume automatic refreshes',
+				title: 'Automatic refreshes are paused for this feed. Opens its settings, where the pause lives.',
+			},
+		});
+		setIcon(button.createSpan({ cls: 'downlink-feed-row-paused-icon' }), 'flag');
+		button.createSpan({ text: 'Feed paused' });
+		button.addEventListener('click', () => {
+			new FeedSettingsModal(this.app, this.plugin, feed.feedId, { scrollTo: 'pause' }).open();
+		});
 	}
 
 	/**

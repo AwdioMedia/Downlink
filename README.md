@@ -75,7 +75,9 @@ paragraph.
 Not certification criteria — just how Downlink is built:
 
 - **No telemetry.** No tracking, no analytics, no reporting to any server we run. The only outbound
-  requests are the feeds you subscribe to and the optional APIs you supply your own keys for.
+  requests are the feeds you subscribe to and the optional APIs you supply your own keys for — and
+  nothing plays until you press play, so opening a note never registers as a listen with anyone.
+  [PRIVACY.md](./PRIVACY.md) lists every connection Downlink makes and everything it stores.
 - **Your data stays yours.** Every episode becomes a plain Markdown file with YAML frontmatter in
   your own vault. Uninstall Downlink and your archive is still there, still readable, still yours.
 - **No lock-in and no gatekeeping.** Any valid RSS URL works. There's no directory to be listed in,
@@ -162,9 +164,19 @@ Every folder note Downlink writes — a network's, a show's, a channel's, its `P
 > We default to streaming to save you disc space. You can choose to download media files by default in advanced settings.
 
 **Telemetry?**
-> No. None. No telemetry. No tracking. Downlink never reports on you, and never phones home to say what you have in your vault or what you're doing with it. Outbound traffic is the feeds you subscribe to, plus API calls to Apple Podcasts, the Podcast Index, YouTube, etc.
+> No. None. No telemetry. No tracking. Downlink never reports on you, and never phones home to say what you have in your vault or what you're doing with it. Outbound traffic is the feeds you subscribe to, the chapter and transcript files they point at, the artwork they name, plus API calls to Apple Podcasts, the Podcast Index, YouTube, etc. — every one of them listed in [PRIVACY.md](./PRIVACY.md).
 > Searching sends the term you type and nothing else — no vault contents, no note titles, no list of what you're subscribed to — and every search can be turned off in Advanced settings.
-> One search is worth spelling out. **Searching the Podcast Index** (off by default) sends your search term to a small server we run at Cloudflare, which forwards it to the Podcast Index and hands back the results. It exists because the Podcast Index requires an API key and its terms forbid shipping one inside an open-source project — so this is what saves you from having to register for a key of your own. **Nothing is stored there**: not the term, not your IP address, not the fact that you searched. Your term travels in the request body rather than the URL specifically so that it never lands in a server log. The whole thing is about eighty lines and its source is published with Downlink in `worker/`, so you can read exactly what it does rather than take our word for it. If you'd rather it didn't happen at all, leave the setting off: the Podcast Index tab isn't drawn, and adding a feed goes through Apple Podcasts or a pasted URL as before.
+> One search is worth spelling out. **Searching the Podcast Index** (off by default) sends your search term to a small server we run at Cloudflare, which forwards it to the Podcast Index and hands back the results. It exists because the Podcast Index requires an API key and its terms forbid shipping one inside an open-source project — so this is what saves you from having to register for a key of your own. **Nothing is kept there**: the server has no logging code, reads no IP address and stores nothing — not the term, not the fact that you searched. Your term travels in the request body rather than the URL specifically so that it never lands in Cloudflare's own request logs, which record URLs. Cloudflare, like any host, still sees the connection reach it; the honest claim is that nothing is retained, not that nothing is seen. The whole thing is about eighty lines and its source is published with Downlink in `worker/`, so you can read exactly what it does rather than take our word for it. If you'd rather it didn't happen at all, leave the setting off: the Podcast Index tab isn't drawn, and adding a feed goes through Apple Podcasts or a pasted URL as before.
+
+**Does opening a note count as a listen?**
+> No. The Preview panel draws the player and the artwork and fetches nothing from the media host until you press play, seek or scrub. Podcast media URLs usually pass through analytics services (OP3, Podtrac, Chartable…) that count every request, so a panel that loaded audio for every note you glanced at would be reporting you as a listener to each of them. A YouTube note embeds YouTube's player from its privacy-enhanced `youtube-nocookie.com` host, under which YouTube stores nothing about you until you play. Artwork is still loaded when a note is shown, as on any web page.
+
+**What does Downlink write about other people?**
+> What the feed publishes about them. A show note carries `author`, `owner-name`, the `owner-email` Apple requires every feed to publish, and the hosts and guests in `person-name`/`person-role`; a transcript keeps its speaker names; and every podcast note's `# XML` section holds the publisher's feed markup verbatim, email and all. In your own vault that's a contact sheet. **If you publish your vault** — Obsidian Publish, Quartz, Kiln, Digital Garden — those keys and that block go up with it, so look at them first: exclude the show note, strip the keys, or turn **Embed source XML** off for that show. [PRIVACY.md](./PRIVACY.md) has the full list.
+
+**How do I stop following a feed?**
+> Pause it: **Pause feed** is the last setting in the feed's own settings (the gear on its dashboard row). Automatic refreshes stop, the row says **Feed paused** instead of a next-refresh time (anything pending review stays), and nothing is removed — the feed stays listed and its notes stay put. Its refresh button still works if you want a one-off check, and switching the toggle off resumes the schedule.
+> Downlink never deletes notes and never offers to; your archive is yours to keep or clear in Obsidian. Deleting a show's or channel's own note (or its folder) also stops the feed — Downlink asks you to confirm, then drops it from the list and leaves every other note alone.
 
 **How does Downlink handle duplicate entries?**
 > Every episode and video is tracked by its source ID — the episode's GUID, the video's ID — so a refresh never creates a second note for something already in your vault, even if the feed lists it twice or you've moved the note somewhere else.

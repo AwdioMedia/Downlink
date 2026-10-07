@@ -774,6 +774,7 @@ img.downlink-preview-art-round {
  * first is the one that binds, so a square cover and a 16:9 still both fit whole inside the stage
  * instead of one of them being cropped to it. */
 .downlink-preview-stage-art,
+.downlink-preview-stage-deferred-poster,
 .downlink-review-compare-poster {
 	max-width: 100%;
 	max-height: 100%;
@@ -1222,6 +1223,51 @@ img.downlink-preview-art-round {
 	height: 100%;
 	border: none;
 	display: block;
+}
+
+/* A video track's stage before its source is attached (see MediaPlayer.mount): the episode's artwork
+ * where the first frame would be, letterboxed exactly as the audio stage letterboxes it — the shared
+ * sizing rule above, not the element's `poster`, which Chromium paints to fill the box — and a play
+ * glyph over it so the stage reads as a player waiting for a press rather than a picture. The glyph is a
+ * solid disc in the theme's accent, centred by absolute position so nothing under it can move it, and
+ * scaled off the stage so it holds its proportion in a narrow pane and in fullscreen alike. The hover
+ * lift is its only state — there is nothing to toggle, it's a door. */
+.downlink-preview-stage-deferred {
+	position: absolute;
+	inset: 0;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	cursor: pointer;
+}
+
+.downlink-preview-stage-play {
+	position: absolute;
+	left: 50%;
+	top: 50%;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	width: clamp(44px, 14%, 72px);
+	aspect-ratio: 1;
+	border-radius: 50%;
+	background-color: var(--interactive-accent);
+	color: var(--text-on-accent);
+	box-shadow: 0 2px 12px rgba(0, 0, 0, 0.35);
+	cursor: pointer;
+	transform: translate(-50%, -50%);
+	transition: transform 120ms ease;
+}
+
+.downlink-preview-stage-play svg {
+	width: 45%;
+	height: 45%;
+	/* A play triangle's visual centre sits left of its box's; nudging it is what makes it look centred. */
+	transform: translateX(8%);
+}
+
+.downlink-preview-stage-play:hover {
+	transform: translate(-50%, -50%) scale(1.06);
 }
 
 /* What the panel is showing — "Podcast network", "Episode" — directly above the title.
@@ -2028,6 +2074,25 @@ button.downlink-preview-section-tab {
 
 .downlink-feed-row-reconnect:hover {
 	background-color: var(--background-modifier-error-hover);
+}
+
+/* Feed paused is a state, not a notification: it reads quieter than the drift buttons it replaces,
+   with the flag doing the identifying. The gap matches the glyph's own optical space so the two read
+   as one label. */
+.downlink-feed-row-paused {
+	display: inline-flex;
+	align-items: center;
+	gap: var(--size-4-1);
+	color: var(--text-muted);
+}
+
+.downlink-feed-row-paused-icon {
+	display: inline-flex;
+}
+
+.downlink-feed-row-paused-icon svg {
+	width: var(--icon-xs);
+	height: var(--icon-xs);
 }
 
 .downlink-folder-badge {

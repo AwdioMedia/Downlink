@@ -612,6 +612,15 @@ export interface DownlinkFeed {
 	 *  src/feeds/refresh-scheduler.ts. */
 	refreshIntervalMinutes?: number;
 	/**
+	 * Whether automatic refreshes are suspended for this feed — the "Pause feed" toggle at the bottom
+	 * of its settings. A paused feed is skipped by every whole-registry pass (the scheduler's and
+	 * "Refresh all feeds"); its row's own refresh button still works, since that is a direct request.
+	 * Nothing else changes: the feed stays registered, its notes stay where they are, and unpausing
+	 * picks up on the next tick. This is the way to stop following a feed — Downlink never offers to
+	 * delete one (see CLAUDE.md, Note Content Safety). Absent means running.
+	 */
+	paused?: boolean;
+	/**
 	 * Whether this feed's notes carry a `# XML` section holding the publisher's own markup. Falls back
 	 * to DownlinkSettings.embedSourceXml when unset — see `embedsSourceXml` in
 	 * src/feeds/xml-section.ts.

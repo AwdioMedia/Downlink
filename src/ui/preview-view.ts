@@ -610,7 +610,13 @@ export class PreviewView extends ItemView {
 				void this.plugin.saveSettings().then(() => this.plugin.refreshPreviewSkipIntervals());
 			},
 		});
-		this.mediaPlayer.load(tracks, track);
+		// The note's own duration rides along: the player fetches nothing until a gesture, and this is
+		// what lets the transport read the episode's length in the meantime. The poster is the most
+		// specific artwork the episode has, which is what a video track shows until it's played.
+		this.mediaPlayer.load(tracks, track, {
+			durationSeconds: episode.durationSeconds,
+			posterUrl: episode.imageUrl ?? options?.channelImageUrl,
+		});
 
 		// The chapter level isn't in here: it's appended by renderEpisodeArtwork from whatever chapter
 		// is playing, which changes under the episode rather than with it.

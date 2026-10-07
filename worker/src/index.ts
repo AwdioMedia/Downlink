@@ -44,9 +44,10 @@ const PI_SEARCH = 'https://api.podcastindex.org/api/1.0/search/byterm';
  *
  * It names the *software*, not this Worker's hostname — the `+URL` convention points at a page a
  * human can read to find out what the client is, so it's the product's home rather than an address
- * or a repo path that could move. The version is the Worker's own; the plugin deliberately sends
- * nothing about itself, since a version string per request is a fingerprint this endpoint has no
- * reason to collect.
+ * or a repo path that could move. The version is the Worker's own. The plugin's request to this
+ * proxy carries its own `Downlink/<version>` User-Agent, as every request it makes does (see
+ * src/feeds/user-agent.ts); nothing of that header, nor anything else about the caller, is forwarded
+ * to the Podcast Index — upstream sees this constant and the term, and nothing else.
  *
  * Unrelated to listenership. Podcast analytics count requests for the media file, which the plugin's
  * `<audio>`/`<video>` element makes directly and which already identify as Obsidian via Electron's
@@ -105,9 +106,12 @@ export default {
 
 		// Rate limited on the term rather than on the caller, which is the point: keying on an IP
 		// would mean reading one. It blunts a scraper walking the catalogue far more than it
-		// inconveniences anyone searching for a show.
+		// inconveniences anyone searching for a show. The key is a hash of the term, never the term:
+		// the binding keeps its keys in Cloudflare's rate-limit store for the period, and a key that
+		// *is* the term would put every search into platform storage — the one thing this file
+		// promises not to do. A hash is useless to read back and still counts repeats of one term.
 		if (env.RATE_LIMITER) {
-			const { success } = await env.RATE_LIMITER.limit({ key: term.slice(0, 64) });
+			const { success } = await env.RATE_LIMITER.limit({ key: await termKey(term) });
 			if (!success) return problem(429, 'Too many searches right now. Wait a moment and try again.');
 		}
 
@@ -160,6 +164,12 @@ export default {
 function searchUrl(term: string): string {
 	const params = new URLSearchParams({ q: term, max: String(RESULT_LIMIT), fulltext: '1' });
 	return `${PI_SEARCH}?${params.toString()}`;
+}
+
+/** SHA-256 of the term, hex — a rate-limit key that says nothing about what was searched. */
+async function termKey(term: string): Promise<string> {
+	const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(term.toLowerCase()));
+	return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, '0')).join('');
 }
 
 /**

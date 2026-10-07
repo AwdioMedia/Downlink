@@ -136,6 +136,26 @@ something else is worse than the failure.
 
 ## Playback
 
+### Nothing loads until play
+
+`MediaPlayer.load` mounts the element with its source **held back**: no `src`, no hls.js instance,
+`preload="none"`. The first gesture that needs media — play, a chapter or transcript seek, a scrub
+release — goes through `ensureAttached`, which attaches the source and *arms* the player so every
+later mount (a mid-episode track switch, an HLS fallback) attaches immediately. A track switch
+thrown before anything has played stays deferred.
+
+Why: Chromium's default `preload` is `metadata`, so an element given a `src` sends an open-ended
+`Range: bytes=0-` request at once — to the enclosure host and through every analytics prefix in
+front of it. A redirect prefix never sees how many bytes the host later served and counts that as a
+download, and the Preview panel follows the active note, so opening notes was reporting listens. The
+transport stays usable in the meantime because `load` takes the note's `duration-seconds`
+(`playbackEpisodeFromFrontmatter` reads it) and `duration()` uses it until the element has measured
+its own; a pre-attach seek becomes the element's default playback start position, which
+`ensureAttached` reads back to start hls.js at that second.
+
+A YouTube video on the same stage is YouTube's own iframe, loaded when the note is shown, from
+Google's privacy-enhanced `youtube-nocookie.com` host.
+
 ### Chromium has no HLS
 
 Obsidian runs on Electron/Chromium, which — unlike Safari — cannot play `.m3u8` natively. HLS
@@ -508,8 +528,10 @@ Against the reference feed, after adding it and letting the refresh land:
    one-entry lists. **If these are missing, stop here** — it's an ingestion or namespace problem, and
    nothing downstream can be right.
 2. Opening the note shows the switch thrown right, the `eye` icon accented, and the episode art
-   stacked as a thumbnail above the cover rather than filling the stage.
-3. Video plays through hls.js. The Chromium devtools network panel should show `.m3u8` and segment
+   stacked as a thumbnail above the cover rather than filling the stage. **The devtools network
+   panel shows no request to the media host**: no `.m3u8`, no segments. The transport already
+   reads the episode's length and the scrubber is live.
+3. Press play. Video plays through hls.js. The network panel should now show `.m3u8` and segment
    requests, not one long media request.
 4. Play to ~30s, then click `ear` (or throw the switch left — both paths must work, and must not
    double-fire). Playback continues from roughly where it was, still playing, and the episode art

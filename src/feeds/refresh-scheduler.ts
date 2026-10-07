@@ -115,7 +115,7 @@ function announceLibraryWalks(feeds: DownlinkFeed[]): void {
 export async function refreshDueFeeds(plugin: DownlinkPlugin): Promise<void> {
 	const dueFeeds = plugin.feedRegistry
 		.unique()
-		.filter((feed) => isFeedDue(feed, plugin.settings.refreshIntervalMinutes));
+		.filter((feed) => !feed.paused && isFeedDue(feed, plugin.settings.refreshIntervalMinutes));
 	await refreshEach(plugin, dueFeeds);
 }
 
@@ -124,7 +124,9 @@ export async function refreshDueFeeds(plugin: DownlinkPlugin): Promise<void> {
  *  otherwise produce none at all: a vault with nothing subscribed, where silence reads as the
  *  command having misfired. */
 export async function refreshAllFeeds(plugin: DownlinkPlugin): Promise<void> {
-	const feeds = plugin.feedRegistry.unique();
+	// A paused feed sits this out too: "all" means every feed being followed, and a user who paused one
+	// did so to stop it polling. Its row's own refresh button is the direct request that still reaches it.
+	const feeds = plugin.feedRegistry.unique().filter((feed) => !feed.paused);
 	if (feeds.length === 0) {
 		new Notice('Downlink: no feeds to refresh.');
 		return;

@@ -20,3 +20,18 @@ export function httpUrl(value: unknown): string | undefined {
 		return undefined;
 	}
 }
+
+/**
+ * The host a log line or a Notice can name, and nothing more of the URL.
+ *
+ * Media and chapter URLs routinely carry an analytics prefix and per-listener query tokens, and a
+ * Data API URL carries the key — none of which belongs in the console or on screen. Falls back to the
+ * string it was given only when it isn't a URL at all, which is then a string with nothing to hide.
+ */
+export function hostOf(url: string): string {
+	try {
+		return new URL(url).hostname || url;
+	} catch {
+		return url;
+	}
+}

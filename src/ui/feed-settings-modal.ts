@@ -55,7 +55,17 @@ function captionsRefusal(gate: CaptionsGate): string {
 }
 
 export class FeedSettingsModal extends Modal {
-	constructor(app: App, private readonly plugin: DownlinkPlugin, private readonly feedId: string) {
+	/**
+	 * `scrollTo: 'pause'` opens the modal scrolled to the Pause feed toggle at its foot — what the
+	 * dashboard's "Feed paused" button does, so the control that explains the row's state is the one
+	 * on screen when it opens.
+	 */
+	constructor(
+		app: App,
+		private readonly plugin: DownlinkPlugin,
+		private readonly feedId: string,
+		private readonly options: { scrollTo?: 'pause' } = {},
+	) {
 		super(app);
 	}
 
@@ -82,9 +92,13 @@ export class FeedSettingsModal extends Modal {
 		status.createSpan({
 			text: feed.lastRefreshedAt ? `Refreshed ${moment(feed.lastRefreshedAt).fromNow()}` : 'Never refreshed',
 		});
-		status.createSpan({
-			text: !nextDueAt || nextDueAt.getTime() <= Date.now() ? ' · Next refresh due now' : ` · Next refresh ${moment(nextDueAt).fromNow()}`,
-		});
+		if (feed.paused) {
+			status.createSpan({ text: ' · Paused' });
+		} else {
+			status.createSpan({
+				text: !nextDueAt || nextDueAt.getTime() <= Date.now() ? ' · Next refresh due now' : ` · Next refresh ${moment(nextDueAt).fromNow()}`,
+			});
+		}
 		if (feed.lastRefreshError) {
 			status.createSpan({ cls: 'downlink-feed-row-error', text: ` · Error: ${feed.lastRefreshError}` });
 		}
@@ -144,6 +158,41 @@ export class FeedSettingsModal extends Modal {
 		}
 
 		this.addUpdateModeSettings(contentEl, feed);
+
+		// Last, always: it's the one control here about whether the feed runs at all, and the one the
+		// dashboard's "Feed paused" button scrolls to.
+		const pauseSetting = this.addPauseSetting(contentEl, feed);
+		if (this.options.scrollTo === 'pause') {
+			// After layout, or the modal hasn't a scroll height to scroll yet.
+			window.requestAnimationFrame(() => pauseSetting.settingEl.scrollIntoView({ block: 'end' }));
+		}
+	}
+
+	/**
+	 * Suspends automatic refreshes for this feed, and nothing else.
+	 *
+	 * This is how a feed is stopped. Downlink never offers to delete one — a feed's notes are the
+	 * user's archive, and the only thing that removes them is the user deleting them in Obsidian — so
+	 * the question "I don't want this polled any more" needs an answer that isn't deletion. A paused
+	 * feed is skipped by the scheduler and by "Refresh all"; the row's own refresh button still works,
+	 * since pressing it is a direct request. The dashboard row swaps its next-refresh time for a "Feed
+	 * paused" button that leads back here; anything already pending review stays on the row.
+	 */
+	private addPauseSetting(contentEl: HTMLElement, feed: DownlinkFeed): Setting {
+		return new Setting(contentEl)
+			.setName('Pause feed')
+			.setDesc(
+				'Stop checking this feed for new items automatically. Nothing is removed: the feed stays in ' +
+					'your dashboard and its notes stay where they are. The refresh button on its row still works ' +
+					'while it’s paused, and turning this off resumes the schedule.',
+			)
+			.addToggle((toggle) =>
+				toggle.setValue(feed.paused === true).onChange(async (value) => {
+					if (value) feed.paused = true;
+					else delete feed.paused;
+					await this.plugin.feedRegistry.update(feed);
+				}),
+			);
 	}
 
 	/**

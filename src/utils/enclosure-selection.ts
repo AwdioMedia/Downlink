@@ -162,6 +162,10 @@ export function playbackEpisodeFromFrontmatter(fm: Record<string, unknown>, titl
 		enclosureUrl: stringField(fm['enclosure-url']),
 		enclosureType: stringField(fm['enclosure-type']),
 		imageUrl: stringField(fm['image-url']),
+		// The published length, so the transport can read it before the media has loaded — the player
+		// fetches nothing until a gesture, and a scrubber with no end isn't a scrubber. See
+		// MediaPlayer.load.
+		durationSeconds: numberField(fm['duration-seconds']),
 		alternateEnclosures: parseAlternateEnclosures(fm),
 		transcripts: [],
 	};
@@ -169,6 +173,10 @@ export function playbackEpisodeFromFrontmatter(fm: Record<string, unknown>, titl
 
 function stringField(value: unknown): string | undefined {
 	return typeof value === 'string' && value.length > 0 ? value : undefined;
+}
+
+function numberField(value: unknown): number | undefined {
+	return typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : undefined;
 }
 
 /** Reads the index-aligned alternate-enclosure-type/-url lists back into structured pairs (mirrors

@@ -1,6 +1,6 @@
 # Privacy Policy
 
-**Effective 12 September 2026**
+**Effective 7 October 2026**
 
 Downlink is an Obsidian plugin published by Awdio LLC under the GPL-3.0 licence. It runs
 entirely on your own computer. There are no accounts, no servers holding your content, and no
@@ -8,6 +8,10 @@ analytics. Everything Downlink ingests is written to files in your own vault, on
 
 One optional feature sends a search term to a server I operate, and retains nothing. That
 feature is off until you switch it on, and it is described in full below.
+
+This page also says what Downlink writes into your notes about *other* people — the hosts and
+owners of the shows you follow — because once a note is in your vault, what happens to it is
+yours to decide, and publishing a vault is a decision worth making with that in view.
 
 ---
 
@@ -99,22 +103,53 @@ Every request below goes from your computer to its destination directly. Nothing
 through me and nothing is reported back to me, with the single exception noted in the next
 section.
 
-| What | Where it goes | What I keep |
-| --- | --- | --- |
-| Podcast and YouTube feed polling | The publisher's own server | Nothing |
-| YouTube metadata and captions | `googleapis.com`, with your own key or token | Nothing |
-| Apple Podcasts search terms | Apple's iTunes Search API | Nothing |
-| Podcast Index search terms *(off by default)* | `search.downlink.io`, a server I operate | Nothing |
-| Audio and video playback | The publisher's server, or YouTube's embedded player | Nothing |
+| What | Where it goes | When | What I keep |
+| --- | --- | --- | --- |
+| Podcast and YouTube feed polling | The publisher's own server | On each refresh | Nothing |
+| Chapter and transcript files | Wherever the feed points | On each refresh, for shows that publish them | Nothing |
+| YouTube metadata and captions | `googleapis.com`, with your own key or token | On each refresh | Nothing |
+| Apple Podcasts search terms | Apple's iTunes Search API | As you type in the add-feed field, on a short delay | Nothing |
+| YouTube channel search terms | `googleapis.com`, with your own key | When you press Enter in the add-feed field | Nothing |
+| Podcast Index search terms *(off by default)* | `search.downlink.io`, a server I operate | As you type, on a short delay, once switched on | Nothing |
+| Artwork | The publisher's server, Apple's image servers, YouTube's image servers | When a note or a search result is shown | Nothing |
+| Audio and video | The publisher's server, and any analytics service it routes through | **Only when you press play** | Nothing |
+| YouTube's player | `youtube-nocookie.com`, Google's privacy-enhanced embed | When a video note is shown | Nothing |
 
-Each request carries a User-Agent identifying the plugin and its version —
-`Downlink/1.0.0 (Obsidian plugin; +https://downlink.io)`. That exists so a publisher reading
-their own server logs can see what has been polling them, which is the same courtesy any podcast
-app extends. It travels one way. Nothing is sent back to me.
+### Opening a note is not a request
+
+The Preview panel follows whichever note you have open. For an episode it draws the transport and
+the artwork, and stops there: no byte of the audio or video is requested until you press play,
+seek, or scrub. Podcast media URLs routinely pass through analytics services (OP3, Podtrac,
+Chartable and others) that count every request as a listener, so a panel that loaded media on
+every note you glanced at would be telling those services, in your name, that you listened. It
+doesn't. For a YouTube video the panel embeds YouTube's own player, as any page embedding a video
+does, from Google's privacy-enhanced `youtube-nocookie.com` host — under which YouTube stores
+nothing about you until you play.
+
+### Artwork
+
+Cover art, thumbnails and channel banners are ordinary images, fetched from wherever the feed or
+the API says they are — the publisher's own server, Apple's image servers for search results, and
+YouTube's image servers for channels and videos. Loading an image tells that server your IP
+address, as loading any image on any web page does. Downlink adds nothing to the request and sets
+no cookie.
+
+### User-Agent
+
+Each request Downlink makes itself carries a User-Agent identifying the plugin and its version —
+`Downlink/1.0.0 (Obsidian plugin; +https://downlink.io)`. That exists so a publisher reading their
+own server logs can see what has been polling them, which is the same courtesy any podcast app
+extends. It travels one way. Nothing is sent back to me.
+
+Media, images and the YouTube player are loaded by Obsidian's browser engine rather than by
+Downlink's own code, and carry its User-Agent instead — a string naming Obsidian, Chromium and
+Electron and their versions. Downlink cannot change that header on those requests, and does not
+try to.
 
 Downlink has no telemetry, no crash reporting, no usage statistics and no update pings of its
 own. There is no mechanism by which I learn that you installed it, what you follow, or whether
-you use it at all.
+you use it at all. Downlink does not respond to Do Not Track signals, because it tracks nothing
+for the signal to switch off.
 
 ### The one server I operate
 
@@ -128,9 +163,48 @@ platform logs record URLs and not bodies. The Worker contains no logging code, r
 address, attaches no identifier and stores nothing. Its full source is published alongside the
 plugin's, so this is checkable rather than a claim you have to take on trust.
 
+Cloudflare runs the server on my behalf and, like every host, sees the connection that reaches it:
+the IP address it came from and the request's headers, held for its own operational purposes
+under its [privacy policy](https://www.cloudflare.com/privacypolicy/) and processed on my
+instructions under its data processing addendum. The Worker itself never reads the address, and
+nothing at Cloudflare is configured to keep request logs for me.
+
 What I will not claim is that the term is invisible to me. Any proxy that works can see what
 passes through it. The claim is that nothing is retained. If that distinction matters to you,
 leave the setting off — Apple Podcasts search and pasted feed URLs both work without it.
+
+---
+
+## What Downlink writes about other people
+
+A feed is a public document, and Downlink's job is to keep what it says. Some of what it says is
+about people. The frontmatter of a **show's note** carries, where the feed publishes them:
+
+- `author` and `owner-name` — the names the hosting platform publishes for the show;
+- `owner-email` — the contact address from `<itunes:owner>`, which every podcast feed publishes
+  because Apple requires it;
+- `person-name` and `person-role` — the hosts and guests credited in `<podcast:person>`.
+
+A **video's note** can carry `uploaded-by`, the name of a collaborating channel. A **transcript**
+keeps the speaker names the publisher wrote into it. And every podcast note's `# XML` section holds
+the publisher's own feed markup verbatim — the show note the channel header, each episode its own
+entry — which contains all of the above and anything else the publisher put there: an editor's or
+webmaster's address, payment recipients, a comments URL. That block is the archive, and Downlink
+does not edit it. You can turn it off for the vault or for one show (**Embed source XML**), which
+stops new sections and leaves existing ones alone.
+
+None of this leaves your machine. In a private vault it is a contact sheet for the shows you
+follow, and nothing more.
+
+### Before you publish a vault
+
+Obsidian Publish, Quartz, Kiln, Digital Garden and every other way of putting a vault on the web
+publish what is in the notes, frontmatter included, and some of them index it. A podcast owner
+who put an email address in a feed for directory verification did not thereby put it on your fan
+site. If you publish, the keys above and the `# XML` block are the things to look at first:
+exclude the show note, strip the keys, or turn the XML section off for that show before it goes
+up. What you publish is yours to decide and yours to answer for; Downlink's part is to tell you
+plainly what is there.
 
 ---
 
@@ -138,13 +212,27 @@ leave the setting off — Apple Podcasts search and pasted feed URLs both work w
 
 - **Your notes** — markdown files in your vault.
 - **`data.json`** in the plugin's folder in your vault: your settings, the feeds you follow, and
-  Downlink's record of the notes it created. It is not encrypted.
+  Downlink's record of the notes it created — each note's path, its episode or video ID, and the
+  bookkeeping a refresh needs. It is not encrypted. Together these say what you subscribe to.
 - **Your operating system's keychain** — API keys, the OAuth client secret, the refresh token.
   These are device-local; Obsidian's secret storage does not sync them.
 
 If you sync your vault — Obsidian Sync, iCloud, Dropbox, git, anything else — your notes and
 `data.json` go wherever that provider takes them, under that provider's terms. Downlink plays no
 part in that and has no visibility into it.
+
+### Pausing a feed, and removing what it made
+
+**Downlink never deletes your notes and never offers to.** A feed's notes are your archive, and the
+only thing that removes them is you, in Obsidian. To stop following a feed, switch on **Pause
+feed** at the bottom of its settings: automatic refreshes stop, the feed stays in your dashboard,
+and its notes stay where they are. Deleting a show's or channel's own note (or its folder) also
+stops it; Downlink asks you to confirm, then drops the feed from its list, and leaves every other
+note alone.
+
+To remove everything: delete the notes yourself, disconnect any YouTube account in settings, and
+uninstall the plugin, which removes `data.json`. Keychain entries you created yourself are yours to
+delete under **Settings → Keychain**.
 
 ---
 

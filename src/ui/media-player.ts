@@ -22,6 +22,7 @@ import Hls, { ErrorData } from 'hls.js';
 import { Menu, setIcon, setTooltip } from 'obsidian';
 import { formatTimecode } from '../utils/duration';
 import { PlaybackKind, PlaybackTracks, SelectedSource } from '../utils/enclosure-selection';
+import { hostOf } from '../utils/urls';
 
 const MAX_FATAL_RETRIES = 2;
 
@@ -151,6 +152,28 @@ export class MediaPlayer {
 	private tracks: PlaybackTracks = {};
 	private trackKind?: PlaybackKind;
 	private fatalRetryCount = 0;
+	/**
+	 * The mounted source nothing has asked for yet — see mount. Opening a note is not a request to
+	 * contact the publisher: until the listener presses play, seeks or scrubs, the element on the stage
+	 * has no `src` and hls.js hasn't been constructed, so the host and every analytics prefix in front
+	 * of it see nothing. `ensureAttached` is the one way out of this state.
+	 */
+	private deferred?: SelectedSource;
+	/** Whether a gesture has reached this episode. Once it has, every later mount — a track switch, an
+	 *  HLS fallback — attaches at once; a switch thrown before anything played stays deferred. */
+	private armed = false;
+	/** The episode's published length, so the transport reads the real duration and the scrubber is
+	 *  live before the element has fetched a byte. The element's own figure wins once it has one. */
+	private knownDuration?: number;
+	/** The picture a deferred video shows in place of the frame it hasn't fetched — the episode's
+	 *  artwork, drawn on the stage as an image of its own rather than as the element's `poster`, which
+	 *  Chromium paints to fill the box whatever `object-fit` the element has (verified 2026-10-07: a
+	 *  square cover came out zoomed to the stage's width). Audio needs none: its stage is the artwork. */
+	private posterUrl?: string;
+	/** What a deferred video has on its stage besides the element: the poster image and the play glyph
+	 *  over it, so the stage reads as a player waiting for a press. Both go the moment the source is
+	 *  attached. */
+	private deferredEls: HTMLElement[] = [];
 
 	/** The fullscreen target, so the transport goes fullscreen with the picture rather than leaving
 	 *  the viewer with Chromium's own overlay and none of these controls. */
@@ -243,7 +266,11 @@ export class MediaPlayer {
 		});
 		this.scrubberEl.addEventListener('change', () => {
 			this.scrubbing = false;
+			// The position first and the attach second: on an element with nothing loaded the assignment
+			// becomes its default playback start position, which is what ensureAttached reads back to
+			// start hls.js at the right second.
 			if (this.mediaEl) this.mediaEl.currentTime = Number(this.scrubberEl.value);
+			this.ensureAttached();
 		});
 
 		const timesEl = transportEl.createDiv({ cls: 'downlink-preview-times' });
@@ -337,12 +364,23 @@ export class MediaPlayer {
 		return this.posterEl;
 	}
 
-	/** Loads an episode's tracks, starting on `kind`. Callers resolve `kind` against what the episode
-	 *  actually publishes first — see resolveTrackKind. */
-	load(tracks: PlaybackTracks, kind: PlaybackKind): void {
+	/**
+	 * Loads an episode's tracks, starting on `kind`. Callers resolve `kind` against what the episode
+	 * actually publishes first — see resolveTrackKind.
+	 *
+	 * Nothing is fetched here. The element is mounted with its source held back (see mount), and
+	 * `durationSeconds` — the note's own `duration-seconds`, where it has one — is what lets the
+	 * transport show the episode's length and offer a live scrubber in the meantime. `posterUrl` is
+	 * what a video track shows in that state instead of a black box: its first frame hasn't been
+	 * fetched, so the episode's artwork stands in, exactly as it does for an audio track.
+	 */
+	load(tracks: PlaybackTracks, kind: PlaybackKind, options: { durationSeconds?: number; posterUrl?: string } = {}): void {
 		this.teardown();
 
 		this.tracks = tracks;
+		const { durationSeconds, posterUrl } = options;
+		this.knownDuration = durationSeconds !== undefined && durationSeconds > 0 ? durationSeconds : undefined;
+		this.posterUrl = posterUrl;
 		const source = tracks[kind];
 		if (!source) return;
 
@@ -511,7 +549,7 @@ export class MediaPlayer {
 	}
 
 	private togglePlay(): void {
-		const mediaEl = this.mediaEl;
+		const mediaEl = this.ensureAttached();
 		if (!mediaEl) return;
 
 		// The rejection is swallowed for the same reason resumeWhenReady's is: a refused play() must
@@ -538,9 +576,12 @@ export class MediaPlayer {
 		const mediaEl = this.mediaEl;
 		if (!mediaEl) return;
 
-		const duration = mediaEl.duration;
-		const end = Number.isFinite(duration) && duration > 0 ? duration : Number.POSITIVE_INFINITY;
+		const duration = this.duration();
+		const end = duration ?? Number.POSITIVE_INFINITY;
 		mediaEl.currentTime = Math.min(Math.max(seconds, 0), end);
+		// A chapter clicked, a paragraph chosen: a gesture about this episode, so the source may load
+		// now. Set after the position so hls.js starts where the click pointed.
+		this.ensureAttached();
 	}
 
 	private showSpeedMenu(evt: MouseEvent): void {
@@ -663,10 +704,65 @@ export class MediaPlayer {
 		// Registered before the source is attached: loading is asynchronous either way, but a listener
 		// that goes on afterwards is one that can be beaten by a cached response.
 		this.resumeWhenReady(mediaEl, position, playing);
-		this.attach(source, mediaEl, position);
+
+		// **Nothing loads until the listener asks.** A fresh mount — a note opened, or a track switch
+		// thrown before anything has played — holds the source back: no `src`, no hls.js, and `preload`
+		// off so the element won't fetch on its own once a src does land. Opening a note used to send a
+		// Range request to the enclosure host and through every analytics prefix in front of it (OP3,
+		// Podtrac, Chartable) before the user had done anything, which is both a privacy leak and, for
+		// a redirect prefix that can't see how many bytes the host later served, a counted download. A
+		// mount that continues playback already under way — a mid-episode switch, an HLS fallback —
+		// attaches at once, because the gesture already happened, and keeps Chromium's default preload:
+		// resumeWhenReady waits on `loadedmetadata`, which an element told not to preload never fires.
+		if (this.armed || position > 0 || playing) {
+			this.attach(source, mediaEl, position);
+		} else {
+			mediaEl.preload = 'none';
+			this.deferred = source;
+			if (mediaEl instanceof HTMLVideoElement) {
+				// The frame it would show hasn't been fetched, so the artwork stands in — letterboxed the
+				// way the audio stage letterboxes it — and a glyph says it's waiting for a press. Audio
+				// skips both: its stage is already the artwork, and a click there opens the lightbox
+				// rather than playing.
+				// Inside a wrapper pinned to the stage's edges, for the reason .downlink-preview-stage-poster
+				// gives: an image placed straight into the grid has no definite height to fit itself to, so
+				// `max-height: 100%` resolves to auto and the cover renders at its intrinsic size for the
+				// stage to crop — which read as zoomed in. The wrapper has a height; the image fits it.
+				const wrapperEl = this.stageEl.createDiv({ cls: 'downlink-preview-stage-deferred' });
+				wrapperEl.addEventListener('click', () => this.togglePlay());
+				if (this.posterUrl) {
+					wrapperEl.createEl('img', {
+						cls: 'downlink-preview-stage-deferred-poster',
+						attr: { src: this.posterUrl, alt: '' },
+					});
+				}
+				setIcon(wrapperEl.createDiv({ cls: 'downlink-preview-stage-play' }), 'play');
+				this.deferredEls.push(wrapperEl);
+			}
+		}
 
 		this.syncDuration();
 		this.syncPlayState();
+	}
+
+	/**
+	 * The element, with its source attached if it was being held back — called by every gesture that
+	 * needs media behind it (play, seek, scrub). Arms the player, so later mounts attach immediately.
+	 */
+	private ensureAttached(): HTMLMediaElement | undefined {
+		const mediaEl = this.mediaEl;
+		if (!mediaEl) return undefined;
+
+		this.armed = true;
+		const source = this.deferred;
+		if (source) {
+			this.deferred = undefined;
+			this.clearDeferredEls();
+			// position() reads the default playback start position a pre-attach seek left on the
+			// element, so a chapter clicked before anything loaded starts hls.js at that second.
+			this.attach(source, mediaEl, this.position());
+		}
+		return mediaEl;
 	}
 
 	/** Points the element at the source, through hls.js or natively. */
@@ -700,11 +796,12 @@ export class MediaPlayer {
 		}
 
 		// The environment facts a failure report needs, at debug level so a working stream costs the
-		// console nothing.
+		// console nothing. The host and not the URL: an enclosure URL routinely carries a tracking
+		// prefix and per-listener query tokens, which have no business in a log line.
 		console.debug('[Downlink] HLS via hls.js', {
 			version: Hls.version,
 			nativeHls: nativeHls || 'none',
-			url: source.url,
+			host: hostOf(source.url),
 		});
 
 		this.fatalRetryCount = 0;
@@ -725,7 +822,7 @@ export class MediaPlayer {
 				type: data.type,
 				details: data.details,
 				status: data.response?.code,
-				url: data.url ?? source.url,
+				host: hostOf(data.url ?? source.url),
 				retry: this.fatalRetryCount,
 			});
 
@@ -769,7 +866,7 @@ export class MediaPlayer {
 			console.warn('[Downlink] playback failed', {
 				code: name,
 				message: error?.message,
-				url: source.url,
+				host: hostOf(source.url),
 			});
 			// An abort is the load being cancelled, which is a thing done to the element rather than
 			// something wrong with the stream.
@@ -803,14 +900,23 @@ export class MediaPlayer {
 		});
 	}
 
+	/**
+	 * The episode's length as the transport should read it: the element's own figure once it has one,
+	 * the note's `duration-seconds` until then, and undefined for a stream nobody has measured.
+	 */
+	private duration(): number | undefined {
+		const measured = this.mediaEl?.duration;
+		if (measured !== undefined && Number.isFinite(measured) && measured > 0) return measured;
+		return this.knownDuration;
+	}
+
 	private syncDuration(): void {
-		const duration = this.mediaEl?.duration;
-		const known = duration !== undefined && Number.isFinite(duration) && duration > 0;
+		const duration = this.duration();
 
 		// A stream with no known length has nothing to scrub against — the thumb would be pointing at a
 		// position on a line with no end.
-		this.scrubberEl.disabled = !known;
-		this.scrubberEl.max = String(known ? duration : 0);
+		this.scrubberEl.disabled = duration === undefined;
+		this.scrubberEl.max = String(duration ?? 0);
 		this.syncTime();
 	}
 
@@ -838,12 +944,11 @@ export class MediaPlayer {
 	/** Split from syncTime so a scrub in progress can print the position under the thumb, which is not
 	 *  where the media element is yet — the seek happens on release. */
 	private renderTimes(position: number): void {
-		const duration = this.mediaEl?.duration;
-		const known = duration !== undefined && Number.isFinite(duration) && duration > 0;
+		const duration = this.duration();
 
-		this.paintTrack(this.scrubberEl, known ? position / duration : 0);
+		this.paintTrack(this.scrubberEl, duration !== undefined ? position / duration : 0);
 		this.elapsedEl.setText(formatTimecode(position));
-		if (!known) {
+		if (duration === undefined) {
 			this.remainingEl.setText('--:--');
 			return;
 		}
@@ -925,6 +1030,11 @@ export class MediaPlayer {
 		this.mount({ ...source.fallback, kind: source.kind, isHls: false }, failedAt, this.isPlaying());
 	}
 
+	private clearDeferredEls(): void {
+		for (const el of this.deferredEls) el.remove();
+		this.deferredEls = [];
+	}
+
 	/** Where the playhead is. Public alongside seekTo, so a chapter list rendered mid-episode can work
 	 *  out which chapter is playing rather than waiting for the next timeupdate to tell it. */
 	position(): number {
@@ -945,6 +1055,8 @@ export class MediaPlayer {
 	/** Drops the current element and stream, leaving the stage ready to mount another. */
 	private teardownMedia(): void {
 		this.destroyHls();
+		this.deferred = undefined;
+		this.clearDeferredEls();
 
 		if (!this.mediaEl) return;
 		// Detaching an element that's still playing leaves the audio running with nothing on screen to
@@ -962,6 +1074,9 @@ export class MediaPlayer {
 		this.teardownMedia();
 		this.tracks = {};
 		this.trackKind = undefined;
+		this.armed = false;
+		this.knownDuration = undefined;
+		this.posterUrl = undefined;
 		this.fullscreenEl.hidden = true;
 		this.syncDuration();
 		this.syncPlayState();
