@@ -91,6 +91,9 @@ export class ReviewUpdatesView extends ItemView {
 	private collection?: UpdateCollection;
 	private rows: ReviewRow[] = [];
 	private loadingFeed?: DownlinkFeed;
+	/** What the view was asked to show, kept so a leaf rebuilt elsewhere (src/ui/view-placement.ts)
+	 *  can come back on the same review. In memory only: the view's state is never persisted. */
+	private request?: ReviewRequest;
 	/**
 	 * Guards a collect against a newer one started before it landed.
 	 *
@@ -184,6 +187,7 @@ export class ReviewUpdatesView extends ItemView {
 	 * unsubscribed from between the click and this call.
 	 */
 	load(request?: ReviewRequest): void {
+		this.request = request;
 		this.generation++;
 		this.collection = undefined;
 		this.rows = [];
@@ -198,6 +202,11 @@ export class ReviewUpdatesView extends ItemView {
 		this.loadingFeed = feed;
 		this.render();
 		void this.collect(this.generation, feed, updateAction(request.kind));
+	}
+
+	/** The request behind what's on screen, or undefined on the index. */
+	currentRequest(): ReviewRequest | undefined {
+		return this.request;
 	}
 
 	private async collect(generation: number, feed: DownlinkFeed, action: UpdateAction): Promise<void> {

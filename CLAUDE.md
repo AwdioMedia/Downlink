@@ -63,6 +63,7 @@ Design rationale for each subsystem lives in `.claude/rules/`, one file per topi
 - `dashboard.md` — The dashboard: feeds list and stat tiles
 - `links.md` — Links Downlink draws itself
 - `user-agent.md` — User-Agent and feed-fetch retries
+- `view-placement.md` — Where each view lives: Dashboard and Review in the main area, Preview in a sidebar
 - `obsidian-internals.md` — Obsidian internals gotchas
 
 # Related docs

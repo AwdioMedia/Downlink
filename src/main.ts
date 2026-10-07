@@ -12,6 +12,7 @@ import { registerFolderNoteTitles } from './ui/folder-note-title';
 import { registerGraphNoteTitles } from './ui/graph-note-titles';
 import { registerActiveNoteSync, syncNoteToPreview } from './ui/active-note-sync';
 import { promptStopMonitoring, registerChannelNoteDeleteGuard } from './ui/channel-note-delete-guard';
+import { registerViewPlacement } from './ui/view-placement';
 import {
 	DownlinkActivityLogData,
 	DownlinkFeed,
@@ -194,6 +195,11 @@ export default class DownlinkPlugin extends Plugin {
 		this.registerView(PREVIEW_VIEW_TYPE, (leaf) => new PreviewView(leaf, this));
 		this.registerView(DOWNLINK_DASHBOARD_VIEW_TYPE, (leaf) => new DownlinkDashboardView(leaf, this));
 		this.registerView(REVIEW_UPDATES_VIEW_TYPE, (leaf) => new ReviewUpdatesView(leaf, this));
+
+		// After the registerView calls, for the same reason they come before onLayoutReady: this
+		// registers an onLayoutReady callback of its own, which runs synchronously on a mid-session
+		// reload, and a view it sends home is reopened through activate*, which needs the creator.
+		registerViewPlacement(this);
 
 		// Repairs manifest entries against moves made while Obsidian was closed (external sync, OS-level moves),
 		// then refreshes any feed that's due (covers "Obsidian just opened" — feeds refreshed recently are
@@ -511,7 +517,13 @@ export default class DownlinkPlugin extends Plugin {
 		);
 	}
 
-	private async activateDashboardView(): Promise<WorkspaceLeaf | null> {
+	/**
+	 * Opens the dashboard as a main-area tab, reusing one already open.
+	 *
+	 * Public because src/ui/view-placement.ts reopens the view through this when a drop lands it in a
+	 * sidebar, so where a dashboard goes is decided here and nowhere else.
+	 */
+	async activateDashboardView(): Promise<WorkspaceLeaf | null> {
 		const [existingLeaf] = this.app.workspace.getLeavesOfType(DOWNLINK_DASHBOARD_VIEW_TYPE);
 		if (existingLeaf) {
 			await this.app.workspace.revealLeaf(existingLeaf);
@@ -530,7 +542,8 @@ export default class DownlinkPlugin extends Plugin {
 	 * Public, because the dashboard's drift buttons are the other way in: they navigate here rather than
 	 * collecting and opening a dialog of their own, so the fetch, the diff and the writing all live in
 	 * one place. A main-area tab rather than a sidebar leaf — a side-by-side diff needs the width, which
-	 * is the whole reason this stopped being a modal.
+	 * is the whole reason this stopped being a modal — and src/ui/view-placement.ts holds it there,
+	 * reopening the view through this method when a drop lands it in a sidebar.
 	 *
 	 * An existing leaf is reused and re-loaded rather than joined by a second: two reviews open at once
 	 * would each hold verdicts the other knows nothing about.
@@ -591,7 +604,13 @@ export default class DownlinkPlugin extends Plugin {
 		}
 	}
 
-	private async activatePreviewView(): Promise<WorkspaceLeaf | null> {
+	/**
+	 * Opens the preview in the right sidebar and syncs it to the active note.
+	 *
+	 * Public because src/ui/view-placement.ts reopens the view through this when a drop lands it in the
+	 * main area: the rebuilt panel has no episode loaded, and the sync here is what fills it again.
+	 */
+	async activatePreviewView(): Promise<WorkspaceLeaf | null> {
 		// Captured before any reveal/focus changes below, so it reflects what the user was
 		// actually looking at when they asked for the preview, not wherever focus lands after.
 		const activeFile = this.app.workspace.getActiveFile();
