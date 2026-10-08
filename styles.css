@@ -700,6 +700,26 @@ body {
 	display: none;
 }
 
+/* Under the transport: the player has found an alternate track to be a different edit from the
+ * enclosure, and this is where it says so — in the fixed part of the panel, inset to the stage's edge
+ * like the topbar, so it stays in view while the listener works out why the transcript went quiet.
+ * Hidden by property, and it carries no `display` of its own so the UA's [hidden] rule can hide it
+ * (see the follow pill's comment for the trap). */
+.downlink-preview-notice {
+	color: var(--text-muted);
+	font-size: var(--font-ui-smaller);
+	line-height: var(--line-height-tight);
+	padding-inline-start: calc((100% - var(--downlink-stage-width, 100%)) / 2);
+	padding-top: var(--size-4-1);
+}
+
+.downlink-preview-notice-icon {
+	display: inline-flex;
+	vertical-align: -0.2em;
+	margin-inline-end: var(--size-4-1);
+	--icon-size: var(--icon-xs);
+}
+
 /* No player in this mode (the channel/show info card is non-playable) — collapse so the flex gap
  * it would otherwise contribute doesn't push the artwork down. resetView() empties this element
  * before every render, so :empty tracks all three render paths. */
@@ -1933,7 +1953,10 @@ button.downlink-preview-section-tab {
  * scroll region's other axis. What differs is that a paragraph is a block of speech rather than a
  * label, so the timecode sits at the top of it rather than centred against it. */
 
-.downlink-preview-transcript-untimed {
+/* A pane's one-line reason for not following — a transcript with no timecodes, YouTube's player, or a
+ * track that's a different edit from the one the pane is timed to. Shared by the chapters and
+ * transcript panes. No `display` of its own, so the `hidden` property works on it. */
+.downlink-preview-pane-note {
 	color: var(--text-faint);
 	font-size: var(--font-ui-smaller);
 	margin-bottom: var(--size-4-1);

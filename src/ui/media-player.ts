@@ -27,6 +27,13 @@ import { hostOf } from '../utils/urls';
 const MAX_FATAL_RETRIES = 2;
 
 /**
+ * How far an alternate track's length may stray from the enclosure's before it counts as a different
+ * edit. `<itunes:duration>` is whole seconds and some hosts estimate it, so a second or two is noise;
+ * a pre-roll is fifteen or more, and a different cut is minutes.
+ */
+const EDIT_MISMATCH_TOLERANCE_SECONDS = 5;
+
+/**
  * What the Notice says when hls.js gives up: the error's own kind and name, and whether there is
  * anywhere left to go. An earlier build said "network error — falling back to standard video" for
  * every failure, including a decode error on a feed with no standard video at all — a message that
@@ -107,9 +114,36 @@ export type SkipDirection = keyof SkipIntervals;
  */
 export type PlayheadPhase = 'playing' | 'scrubbing';
 
+/**
+ * An alternate track whose length doesn't match the enclosure's — a video published beside an audio
+ * enclosure that turns out to be a different cut, or one with its own ads inserted. `deltaSeconds` is
+ * the alternate minus the enclosure, so positive means longer. See MediaPlayerOptions.onEditMismatch.
+ */
+export interface EditMismatch {
+	kind: PlaybackKind;
+	deltaSeconds: number;
+}
+
 export interface MediaPlayerOptions {
 	/** Called when HLS playback fails and playback falls back to a standard source (or gives up). */
 	onFallback?: (reason: string) => void;
+	/**
+	 * An alternate track has turned out to be a different edit from the enclosure, or has stopped
+	 * being one — for a surface that times itself against the enclosure and has to know when those
+	 * seconds no longer mean anything on the track that's playing.
+	 *
+	 * The transcript and the chapter list are the two: a host transcribes the enclosure, and a chapter
+	 * file is cut against it, so on a video that runs four minutes longer than the audio every timecode
+	 * they hold points somewhere else. Nothing can map one edit onto the other from what Downlink has,
+	 * so the caller's move is to say so and stop following, not to correct.
+	 *
+	 * The reference is the enclosure's own measured length once that track has loaded this session,
+	 * and the note's `duration-seconds` until then, which is what lets a video that opens first be
+	 * judged without the audio ever playing. Fired on change only — never on every `durationchange`
+	 * — and with `undefined` when the mismatch clears (an HLS stream that fell back to an mp4 of the
+	 * enclosure's length) or the episode is torn down.
+	 */
+	onEditMismatch?: (mismatch: EditMismatch | undefined) => void;
 	/**
 	 * Where the playhead is, whenever it moves — for a surface outside the transport that tracks it.
 	 *
@@ -190,6 +224,12 @@ export class MediaPlayer {
 	 *  Chromium paints to fill the box whatever `object-fit` the element has (verified 2026-10-07: a
 	 *  square cover came out zoomed to the stage's width). Audio needs none: its stage is the artwork. */
 	private posterUrl?: string;
+	/** Each track's length as its element reported it, kept across switches so the enclosure's measured
+	 *  figure can stand as the reference for the other track after the listener has moved off it. Per
+	 *  episode: cleared in teardown. */
+	private measured: Partial<Record<PlaybackKind, number>> = {};
+	/** The last mismatch handed to onEditMismatch, so the callback fires on change only. */
+	private reportedMismatch?: EditMismatch;
 	/** What a deferred video has on its stage besides the element: the poster image and the play glyph
 	 *  over it, so the stage reads as a player waiting for a press. Both go the moment the source is
 	 *  attached. */
@@ -985,8 +1025,12 @@ export class MediaPlayer {
 			// than only at mount — otherwise a track switch silently drops back to 1x.
 			mediaEl.playbackRate = this.playbackRate;
 			this.syncDuration();
+			this.recordDuration(mediaEl, source);
 		});
-		mediaEl.addEventListener('durationchange', () => this.syncDuration());
+		mediaEl.addEventListener('durationchange', () => {
+			this.syncDuration();
+			this.recordDuration(mediaEl, source);
+		});
 		mediaEl.addEventListener('timeupdate', () => this.syncTime());
 		mediaEl.addEventListener('seeked', () => this.syncTime());
 		mediaEl.addEventListener('play', () => {
@@ -1015,6 +1059,53 @@ export class MediaPlayer {
 		const measured = this.mediaEl?.duration;
 		if (measured !== undefined && Number.isFinite(measured) && measured > 0) return measured;
 		return this.knownDuration;
+	}
+
+	/**
+	 * Keeps the length this element just reported, by track, and re-judges the alternate against the
+	 * enclosure. hls.js sets the element's duration from the playlist, so a stream is measured here the
+	 * same way a file is; a not-yet-known or infinite figure is left out rather than stored.
+	 */
+	private recordDuration(mediaEl: HTMLMediaElement, source: SelectedSource): void {
+		const duration = mediaEl.duration;
+		if (!Number.isFinite(duration) || duration <= 0) return;
+		this.measured[source.kind] = duration;
+		this.evaluateEditMismatch();
+	}
+
+	/**
+	 * Whether the alternate track is a different edit from the enclosure, told to the caller when the
+	 * answer changes.
+	 *
+	 * The enclosure's track is the reference (`fromEnclosure`); the other track is the one judged. The
+	 * enclosure against the note's own `duration-seconds` is deliberately not judged: a wrong
+	 * `<itunes:duration>` is common, and it isn't a timing problem for a transcript made from that
+	 * very file. An HLS source that has fallen back to its mp4 keeps the HLS entry in `tracks`, so a
+	 * video enclosure reached that way goes unflagged rather than wrongly flagged.
+	 */
+	private evaluateEditMismatch(): void {
+		const enclosureKind = (['audio', 'video'] as const).find((kind) => this.tracks[kind]?.fromEnclosure);
+		const otherKind = enclosureKind === 'audio' ? 'video' : enclosureKind === 'video' ? 'audio' : undefined;
+
+		let mismatch: EditMismatch | undefined;
+		if (enclosureKind && otherKind) {
+			const reference = this.measured[enclosureKind] ?? this.knownDuration;
+			const other = this.measured[otherKind];
+			if (reference !== undefined && other !== undefined) {
+				const deltaSeconds = other - reference;
+				if (Math.abs(deltaSeconds) > EDIT_MISMATCH_TOLERANCE_SECONDS) mismatch = { kind: otherKind, deltaSeconds };
+			}
+		}
+
+		// Rounded, because hls.js revises the duration by fractions of a second as it loads.
+		const previous = this.reportedMismatch;
+		const same =
+			previous?.kind === mismatch?.kind &&
+			Math.round(previous?.deltaSeconds ?? 0) === Math.round(mismatch?.deltaSeconds ?? 0);
+		if (same) return;
+
+		this.reportedMismatch = mismatch;
+		this.options.onEditMismatch?.(mismatch);
 	}
 
 	private syncDuration(): void {
@@ -1192,6 +1283,11 @@ export class MediaPlayer {
 		this.armed = false;
 		this.knownDuration = undefined;
 		this.posterUrl = undefined;
+		this.measured = {};
+		if (this.reportedMismatch) {
+			this.reportedMismatch = undefined;
+			this.options.onEditMismatch?.(undefined);
+		}
 		this.fullscreenEl.hidden = true;
 		this.syncDuration();
 		this.syncPlayState();

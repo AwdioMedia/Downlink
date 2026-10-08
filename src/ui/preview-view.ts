@@ -35,7 +35,7 @@ import {
 	showExternalLinkMenu,
 	showInternalLinkMenu,
 } from './link-clicks';
-import { MediaPlayer, PlayheadPhase } from './media-player';
+import { EditMismatch, MediaPlayer, PlayheadPhase } from './media-player';
 import { renderYouTubeEmbed, youtubeEmbedUrl } from './youtube-embed';
 import { TranscriptCue } from '../feeds/transcripts';
 
@@ -461,6 +461,17 @@ export class PreviewView extends ItemView {
 	 */
 	private seek?: (seconds: number) => void;
 	private playheadKnown = false;
+	/**
+	 * The alternate track the player has found to be a different edit from the enclosure, if any. The
+	 * transcript and the chapter list are timed to the enclosure, so while that track plays their
+	 * highlight is withdrawn rather than left pointing at the wrong second — see syncTimingState.
+	 */
+	private editMismatch?: EditMismatch;
+	/** The line under the player saying so. Built once in onOpen like the topbar; hidden until needed. */
+	private noticeEl?: HTMLElement;
+	/** The one-line note at the top of each timed pane, shown only while following is withdrawn. */
+	private chaptersNoteEl?: HTMLElement;
+	private transcriptNoteEl?: HTMLElement;
 
 	constructor(leaf: WorkspaceLeaf, private plugin: DownlinkPlugin) {
 		super(leaf);
@@ -501,6 +512,10 @@ export class PreviewView extends ItemView {
 		this.renderLockSwitch(topBarEl);
 
 		this.mediaHostEl = topEl.createDiv({ cls: 'downlink-preview-media' });
+		// Under the transport, in the fixed part of the panel: what it says is about the episode's
+		// media, and it has to stay in view while the listener works out why the transcript went quiet.
+		this.noticeEl = topEl.createDiv({ cls: 'downlink-preview-notice' });
+		this.noticeEl.hidden = true;
 
 		// Holds the primary artwork — the most specific image available (see renderArtwork). Scrolls
 		// under the pinned player above it.
@@ -632,6 +647,13 @@ export class PreviewView extends ItemView {
 
 		this.mediaPlayer = new MediaPlayer(this.mediaHostEl, {
 			onFallback: (reason) => new Notice(`Downlink: ${reason}`),
+			// The player's teardown reports a clear; resetView has already dropped the state by then, so
+			// a clear that matches is nothing to redraw for (and the draw would land mid-reset).
+			onEditMismatch: (mismatch) => {
+				if (mismatch === undefined && this.editMismatch === undefined) return;
+				this.editMismatch = mismatch;
+				this.syncTimingState();
+			},
 			// Drives the chapter list's highlight and the chapter art on the stage. A no-op for an
 			// episode with no chapters, which is most of them.
 			onTimeUpdate: (seconds, phase) => this.syncPlayhead(seconds, phase),
@@ -739,6 +761,8 @@ export class PreviewView extends ItemView {
 				this.mediaPlayer?.setTrack(kind);
 				// The video is now showing the picture (or has stopped) — see renderEpisodeArtwork.
 				this.renderEpisodeArtwork(kind);
+				// The mismatch, if any, is unchanged; which track is playing against it is not.
+				this.syncTimingState();
 			},
 		});
 	}
@@ -918,6 +942,85 @@ export class PreviewView extends ItemView {
 	}
 
 	/**
+	 * Whether the playing track is one the transcript's and chapters' seconds don't describe.
+	 *
+	 * A mismatch is a fact about the episode (the video is a different cut from the audio); this is
+	 * the fact about *now* — the listener may have switched to the enclosure, where every timecode is
+	 * right again.
+	 */
+	private timingSuspended(): boolean {
+		return this.editMismatch !== undefined && this.mediaPlayer?.currentTrack === this.editMismatch.kind;
+	}
+
+	/**
+	 * Brings every timed surface into line with the mismatch and the track playing against it.
+	 *
+	 * Called when the player reports a mismatch, when the track switches, and when a timed pane lands
+	 * (it waits on a disk read, by which time the player may already know). Suspended, the chapter and
+	 * transcript rows lose their highlight and the stage its chapter art — a highlight that looks
+	 * synced and isn't is the thing being fixed — and the follow pill goes with them, since there's no
+	 * playhead to jump to in the transcript's own seconds. Rows still seek on a click: that is the
+	 * reader's own act, and under a constant offset (a pre-roll) it lands near the moment. Resumed, the
+	 * surfaces are re-seeded from the player's position the way a freshly rendered pane is.
+	 */
+	private syncTimingState(): void {
+		this.renderEditNotice();
+
+		const suspended = this.timingSuspended();
+		const odd = this.editMismatch?.kind ?? 'video';
+		for (const noteEl of [this.chaptersNoteEl, this.transcriptNoteEl]) {
+			if (!noteEl) continue;
+			noteEl.hidden = !suspended;
+			// Worded here rather than when the pane was built, which may have been before the player knew.
+			noteEl.setText(`Tracking disabled while the ${odd} plays.`);
+		}
+		if (this.followPillEl) this.followPillEl.hidden = this.followTranscript || suspended;
+
+		if (!suspended) {
+			this.syncPlayhead(this.mediaPlayer?.position() ?? 0);
+			return;
+		}
+
+		this.activeChapterIndex = -1;
+		this.activeTranscriptIndex = -1;
+		for (const rowEl of [...this.chapterEls, ...this.transcriptEls]) rowEl.removeClass('is-active', 'is-played');
+		// With no active chapter the stage goes back to the episode's own art.
+		this.chapterArtworkStale = false;
+		this.syncChapterArtwork();
+	}
+
+	/** The line under the player: which track is the odd one out, by how much, and which one the timed
+	 *  sections follow. Hidden when there's nothing to say. */
+	private renderEditNotice(): void {
+		const noticeEl = this.noticeEl;
+		if (!noticeEl) return;
+
+		noticeEl.empty();
+		const mismatch = this.editMismatch;
+		noticeEl.hidden = mismatch === undefined;
+		if (!mismatch) return;
+
+		const odd = mismatch.kind;
+		const reference: PlaybackKind = odd === 'video' ? 'audio' : 'video';
+		const comparison = mismatch.deltaSeconds > 0 ? 'longer' : 'shorter';
+		const delta = formatTimecode(Math.abs(mismatch.deltaSeconds));
+
+		setIcon(noticeEl.createSpan({ cls: 'downlink-preview-notice-icon' }), 'triangle-alert');
+		// The second sentence is true of the odd track only; on the enclosure's, tracking is on.
+		const disabled = this.timingSuspended() ? ' Chapter and transcript tracking disabled.' : '';
+		noticeEl.createSpan({
+			text: `${odd === 'video' ? 'Video' : 'Audio'} is ${delta} ${comparison} than the ${reference}.${disabled}`,
+		});
+	}
+
+	/** The pane's own line for the same state, drawn hidden; syncTimingState words it and shows it. */
+	private renderPaneNote(paneEl: HTMLElement): HTMLElement {
+		const noteEl = paneEl.createDiv({ cls: 'downlink-preview-pane-note' });
+		noteEl.hidden = true;
+		return noteEl;
+	}
+
+	/**
 	 * Moves the chapter highlight and the stage artwork to wherever the playhead now is.
 	 *
 	 * Called on every tick of the transport's own readout, which is several times a second — so it
@@ -935,6 +1038,8 @@ export class PreviewView extends ItemView {
 	 */
 	private syncChapterPosition(seconds: number, phase: PlayheadPhase = 'playing'): void {
 		if (this.chapters.length === 0) return;
+		// The seconds don't describe the playing track; syncTimingState has cleared the highlight.
+		if (this.timingSuspended()) return;
 
 		let index = -1;
 		for (const [position, chapter] of this.chapters.entries()) {
@@ -1000,6 +1105,8 @@ export class PreviewView extends ItemView {
 	 */
 	private syncTranscriptPosition(seconds: number): void {
 		if (this.transcript.length === 0) return;
+		// As for the chapters: nothing to light while the playing track isn't the one these are timed to.
+		if (this.timingSuspended()) return;
 
 		let index = -1;
 		for (const [position, cue] of this.transcript.entries()) {
@@ -1170,7 +1277,9 @@ export class PreviewView extends ItemView {
 		if (this.followTranscript === following) return;
 
 		this.followTranscript = following;
-		if (this.followPillEl) this.followPillEl.hidden = following;
+		// Never shown while following is withdrawn for the track: there is no playhead to jump to in
+		// the transcript's own seconds.
+		if (this.followPillEl) this.followPillEl.hidden = following || this.timingSuspended();
 		if (following) this.scrollToActiveParagraph();
 		// The pill is in flow (sticky, not absolute), so hiding it shortens the region — and near the
 		// end of a transcript that clamps the scroll, which read as the reader scrolling away at the
@@ -1331,6 +1440,7 @@ export class PreviewView extends ItemView {
 	private renderChapters(paneEl: HTMLElement, chapters: PodcastChapter[]): void {
 		this.chapters = chapters;
 
+		this.chaptersNoteEl = this.renderPaneNote(paneEl);
 		paneEl.createDiv({
 			cls: 'downlink-preview-chapters-count',
 			text: `${chapters.length} chapter${chapters.length === 1 ? '' : 's'}`,
@@ -1350,6 +1460,8 @@ export class PreviewView extends ItemView {
 		// is what stops it opening with the first chapter highlighted and the wrong art on the stage.
 		this.activeChapterIndex = -1;
 		this.syncChapterPosition(this.mediaPlayer?.position() ?? 0);
+		// And the player may already know the playing track isn't the one these are timed to.
+		this.syncTimingState();
 	}
 
 	private renderChapter(listEl: HTMLElement, chapter: PodcastChapter, index: number): HTMLElement {
@@ -1442,7 +1554,7 @@ export class PreviewView extends ItemView {
 		const timed = cues.some((cue) => cue.startSeconds !== undefined);
 		if (!timed) {
 			paneEl.createDiv({
-				cls: 'downlink-preview-transcript-untimed',
+				cls: 'downlink-preview-pane-note',
 				text: 'This transcript has no timecodes, so it doesn’t follow playback.',
 			});
 		} else if (!this.playheadKnown) {
@@ -1450,9 +1562,13 @@ export class PreviewView extends ItemView {
 			// where the player is, so the highlight stays on the paragraph last chosen. Said in words for
 			// the reason the untimed line is — a tab that quietly doesn't follow reads as broken.
 			paneEl.createDiv({
-				cls: 'downlink-preview-transcript-untimed',
+				cls: 'downlink-preview-pane-note',
 				text: 'This transcript can’t follow YouTube’s player, but selecting a paragraph plays the video from there.',
 			});
+		} else {
+			// The third way a timed transcript can stop following: the track playing is a different edit
+			// from the one it was made against. Hidden until the player says so.
+			this.transcriptNoteEl = this.renderPaneNote(paneEl);
 		}
 
 		const listEl = paneEl.createDiv({ cls: 'downlink-preview-transcript' });
@@ -1469,6 +1585,8 @@ export class PreviewView extends ItemView {
 		// position is what stops it opening with nothing lit and the reader at the top.
 		this.activeTranscriptIndex = -1;
 		this.syncTranscriptPosition(this.mediaPlayer?.position() ?? 0);
+		// And the player may already know the playing track isn't the one these are timed to.
+		this.syncTimingState();
 	}
 
 	/**
@@ -1541,7 +1659,7 @@ export class PreviewView extends ItemView {
 			text: 'Jump to playhead',
 			attr: { type: 'button' },
 		});
-		pill.hidden = this.followTranscript;
+		pill.hidden = this.followTranscript || this.timingSuspended();
 		pill.addEventListener('click', () => this.setFollowingTranscript(true));
 
 		this.followPillEl = pill;
@@ -2146,6 +2264,12 @@ export class PreviewView extends ItemView {
 	/** Tears down whatever mode was previously showing (player or info card) before rendering the next. */
 	private resetView(): void {
 		this.renderGeneration++;
+		// Before the destroy, whose teardown reports the mismatch cleared: with nothing held here that
+		// report is a no-op rather than a redraw into a panel being emptied.
+		this.editMismatch = undefined;
+		this.chaptersNoteEl = undefined;
+		this.transcriptNoteEl = undefined;
+		if (this.noticeEl) this.noticeEl.hidden = true;
 		this.mediaPlayer?.destroy();
 		this.mediaPlayer = undefined;
 

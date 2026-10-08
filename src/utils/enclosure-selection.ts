@@ -13,6 +13,14 @@ export interface SelectedSource {
 	kind: PlaybackKind;
 	isHls: boolean;
 	/**
+	 * Set on the source built from the standard `<enclosure>`, and on nothing else — not an alternate,
+	 * not a fallback. It's the file the episode's timed sections were made against: a host transcribes
+	 * the enclosure and `<itunes:duration>` describes it, so when an alternate turns out to be a
+	 * different edit, this is the side the transcript and chapters still follow (see
+	 * MediaPlayer's onEditMismatch).
+	 */
+	fromEnclosure?: true;
+	/**
 	 * Where playback goes if this source turns out to be unplayable — the standard enclosure sitting
 	 * behind an HLS alternate. Same kind as the source it backs, so a failed HLS video falls back to
 	 * video rather than dropping the listener into the audio track without saying so.
@@ -63,7 +71,7 @@ function findHlsSource(episode: PodcastEpisode): SelectedSource | undefined {
 function findStandardSource(episode: PodcastEpisode): SelectedSource | undefined {
 	if (!episode.enclosureUrl) return undefined;
 	const mimeType = episode.enclosureType ?? 'video/mp4';
-	return { url: episode.enclosureUrl, mimeType, kind: classifyKind(mimeType), isHls: false };
+	return { url: episode.enclosureUrl, mimeType, kind: classifyKind(mimeType), isHls: false, fromEnclosure: true };
 }
 
 /**

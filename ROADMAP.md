@@ -878,19 +878,36 @@ the hash tracking it stop being taken over the same bytes, which is a real cost 
 
 ## Playback
 
-### Seamless switching inside one HLS playlist
+### HLS audio as a track, and seamless switching inside one HLS playlist
 
 Preview's audio/video toggle switches between the two sources an episode *publishes* — its
 `<enclosure>` and its `<podcast:alternateEnclosure>` — by rebuilding the media element and carrying
 the playhead and play state across. The switch is continuous to the listener, but it does rebuffer.
 
-The genuinely seamless version is a different case: one HLS master playlist that carries an
-audio-only rendition alongside its A/V variants, where `hls.currentLevel` drops the video track
-without touching the timeline at all. Two things are in the way, and neither is small:
+A master playlist usually carries an audio-only rendition beside its A/V variants (Buzzsprout's
+does: `audio/index.m3u8`, AAC at 192 kbps, listed as an `EXT-X-MEDIA` group and as a variant of its
+own). Playing it is easy — hls.js drives an `<audio>` element from a media playlist as readily as a
+`<video>` from a master. **Decided against on 2026-10-08**, when Podnews Weekly Review showed what
+that rendition is: the HLS package is built from the video upload, so its audio is the *video's
+soundtrack* — 1:56:38, like every video rendition, against the MP3's 1:52:06 — and the transcript
+and chapters are timed to the MP3 (`SPEC.md` → "The video can be a different edit"). An HLS-audio
+track would make the toggle self-consistent while both of its ends disagreed with the transcript,
+and it would bypass the enclosure, which is the canonical file every podcast app and analytics
+prefix counts. If it's ever built, `fromEnclosure` already says which track the timed sections
+follow and `evaluateEditMismatch` would flag the new track the way it flags the video.
+
+What's in the way of it, and of the genuinely seamless version (`hls.currentLevel` dropping the video
+track without touching the timeline):
 
 - **It can't be known in advance.** Whether a manifest has an audio-only rendition is only visible
-  after `MANIFEST_PARSED`, so the toggle would have to appear mid-playback on some episodes and not
-  others — a control that materializes a second after the user hits play.
+  after `MANIFEST_PARSED`, so the track would have to appear mid-playback on some episodes and not
+  others — a control that materializes a second after the user hits play — or be discovered by a
+  media-host fetch at ingest and written to the note, which is one request per HLS episode on every
+  refresh for a URL that may never be played.
+- **hls.js drops the audio-only variant from `hls.levels` in a mixed master** (1.6.17,
+  `level-controller.ts`, "remove audio-only and invalid video-range levels if we also have levels
+  with video codecs"), so `currentLevel` can't reach it. It would have to be loaded as a source of
+  its own, which is the rebuild-the-element switch the toggle already does.
 - **The element problem got smaller, and is still a problem.** Staying seamless means staying in the
   same `<video>` element, which then has no video track to show. That used to be the harder half:
   collapsing a `<video>` element to its control bar depended on how Chromium sizes native media
@@ -900,8 +917,17 @@ without touching the timeline at all. Two things are in the way, and neither is 
   is the discovery blocker above, plus the question of what an audio-only rendition does to hls.js's
   own recovery paths — enough that this still isn't a small change.
 
-Worth revisiting if podcast hosts start publishing combined manifests — today they publish separate
-alternate enclosures, which is the shape the toggle already handles.
+### Audio that differs from its own transcript
+
+The edit-mismatch notice judges the alternate track against the enclosure. It deliberately doesn't
+judge the enclosure against the note's `duration-seconds`: a wrong `<itunes:duration>` is common
+enough that the notice would fire on feeds with nothing wrong. But dynamic ad insertion into the
+enclosure itself — a pre-roll stitched into the MP3 a listener is served, after the transcript was
+made from the clean master — shifts every timecode by the ad's length, and nothing in Downlink can
+see it. What it would take is a reference that's trustworthy: a transcript's own last cue is one
+candidate (Podnews's ends at 1:52:00 against a 1:52:06 file), a chapters file's last start another,
+both only lower bounds. Until one is good enough to act on, the enclosure is taken as the thing the
+transcript describes.
 
 ### Preview: a linked YouTube video as the episode's video track
 

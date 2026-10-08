@@ -422,6 +422,48 @@ Continuity is delivered where a listener actually perceives it:
 
 It does rebuffer. It is continuous, not gapless.
 
+### The video can be a different edit
+
+The two tracks are two files a host produced separately, and nothing in the feed promises they are
+the same cut. Podnews Weekly Review's "In full: Dave Jones from Podcast Index" (Buzzsprout 19903509,
+October 2026) is the reference case: the MP3 `<enclosure>` runs 1:52:06 and matches `<itunes:duration>`
+and the VTT transcript to the second; the HLS `<podcast:alternateEnclosure>` runs 1:56:38 — about 84
+seconds of extra material before the half-hour mark and three minutes more after it. Its audio-only
+rendition is 1:56:38 too: an HLS package is built from the video upload, so its audio is the video's
+soundtrack rather than the MP3. Dynamic ad insertion applied to one file and not the other has the
+same effect with a smaller number.
+
+**The transcript and the chapters are timed to the enclosure.** A host transcribes the file it
+serves as the enclosure, and `<itunes:duration>` describes it. On a video four minutes longer, every
+timecode they hold points at a different moment, and no mapping between the two edits can be built
+from what Downlink has — the difference isn't a constant offset.
+
+So `MediaPlayer` measures each track as its element loads (`loadedmetadata` and `durationchange`;
+hls.js sets the element's duration from the playlist) and judges the **alternate** against the
+**enclosure's** track, which `selectPlaybackTracks` marks with `fromEnclosure`. The reference is the
+enclosure's measured length once that track has loaded this session, and the note's
+`duration-seconds` until then — which is what lets a video that opens first be judged without the
+audio ever playing. More than `EDIT_MISMATCH_TOLERANCE_SECONDS` (5 s: `<itunes:duration>` is whole
+seconds and sometimes estimated; a pre-roll is fifteen or more) apart, and `onEditMismatch` fires,
+on change only. The enclosure against `duration-seconds` is deliberately *not* judged: a wrong
+duration tag is common, and it isn't a timing problem for a transcript made from that very file.
+
+Preview then does three things:
+
+- **Says so**, under the transport, for as long as the episode is loaded on either track: "Video is
+  4:33 longer than the audio." — with "Chapter and transcript tracking disabled." appended while the
+  odd track is the one playing, since on the enclosure's track it isn't. And at the top of the
+  Chapters and Transcript panes, for the same stretch: "Tracking disabled while the video plays."
+- **Stops following while the odd track plays.** No row highlight, no auto-scroll, no "Jump to
+  playhead" pill, and the stage shows the episode's art rather than a chapter's. A highlight that
+  looks synced and isn't is the bug. Switching to the enclosure's track restores all of it at the
+  playhead.
+- **Leaves the rows clickable.** A click is the reader's own act, and under a constant offset (a
+  pre-roll) it lands near the moment. Only the implicit following is withdrawn.
+
+The switch still carries the playhead across as raw seconds. Any mapping would be a guess, and the
+notice is what tells the listener the two don't line up.
+
 ### Artwork follows the track
 
 Switching also redraws the episode's artwork, because the two tracks want different things in the
@@ -577,6 +619,15 @@ Against the reference feed, after adding it and letting the refresh land:
    again: the panel catches up to the active note immediately, without needing another navigation.
 13. Toggle **Prefer standard video over HLS** on. This feed has no standard video, so nothing should
     change — the setting picks between video sources, it doesn't turn video off.
+14. Against a different feed — Podnews Weekly Review (`https://feeds.buzzsprout.com/1538779.rss`),
+    the episode "In full: Dave Jones from Podcast Index" — open the note on video and the Transcript
+    tab. Before play: no notice. Press play: within a second or two a line appears under the
+    transport reading "Video is 4:33 longer than the audio. Chapter and transcript tracking
+    disabled.", the pane says tracking is disabled, no row is lit, and scrolling the pane raises no
+    pill. Click a row: it seeks, nothing lights. Throw the switch to audio: the pane's line goes, the
+    row at the playhead lights, the pill behaves as usual, and the line under the transport stays —
+    now its first sentence alone. Back to video: off again.
+    Navigate to another episode: the line is gone. The reference feed above shows none of this.
 
 ---
 
