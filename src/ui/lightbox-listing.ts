@@ -225,9 +225,12 @@ function renderDetail(detailEl: HTMLElement, item: ListingItem, app: App): void 
 	const titleEl = textEl.createDiv({ cls: 'downlink-lightbox-listing-detail-title' });
 	titleEl.createSpan({ text: item.title });
 	if (item.explicit) renderExplicitBadge(titleEl);
-	const meta = [...item.details, ...item.facts];
-	if (meta.length > 0) {
-		textEl.createDiv({ cls: 'downlink-lightbox-listing-details', text: meta.join(' · ') });
+	// One fact per line, not a `·`-joined run: the column beside the artwork is narrow, and a run
+	// that wraps mid-fact ("Episode / 40") reads worse than four short lines in the room the artwork's
+	// height leaves anyway.
+	const metaEl = textEl.createDiv('downlink-lightbox-listing-details');
+	for (const fact of [...item.details, ...item.facts]) {
+		metaEl.createDiv({ text: fact });
 	}
 
 	// Text nodes and anchors, never markup: show notes are HTML a stranger published, flattened to

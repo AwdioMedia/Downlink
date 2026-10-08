@@ -254,7 +254,7 @@ img.downlink-preview-art-round {
  * short-pane rule gives: it's the level that identifies nothing. */
 
 /* The one colour Downlink fixes rather than taking from the theme: the blue of a button that has to
- * read against a backdrop the theme never chose — the lightbox's black, or a transcript's wall of
+ * read against a backdrop the theme never chose — the lightbox's charcoal, or a transcript's wall of
  * text. Dark enough to carry white text, and the hover is *lighter*, because both backdrops are
  * darker than the button. See the .downlink-lightbox-action rule for why this isn't
  * --interactive-accent. On body because the two users share no other ancestor. */
@@ -276,6 +276,12 @@ body {
 	 * and the body rule above for the value it shares with the transcript's pill. */
 	--downlink-lightbox-action: var(--downlink-action-blue);
 	--downlink-lightbox-action-hover: var(--downlink-action-blue-hover);
+	/* Core's viewer reads this variable for its backdrop, and its value is pure black. That is right
+	 * for one photograph and harsh behind a page of text, which is what a show page is: #1e1e1e is
+	 * Obsidian's own dark-theme base (--color-base-00 in .theme-dark), fixed here rather than read
+	 * from the theme because the viewer is dark in a light vault too — everything on it is drawn in
+	 * white on that assumption. Set on the root so core's rule and the floor below both see it. */
+	--lightbox-background: #1e1e1e;
 	position: fixed;
 	inset: 0;
 	z-index: var(--layer-modal);
@@ -284,7 +290,7 @@ body {
 .downlink-lightbox .lightbox-bg {
 	position: absolute;
 	inset: 0;
-	background-color: var(--lightbox-background, black);
+	background-color: var(--lightbox-background, #1e1e1e);
 }
 
 .downlink-lightbox .lightbox-content,
@@ -512,7 +518,7 @@ body {
  * that way — without it a channel's separate lines run together into one sentence ("Listen to the
  * podcast here: <url> Follow us on Twitter: <url>"), and the same text reads as two different things
  * in two places. Scrolled rather than clamped, so a long description can actually be read to the
- * end; the scrollbar is given a colour of its own because the backdrop here is black whatever the
+ * end; the scrollbar is given a colour of its own because the backdrop here is dark whatever the
  * vault's theme is, and a scroll region with no affordance is one nobody finds. */
 .downlink-lightbox-caption-description {
 	/* On top of the column's own gap: the lines above are a run of short facts and this is a
@@ -550,7 +556,7 @@ body {
 
 /* A link the channel wrote into its own description. Underlined rather than coloured, for the
  * reason the caption's own link is: --text-accent is picked to read against a note, and this sits on
- * black whatever the vault's theme is. Anywhere-breaking because a URL with a query string on it is
+ * charcoal whatever the vault's theme is. Anywhere-breaking because a URL with a query string on it is
  * one unbroken token, and a column that can't break it scrolls sideways instead. */
 .downlink-lightbox-caption-description a {
 	color: inherit;
@@ -568,8 +574,8 @@ body {
  *
  * **One of the two Downlink buttons that don't take core's accent** (the other is the transcript's
  * "Jump to playhead"). Everywhere else --interactive-accent is the rule, so the button follows the
- * vault's theme; here the backdrop is black whatever that theme is, and an accent chosen to read
- * against a note carries no guarantee against black. It's the same reasoning that keeps the caption's
+ * vault's theme; here the backdrop is dark whatever that theme is, and an accent chosen to read
+ * against a note carries no guarantee against charcoal. It's the same reasoning that keeps the caption's
  * text off --text-accent. Don't "fix" this back to mod-cta. */
 .downlink-lightbox-action {
 	align-self: center;
@@ -657,7 +663,7 @@ body {
  * on both sides (centred, as every item of the column is). Once rows exist it is two columns — the rows on the left, the selected
  * row in full on the right — each scrolling on its own, so a long description on the right never
  * moves the list on the left. Both scrollbars are coloured for the reason the caption's is: the
- * backdrop is black whatever the vault's theme is. */
+ * backdrop is dark whatever the vault's theme is. */
 .downlink-lightbox-listing {
 	flex: 1 1 0;
 	min-height: 0;
@@ -737,7 +743,7 @@ body {
 	background: rgba(255, 255, 255, 0.14);
 }
 
-/* The theme's focus colour is picked to read against a note; on black it carries no guarantee, so
+/* The theme's focus colour is picked to read against a note; on charcoal it carries no guarantee, so
  * the ring is drawn in white like everything else on this backdrop. */
 .downlink-lightbox-listing-row:focus-visible {
 	outline: none;
@@ -821,6 +827,7 @@ body {
 	line-height: var(--line-height-tight);
 }
 
+/* One fact per line, set as lines by the renderer; nothing here joins them. */
 .downlink-lightbox-listing-details {
 	font-size: var(--font-ui-smaller);
 	opacity: 0.7;
