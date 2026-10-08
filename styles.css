@@ -317,7 +317,7 @@ body {
 	box-sizing: border-box;
 }
 
-/* Sits over the image, so it must not swallow clicks — the backdrop behind it is a close target. */
+/* Sits over the image, so it must not swallow clicks meant for what is under it. */
 .downlink-lightbox .lightbox-titlebar {
 	position: absolute;
 	top: 0;
@@ -624,6 +624,308 @@ body {
 	.downlink-lightbox .media-wrapper img.downlink-lightbox-banner,
 	.downlink-lightbox-caption-description {
 		display: none;
+	}
+}
+
+/* ---- The show page: a captioned pane with a listing under it ---------------------------------- */
+
+/* A pane with a list under its figure is a page, and a page is read from the top: the header sits
+ * at the top and the list takes the rest, instead of the header-and-nothing being centred in the
+ * middle of the screen as a captioned pane without one still is. The column's main axis is vertical,
+ * so this is the property that moves it. */
+.downlink-lightbox .media-wrapper.has-caption.has-listing {
+	justify-content: flex-start;
+	/* The list's own width, wider than the header's pane above it. The header is a cover and a
+	 * paragraph, and a paragraph past 72ch is harder to read, not easier; the list is two columns of
+	 * one-line rows and a second paragraph, and it has titles to stop ellipsizing. */
+	--downlink-lightbox-listing-width: min(1600px, 94vw);
+}
+
+/* The header yields to the list. The row is a flex item of a definite-height column, so a percentage
+ * cap resolves here for the reason .downlink-lightbox-caption.is-beside's max-height: 100% does —
+ * and the caption's description keeps scrolling inside it rather than pushing the list off the
+ * bottom. Lower under a banner, which has already spent a strip of the pane above the row. */
+.downlink-lightbox .media-wrapper.has-listing .downlink-lightbox-figure {
+	max-height: 45%;
+}
+
+.downlink-lightbox .media-wrapper.has-listing .downlink-lightbox-figure.has-banner {
+	max-height: 38%;
+}
+
+/* The list claims what the header leaves, at a width of its own that overhangs the header's pane
+ * on both sides (centred, as every item of the column is). Once rows exist it is two columns — the rows on the left, the selected
+ * row in full on the right — each scrolling on its own, so a long description on the right never
+ * moves the list on the left. Both scrollbars are coloured for the reason the caption's is: the
+ * backdrop is black whatever the vault's theme is. */
+.downlink-lightbox-listing {
+	flex: 1 1 0;
+	min-height: 0;
+	width: var(--downlink-lightbox-listing-width, var(--downlink-lightbox-pane));
+	max-width: 100%;
+	color: var(--lightbox-titlebar-color, white);
+	font-size: var(--font-ui-small);
+	text-align: start;
+}
+
+/* A grid rather than a flex row because its two tracks need definite heights for their scroll
+ * regions, and a grid item's height is the row's — the same definite-height reasoning as the caption's
+ * `max-height: 100%`, with less to explain. 3:2, so the titles get the room and the detail column is
+ * a paragraph's width, not a strip. */
+.downlink-lightbox-listing.has-rows {
+	display: grid;
+	grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+	grid-template-rows: minmax(0, 1fr);
+	gap: var(--size-4-6);
+}
+
+.downlink-lightbox-listing-pane {
+	display: flex;
+	flex-direction: column;
+	min-height: 0;
+}
+
+.downlink-lightbox-listing-rows {
+	flex: 1 1 0;
+	min-height: 0;
+	overflow-y: auto;
+	scrollbar-width: thin;
+	scrollbar-color: rgba(255, 255, 255, 0.35) transparent;
+	padding-inline-end: var(--size-4-2);
+	/* The leader column's width — the longest leader in the list, set by renderListing; each row is
+	 * its own grid, so an `auto` track would size per row and the titles would ragged. */
+	--downlink-listing-leader-width: 5ch;
+}
+
+.downlink-lightbox-listing-heading,
+.downlink-lightbox-listing-status {
+	padding: var(--size-4-2) 0;
+	font-size: var(--font-ui-smaller);
+	letter-spacing: 0.04em;
+	text-transform: uppercase;
+	opacity: 0.6;
+}
+
+.downlink-lightbox-listing-status.is-error {
+	text-transform: none;
+	letter-spacing: normal;
+	opacity: 0.85;
+}
+
+/* A row: leader, title, facts. A grid rather than a flex row so the leader column is one width down
+ * the whole list — "E12", "BONUS" and "S2 E1" start their titles at the same place — and the title's
+ * minmax(0, 1fr) is what lets it ellipsize rather than widen the row. */
+.downlink-lightbox-listing-row {
+	display: grid;
+	grid-template-columns: var(--downlink-listing-leader-width) minmax(0, 1fr) auto;
+	align-items: baseline;
+	gap: var(--size-4-3);
+	padding: var(--size-4-2) var(--size-4-1);
+	border-top: 1px solid rgba(255, 255, 255, 0.12);
+	border-radius: var(--radius-s);
+	cursor: pointer;
+}
+
+.downlink-lightbox-listing-row:hover {
+	background: rgba(255, 255, 255, 0.07);
+}
+
+/* The selected row reads as the one the detail column is showing: a stronger tint than hover, and
+ * it keeps it under the pointer. */
+.downlink-lightbox-listing-row.is-selected,
+.downlink-lightbox-listing-row.is-selected:hover {
+	background: rgba(255, 255, 255, 0.14);
+}
+
+/* The theme's focus colour is picked to read against a note; on black it carries no guarantee, so
+ * the ring is drawn in white like everything else on this backdrop. */
+.downlink-lightbox-listing-row:focus-visible {
+	outline: none;
+	box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.6);
+}
+
+.downlink-lightbox-listing-leader,
+.downlink-lightbox-listing-facts {
+	font-size: var(--font-ui-smaller);
+	font-variant-numeric: tabular-nums;
+	opacity: 0.7;
+	white-space: nowrap;
+}
+
+.downlink-lightbox-listing-title {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+/* The "E" a podcast app draws beside an explicit episode: a boxed letter, not a word, because it
+ * sits inside the title's line and a word there reads as part of the title. */
+.downlink-lightbox-listing-explicit {
+	display: inline-block;
+	margin-inline-start: var(--size-4-2);
+	padding: 0 0.35em;
+	border: 1px solid currentColor;
+	border-radius: var(--radius-s);
+	font-size: var(--font-ui-smaller);
+	line-height: 1.4;
+	opacity: 0.7;
+	vertical-align: 0.1em;
+}
+
+/* The selected row in full. A rule of its own down the left edge is what makes it read as a second
+ * column rather than as the list continuing; it starts level with the heading opposite. */
+.downlink-lightbox-listing-detail {
+	display: flex;
+	flex-direction: column;
+	gap: var(--size-4-3);
+	min-height: 0;
+	overflow-y: auto;
+	scrollbar-width: thin;
+	scrollbar-color: rgba(255, 255, 255, 0.35) transparent;
+	padding: var(--size-4-2) var(--size-4-2) var(--size-4-4) var(--size-4-5);
+	border-left: 1px solid rgba(255, 255, 255, 0.12);
+	line-height: var(--line-height-normal);
+}
+
+/* Artwork beside the title and its facts, the way an episode page opens. */
+.downlink-lightbox-listing-detail-header {
+	display: flex;
+	align-items: flex-start;
+	gap: var(--size-4-4);
+}
+
+/* Out-specifies both `.downlink-lightbox .media-wrapper img` (0,2,1) and the has-caption img rule
+ * (0,3,1) — the trap the banner's comment records. Width-sized and height-free, because a podcast's
+ * artwork is square and a video's thumbnail is 16:9, and both have to sit beside the same title. */
+.downlink-lightbox .media-wrapper.has-caption img.downlink-lightbox-listing-detail-art {
+	flex: 0 0 auto;
+	width: 128px;
+	max-width: 40%;
+	height: auto;
+	max-height: none;
+	padding: 0;
+	border-radius: var(--radius-m);
+	background: rgba(255, 255, 255, 0.08);
+}
+
+.downlink-lightbox-listing-detail-text {
+	display: flex;
+	flex-direction: column;
+	gap: var(--size-2-2);
+	min-width: 0;
+}
+
+.downlink-lightbox-listing-detail-title {
+	font-size: var(--font-ui-medium);
+	font-weight: var(--font-semibold);
+	line-height: var(--line-height-tight);
+}
+
+.downlink-lightbox-listing-details {
+	font-size: var(--font-ui-smaller);
+	opacity: 0.7;
+}
+
+/* pre-wrap keeps the paragraphs the source's flattening preserved. */
+.downlink-lightbox-listing-description {
+	white-space: pre-wrap;
+	opacity: 0.85;
+}
+
+/* Underlined rather than coloured, as in the caption's description and for the same reason. */
+.downlink-lightbox-listing-description a,
+.downlink-lightbox-listing-link {
+	color: inherit;
+	text-decoration: underline;
+	overflow-wrap: anywhere;
+}
+
+.downlink-lightbox-listing-description a:hover,
+.downlink-lightbox-listing-link:hover {
+	opacity: 1;
+	text-decoration-thickness: 2px;
+}
+
+.downlink-lightbox-listing-link {
+	align-self: flex-start;
+	font-size: var(--font-ui-smaller);
+}
+
+/* The "Show N more" row at the foot of a page of rows: styled as a row, not as a button, so the list
+ * reads as continuing rather than ending in a control. */
+.downlink-lightbox-listing-more {
+	display: block;
+	width: 100%;
+	padding: var(--size-4-2) var(--size-4-1);
+	border: none;
+	border-top: 1px solid rgba(255, 255, 255, 0.12);
+	border-radius: 0;
+	box-shadow: none;
+	background: transparent;
+	color: inherit;
+	font-size: var(--font-ui-smaller);
+	text-align: center;
+	opacity: 0.7;
+	cursor: pointer;
+}
+
+.downlink-lightbox-listing-more:hover {
+	background: rgba(255, 255, 255, 0.07);
+	opacity: 1;
+}
+
+/* The pick is a <button> wearing the action's class, so Obsidian's own button rules — height,
+ * padding, shadow, the theme's background — have to be put back to what the anchor beside it has.
+ * Disabled is "Already in your vault": present and legible, plainly not pressable. */
+button.downlink-lightbox-action {
+	height: auto;
+	border: none;
+	box-shadow: none;
+	cursor: pointer;
+}
+
+button.downlink-lightbox-action:disabled {
+	opacity: 0.5;
+	cursor: default;
+}
+
+button.downlink-lightbox-action:disabled:hover {
+	background-color: var(--downlink-lightbox-action);
+}
+
+/* What stands in for the cover on a result its source published no artwork for: the row's shape,
+ * so the buttons and the caption land where they do on every other page. */
+.downlink-lightbox-figure-placeholder {
+	width: min(220px, 100%);
+	aspect-ratio: 1;
+	border-radius: var(--radius-m);
+	background: rgba(255, 255, 255, 0.08);
+}
+
+/* Stacked back into a column, the header could take the whole pane with a long description before
+ * the list got a pixel; the description's cap here is what leaves the list its share. The listing's
+ * two columns stack too, the detail under the rows, each keeping half the height and its own scroll;
+ * the rule between them moves from the left edge to the top. */
+@media (max-width: 700px) {
+	.downlink-lightbox .media-wrapper.has-listing .downlink-lightbox-figure {
+		max-height: 55%;
+	}
+
+	.downlink-lightbox .media-wrapper.has-listing .downlink-lightbox-caption-description {
+		max-height: 15vh;
+	}
+
+	.downlink-lightbox-listing.has-rows {
+		grid-template-columns: minmax(0, 1fr);
+		grid-template-rows: minmax(0, 1fr) minmax(0, 1fr);
+		gap: var(--size-4-3);
+	}
+
+	.downlink-lightbox-listing-detail {
+		padding-inline-start: var(--size-4-2);
+		padding-top: var(--size-4-3);
+		border-left: none;
+		border-top: 1px solid rgba(255, 255, 255, 0.12);
 	}
 }
 
@@ -2716,7 +3018,7 @@ button.downlink-tab {
 	outline: none;
 }
 
-.downlink-feed-result:hover:not(.is-subscribed) {
+.downlink-feed-result:hover {
 	background: var(--interactive-hover);
 }
 
@@ -2725,28 +3027,16 @@ button.downlink-tab {
 	background: var(--interactive-hover);
 }
 
-/* A previewed identifier — what a pasted feed URL turns out to be. There's one of it and direct()
- * has already answered, so it's a confirmation of what the Add button will add rather than a choice:
- * no pointer, no hover shift, and no button role in the markup either (see renderResult). Its
- * artwork is still a live control, which is what the button-only rules below keep working. */
-.downlink-feed-result.is-preview {
-	cursor: default;
-}
-
-.downlink-feed-result.is-preview:hover {
-	background: var(--interactive-normal);
-}
-
-/* A show already in the vault is listed so the search can answer "you have this", but it isn't a
- * choice — muted rather than hidden, and the cursor says so before the click does. */
+/* A show already in the vault is listed so the search can answer "you have this", and it still opens
+ * to its page — where the pick button says the same thing and is disabled. Muted rather than hidden,
+ * so the list says it before the page does. A previewed identifier (`is-preview`, what a pasted feed
+ * URL turns out to be) carries no rule of its own any more: it opens like every other row. */
 .downlink-feed-result.is-subscribed {
 	opacity: 0.6;
-	cursor: default;
 }
 
-/* A button where there is an image to open full size, a plain block where there isn't — see
- * renderResultArtwork. This rule holds the row's shape either way; the button-only ones after it undo
- * what Obsidian's own button styling does to a 48px square. */
+/* The row's image — a plain block, since the row itself is what opens the page (see
+ * renderResultArtwork). Drawn empty where there's no artwork, so it still holds the row's shape. */
 .downlink-feed-result-art {
 	flex: 0 0 auto;
 	width: 48px;
@@ -2754,20 +3044,6 @@ button.downlink-tab {
 	border-radius: var(--radius-s);
 	overflow: hidden;
 	background: var(--background-modifier-border);
-}
-
-button.downlink-feed-result-art {
-	padding: 0;
-	border: none;
-	box-shadow: none;
-	/* The cursor the Preview panel's zoomable artwork carries, and it stays on a subscribed row: that
-	 * row is not a choice, but its cover is still worth a look. */
-	cursor: zoom-in;
-}
-
-button.downlink-feed-result-art:focus-visible {
-	box-shadow: 0 0 0 2px var(--background-modifier-border-focus);
-	outline: none;
 }
 
 /* A channel avatar is round everywhere YouTube draws it, and it's what says at a glance that this

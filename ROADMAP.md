@@ -797,6 +797,21 @@ So this view fetches order rather than reading it. `playlistItems.snippet.positi
 enumeration call `fetchPlaylistVideoIds` already makes, which is the cheapest source either way — and
 unlike a stored position it cannot go stale against a playlist the creator has reordered since.
 
+### Durations on a channel's page in the Add-feed picker
+
+A search result opens to a page that lists the feed's episodes (see CLAUDE.md, feed search). A
+channel's page lists its Atom feed — the ~15 newest videos, with no duration, because the feed
+carries none — and it does so at zero quota, which is the whole reason it's the feed and not the
+Data API: the list loads on a dwell, and a fetch triggered by looking at something for 300ms is a
+cost nobody pressed a button for.
+
+Durations would come from `videos.list` with `contentDetails` for the feed's ids — one call, one
+unit, since the feed never exceeds the 50-id cap — and the uploads playlist could extend the window
+past fifteen at a unit per page. Both are cheap; neither is free, and the YouTube search's own
+`submitPrompt` exists precisely so a spend is stated before it's made. Deferred until the page has
+been used enough to say whether a runtime column is what's missing from it, and if so, behind the
+same kind of visible gesture (a "Load details" row, say) rather than on the dwell.
+
 ### The graph's filter still searches "index"
 
 `src/ui/graph-note-titles.ts` makes a folder note *read* as its channel, show or hub in Graph View,

@@ -12,11 +12,13 @@
 //
 // Nothing here ever reaches a note. It is the same rule the two directory clients follow, and it
 // costs nothing to keep: addFeed fetches the feed itself a moment later and builds every note from
-// that. This is a picture on the way past.
+// that. This is a picture on the way past — the episode list included, which the picker's show page
+// draws and which goes no further than that page.
 
 import { requestUrl } from 'obsidian';
 import { PodcastFeedParseError, parsePodcastFeed } from './podcast-rss-parser';
 import { downlinkUserAgent } from './user-agent';
+import { PodcastEpisode } from '../types';
 import { flattenHtmlToText } from '../utils/html-text';
 import { httpUrl } from '../utils/urls';
 
@@ -37,6 +39,16 @@ export interface FeedPreview {
 	/** `<item>`s in the feed's current window — not a crawl history, so it reads lower than the
 	 *  Podcast Index's count for a windowed feed. That disagreement is correct. */
 	episodeCount: number;
+	/**
+	 * The window's episodes, in feed order, exactly as the parser read them.
+	 *
+	 * What the picker's show page lists under the cover. The parsed items are handed over whole
+	 * rather than projected down, because the one consumer maps them to rows itself and a second
+	 * episode shape would be a second answer to what an episode is. Still a picture on the way past:
+	 * nothing in here reaches a note, and the source memoizes the mapped rows rather than this list so
+	 * the parsed feed — `sourceXml` per item included — is released once the rows exist.
+	 */
+	episodes: PodcastEpisode[];
 	/** The newest episode's pubDate, already normalized by parsePubDate. */
 	latestEpisodeAt?: string;
 	/** itunes:complete — the publisher saying there will be no more episodes. */
@@ -103,6 +115,7 @@ export async function fetchFeedPreview(feedUrl: string): Promise<FeedPreview> {
 		categories: categoryNames(podcast.categories),
 		explicit: podcast.explicit,
 		episodeCount: episodes.length,
+		episodes,
 		latestEpisodeAt: episodes[0]?.pubDate,
 		complete: podcast.complete,
 		locked: podcast.locked,

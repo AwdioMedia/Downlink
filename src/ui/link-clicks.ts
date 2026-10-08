@@ -22,6 +22,7 @@
 // other plugins have added to them.
 
 import { App, Keymap, Menu, Notice, PaneType, Workspace } from 'obsidian';
+import { ProseSegment } from '../utils/html-text';
 import { httpUrl } from '../utils/urls';
 
 /**
@@ -231,4 +232,30 @@ export function renderTextWithLinks(el: HTMLElement, text: string, app: App): vo
 	}
 
 	if (cursor < text.length) el.appendText(text.slice(cursor));
+}
+
+/**
+ * Writes flattened HTML prose into an element: the text as text, each segment that was an anchor
+ * as an anchor, and the bare URLs in the rest linked the way renderTextWithLinks links them.
+ *
+ * The listing's show notes come through htmlToProse rather than as HTML, so nothing a publisher
+ * wrote is rendered as markup — but their anchors are the one part of the markup that carried
+ * something the words don't, and this is where the destination gets put back. The same gate and
+ * the same anchor shape as every other external link Downlink draws; a segment whose href fails the
+ * gate is drawn as its words, so the notes still read as written.
+ */
+export function renderProse(el: HTMLElement, segments: ProseSegment[], app: App): void {
+	for (const segment of segments) {
+		const url = segment.href === undefined ? undefined : httpUrl(segment.href);
+		if (!url) {
+			renderTextWithLinks(el, segment.text, app);
+			continue;
+		}
+		const linkEl = el.createEl('a', {
+			text: segment.text,
+			href: url,
+			attr: { target: '_blank', rel: 'noopener noreferrer', title: url },
+		});
+		onExternalLinkContextMenu(linkEl, app, url);
+	}
 }

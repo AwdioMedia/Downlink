@@ -8,17 +8,28 @@
 // They're factories rather than constants because both need the plugin — the YouTube one to resolve
 // the API key at the moment of the search, and both to be handed to a render that takes them per
 // call rather than storing them.
+//
+// Each source also says what a row's *page* lists under its cover — a show's episodes, read out of
+// the feed; a channel's recent videos, read out of its Atom feed — as a LightboxListing on the
+// caption. The viewer fetches it on dwell, and the memo is here rather than there because the
+// caption outlives any one viewer: it's built once per search result and sits in the picker's state,
+// so arrowing back to a pane or reopening the page from the same results costs nothing.
 
 import DownlinkPlugin from '../main';
 import { ApplePodcastResult, searchApplePodcasts } from '../feeds/apple-podcasts';
 import { PodcastIndexResult, podcastIndexPageUrl, searchPodcastIndex } from '../feeds/podcast-index';
 import { FeedPreview, fetchFeedPreview } from '../feeds/feed-preview';
+import { fetchFeedXml } from '../feeds/fetch-feed';
 import { YouTubeChannelResult, requireYouTubeApiKey, searchYouTubeChannels } from '../feeds/youtube-api';
+import { YouTubeFeedParseError, parseYouTubeFeed } from '../feeds/youtube-feed-parser';
 import { namesYouTubeChannel, youtubeChannelUrl, youtubeFeedUrl } from '../feeds/resolve-youtube-feed-url';
 import { FeedSearchResult, FeedSearchSource } from './feed-search';
 import { LightboxCaption } from './image-lightbox';
+import { LightboxListing, ListingItem } from './lightbox-listing';
 import { formatCountry, formatDate } from './format';
-import { DownlinkFeedType } from '../types';
+import { DownlinkFeedType, PodcastEpisode, YouTubeVideo } from '../types';
+import { formatRuntime } from '../utils/duration';
+import { htmlToProse } from '../utils/html-text';
 import { httpUrl } from '../utils/urls';
 
 /**
@@ -135,6 +146,7 @@ export function rssFeedSource(): FeedSearchSource {
 		directNotice: 'Feed URL — Downlink will add this feed directly.',
 		emptyError: 'paste a podcast feed URL.',
 		unselectedError: 'paste a podcast feed URL.',
+		pickLabel: 'Select this show',
 		preview: feedPreviewRow,
 	};
 }
@@ -177,9 +189,14 @@ async function feedPreviewRow(term: string): Promise<FeedSearchResult> {
  * The episode count is the feed's current window rather than a crawl history, so it reads lower
  * than the Podcast Index's number for the same show. That disagreement is correct: this one counts
  * what the publisher is actually serving right now.
+ *
+ * The listing is the preview's own episodes, already parsed: the feed came down to draw this row,
+ * so the page lists it without a second fetch. The rows are mapped once, here, for the reason
+ * memoListing gives — the caption lives as long as the result does.
  */
 function feedCaption(preview: FeedPreview): LightboxCaption {
 	const latest = formatDate(preview.latestEpisodeAt);
+	const items = episodeItems(preview.episodes, preview.artworkUrl);
 	return {
 		layout: 'beside',
 		title: preview.title,
@@ -195,7 +212,145 @@ function feedCaption(preview: FeedPreview): LightboxCaption {
 		],
 		description: preview.description,
 		...(preview.link ? { link: { url: preview.link, label: 'Visit website' } } : {}),
+		listing: { heading: episodesHeading, load: () => Promise.resolve(items) },
 	};
+}
+
+/**
+ * A show's episodes, fetched from its feed the first time its page is looked at.
+ *
+ * A directory row carries only the feed URL, so the feed has to come down to list anything — the
+ * same download fetchFeedPreview makes for a pasted URL, and the same wording when it fails. Mapped
+ * to rows and memoized as rows: the parsed feed carries every item's source XML and is several
+ * megabytes for a long-running show, and once the rows exist nothing needs it.
+ */
+function podcastListing(feedUrl: string): LightboxListing {
+	return {
+		heading: episodesHeading,
+		load: memoListing(async () => {
+			const preview = await fetchFeedPreview(feedUrl);
+			return episodeItems(preview.episodes, preview.artworkUrl);
+		}),
+	};
+}
+
+/**
+ * A channel's recent videos, from its Atom feed — the same `videos.xml` the row's feedUrl names and
+ * that ingestion reads, which costs no API quota at all and needs no key.
+ *
+ * That is the whole reason it's the feed and not the Data API: a page opens on a dwell, and a
+ * fetch that spent quota on a dwell would be a cost nobody pressed a button for (see
+ * youtube-search-cost in the rules). The trade is the feed's own limits — its ~15 newest videos,
+ * no durations — and the row says "most recent" so the count reads as a window rather than a
+ * catalogue. fetchFeedXml retries the 5xx the feed server has been seen returning for live channels.
+ */
+function channelListing(feedUrl: string): LightboxListing {
+	return {
+		heading: (count) => `${count} most recent video${count === 1 ? '' : 's'}`,
+		load: memoListing(async () => {
+			const xml = await fetchFeedXml(feedUrl);
+			try {
+				return videoItems(parseYouTubeFeed(xml).videos);
+			} catch (error) {
+				// The parser's diagnostics name XML elements; what the reader needs to know is that the
+				// feed couldn't be read, in the words the podcast preview uses for the same case.
+				if (error instanceof YouTubeFeedParseError) throw new Error("Couldn't read this channel's feed.");
+				throw error;
+			}
+		}),
+	};
+}
+
+function episodesHeading(count: number): string {
+	return count === 0 ? 'No episodes in this feed' : `${count} episode${count === 1 ? '' : 's'}`;
+}
+
+/**
+ * Runs `load` once and hands every later call the same promise — unless it rejected, in which case
+ * the next call asks again. A host having a bad day shouldn't leave a page broken for as long as the
+ * results are on screen, and the viewer's own "requested" flag is cleared on the same failure so the
+ * two agree.
+ */
+function memoListing(load: () => Promise<ListingItem[]>): () => Promise<ListingItem[]> {
+	let cached: Promise<ListingItem[]> | undefined;
+	return () => {
+		cached ??= load().catch((error: unknown) => {
+			cached = undefined;
+			throw error;
+		});
+		return cached;
+	};
+}
+
+/**
+ * Feed items as rows, in feed order.
+ *
+ * The leader is what a podcast app prints in front of a title: the episode number where there is
+ * one, with its season in front where the feed publishes one — "S2 E1" — and the type where the
+ * type is what matters, since a bonus or a trailer is rarely numbered and when it is, "BONUS" says
+ * more than "E0". The season is in the leader and not only in the details because a serial feed
+ * restarts its numbering: read down a list, "E100" followed by "E1" is a mistake until the season
+ * says it isn't. Both go in the detail column's facts too, where there's room for the words.
+ *
+ * The artwork is the episode's own where it published one, and the show's cover otherwise — what a
+ * podcast app draws on an episode page in that case, and better than a blank where the detail column
+ * expects a picture. The show's cover is the only artwork most feeds have, so most rows take it.
+ *
+ * The description is a thunk, not a string: a feed's show notes are HTML, flattening is a DOM parse
+ * each, and a decade-old daily show has thousands of them. Done on selection, for the row that's
+ * actually looked at.
+ */
+function episodeItems(items: PodcastEpisode[], showArtworkUrl: string | undefined): ListingItem[] {
+	return items.map((episode) => {
+		const type = episode.episodeType;
+		const typeLabel = type === 'bonus' ? 'Bonus' : type === 'trailer' ? 'Trailer' : undefined;
+		const season = episode.seasonNumber === undefined ? '' : `S${episode.seasonNumber} `;
+		const leader = typeLabel
+			? typeLabel.toUpperCase()
+			: episode.episodeNumber === undefined
+				? undefined
+				: `${season}E${episode.episodeNumber}`;
+		const link = httpUrl(episode.link);
+		const description = episode.description;
+		return {
+			leader,
+			title: episode.title,
+			facts: [formatDate(episode.pubDate), formatRuntime(episode.durationSeconds)].filter(
+				(fact): fact is string => fact !== undefined,
+			),
+			explicit: episode.explicit,
+			details: [
+				...(episode.seasonNumber === undefined ? [] : [`Season ${episode.seasonNumber}`]),
+				...(episode.episodeNumber === undefined ? [] : [`Episode ${episode.episodeNumber}`]),
+				...(typeLabel ? [typeLabel] : []),
+			],
+			imageUrl: httpUrl(episode.imageUrl) ?? showArtworkUrl,
+			description: description ? () => htmlToProse(description) : undefined,
+			...(link ? { link: { url: link, label: 'Episode page' } } : {}),
+		};
+	});
+}
+
+/**
+ * Atom entries as rows. A Short is marked where the feed's URL shape says so, which is the one
+ * place that's knowable without the API; there is no duration to show, because the feed carries
+ * none. The thumbnail is the feed's own, so every video has one. The description is plain text
+ * already, so the thunk is just the field.
+ */
+function videoItems(videos: YouTubeVideo[]): ListingItem[] {
+	return videos.map((video) => {
+		const link = httpUrl(video.videoUrl);
+		const text = video.description;
+		return {
+			leader: video.isShort ? 'SHORT' : undefined,
+			title: video.title,
+			facts: [formatDate(video.publishedAt)].filter((fact): fact is string => fact !== undefined),
+			details: [],
+			imageUrl: httpUrl(video.thumbnailUrl),
+			description: text ? () => [{ text }] : undefined,
+			...(link ? { link: { url: link, label: 'Watch on YouTube' } } : {}),
+		};
+	});
 }
 
 /**
@@ -229,6 +384,7 @@ export function applePodcastsSource(): FeedSearchSource {
 		directNotice: 'Feed URL — Downlink will add this feed directly.',
 		emptyError: 'search for a podcast, or paste its feed URL.',
 		unselectedError: 'select a podcast from the search results.',
+		pickLabel: 'Select this show',
 		// The same row the RSS tab draws. A URL pasted here is answered by the feed rather than by
 		// Apple, which is the only source that can answer it — and it's what makes a paste behave
 		// identically whichever tab the user happens to be on.
@@ -278,6 +434,7 @@ export function youtubeChannelsSource(plugin: DownlinkPlugin): FeedSearchSource 
 		directNotice: 'Channel ID or URL — Downlink will add this channel directly, without searching.',
 		emptyError: 'search for a channel, or paste its channel ID or URL.',
 		unselectedError: 'select a channel from the search results.',
+		pickLabel: 'Select this channel',
 		search: async (term) => {
 			const apiKey = requireYouTubeApiKey(plugin.app, plugin.settings.youtubeApiKeySecretId);
 			return (await searchYouTubeChannels(apiKey, term)).map((result) => ({
@@ -337,6 +494,7 @@ export function podcastIndexSource(): FeedSearchSource {
 		directNotice: 'Feed URL — Downlink will add this feed directly.',
 		emptyError: 'search for a podcast, or paste its feed URL.',
 		unselectedError: 'select a podcast from the search results.',
+		pickLabel: 'Select this show',
 		preview: feedPreviewRow,
 		notice: () =>
 			fellBack
@@ -421,6 +579,7 @@ function indexCaption(result: PodcastIndexResult): LightboxCaption {
 		...(result.podcastIndexId === undefined
 			? {}
 			: { link: { url: podcastIndexPageUrl(result.podcastIndexId), label: 'View on Podcast Index' } }),
+		listing: podcastListing(result.feedUrl),
 	};
 }
 
@@ -433,7 +592,10 @@ function indexCaption(result: PodcastIndexResult): LightboxCaption {
  * apart at any size.
  *
  * There is no description, because Apple publishes none for a show: that field exists only on its
- * podcastEpisode entity, and the picker deliberately doesn't fetch a feed to go and find one.
+ * podcastEpisode entity, and the caption is drawn from the search payload alone. The feed is
+ * fetched only once the page is dwelt on, for the episode list — and the show's own description
+ * could ride along on that fetch, but it would then arrive a beat after the caption it belongs in,
+ * which reads as the page changing its mind. The Podcast Index tab has it from the search.
  *
  * `beside` even so, and the emptier column it leaves is the price. Apple and the Podcast Index answer
  * the same question about the same kind of thing, and a show that changed shape on screen depending
@@ -451,6 +613,7 @@ function showCaption(result: ApplePodcastResult): LightboxCaption {
 			[...(latest ? [`Latest episode ${latest}`] : []), ...(result.contentRating ? [result.contentRating] : [])],
 		],
 		...(result.applePageUrl ? { link: { url: result.applePageUrl, label: 'View on Apple Podcasts' } } : {}),
+		listing: podcastListing(result.feedUrl),
 	};
 }
 
@@ -481,6 +644,7 @@ function channelCaption(result: YouTubeChannelResult): LightboxCaption {
 		],
 		description: result.description,
 		link: { url: youtubeChannelUrl(result.channelId, result.handle), label: 'View on YouTube' },
+		listing: channelListing(youtubeFeedUrl(result.channelId)),
 	};
 }
 

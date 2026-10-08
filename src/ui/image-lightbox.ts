@@ -23,6 +23,13 @@
 // already fit the screen, so there is little to zoom into; navigation is the part that earns its
 // keep, because Preview stacks several artwork levels at once and only ever showed one of them.
 //
+// It also drops two of core's ways out. Core closes on a click anywhere that isn't the image, and on
+// Space released — a peek. Both were kept at first and both went once a pane became a page: a page
+// is somewhere the user clicks to select a row, scrolls a column and drags over a paragraph, and a
+// viewer that vanished under a click that landed a few pixels wide of a row read as a misfire every
+// time. So the viewer closes on exactly two things, the close button and Escape, and a click
+// anywhere else is a click on whatever it landed on.
+//
 // Replacing a `Modal` subclass is what shrank this file's CSS to almost nothing. Core's `.modal`
 // rule fixes the dialog at 560px with `overflow: auto`, so the old version had to measure the
 // viewport in JS on every resize and set explicit pixel dimensions to stop the dialog growing its
@@ -31,11 +38,27 @@
 
 import { App, Scope, setIcon } from 'obsidian';
 import { onExternalLinkContextMenu, renderTextWithLinks } from './link-clicks';
+import { LightboxListing, ListingHandle, renderListing } from './lightbox-listing';
 import { httpUrl } from '../utils/urls';
+
+/**
+ * How long a pane is looked at before its listing is fetched.
+ *
+ * Arrow keys walk the results, and a listing is a whole feed download — so a pane passed through on
+ * the way to the one the user wants must not cost a request. Long enough that a held arrow key never
+ * lands on it; short enough that stopping on a show reads as the list simply arriving.
+ */
+const LISTING_DWELL_MS = 300;
 
 /** One image in the viewer, in the order it reads on screen. */
 export interface LightboxImage {
-	url: string;
+	/**
+	 * Absent for a captioned pane whose source published no artwork: the pane is still drawn — the
+	 * caption, its buttons and its listing are what a show page is made of, and a result with no
+	 * cover still has to open to its own page rather than to its neighbour's. A placeholder block
+	 * keeps the row's shape. An uncaptioned pane always has one; there'd be nothing to show without.
+	 */
+	url?: string;
 	/** The artwork level's own name ("Cover", "Chapter", "Avatar", "Banner"), shown in the titlebar. */
 	label: string;
 	/** Alt text. The label alone says which level this is, not what it depicts. */
@@ -100,6 +123,20 @@ export interface LightboxCaption {
 	 * an empty column — but nothing passes it today.
 	 */
 	layout?: 'stacked' | 'beside';
+	/**
+	 * A button under the image, above `link`: the one thing on a show page that acts on the picker
+	 * rather than leaving for a website. "Select this show" — and, where the show is already in the
+	 * vault, the same slot says so and is disabled. Without `onPick` the button is drawn disabled with
+	 * its label, which is how the caller says "not a choice" without the pane having to know why.
+	 * Clicking it runs `onPick` and closes the viewer, since what it picked is on the screen beneath.
+	 */
+	pick?: { label: string; onPick?: () => void };
+	/**
+	 * A list under the figure — a show's episodes, a channel's videos — fetched once the pane has
+	 * been looked at for a moment (LISTING_DWELL_MS), with the selected row drawn in full beside it.
+	 * What turns a captioned pane into a show page. See lightbox-listing.ts.
+	 */
+	listing?: LightboxListing;
 }
 
 export class ImageLightbox {
@@ -110,8 +147,11 @@ export class ImageLightbox {
 	/** One prebuilt `.media-wrapper` per image, as core does — navigating swaps which is attached,
 	 *  so an image already fetched stays decoded rather than being rebuilt from its URL each time. */
 	private readonly wrapperEls: HTMLElement[] = [];
+	/** Parallel to wrapperEls: the listing handle of each pane that has one. */
+	private readonly listings: (ListingHandle | undefined)[] = [];
+	/** The dwell timer of the active pane's listing, if one is pending. */
+	private listingTimer: number | undefined;
 	private restoreFocusEl: HTMLElement | null = null;
-	private isSpaceHeld = false;
 	private index: number;
 	/**
 	 * Claimed while the viewer is open, so Escape reaches it first.
@@ -160,11 +200,13 @@ export class ImageLightbox {
 		for (const image of images) {
 			const wrapperEl = this.doc.createElement('div');
 			wrapperEl.addClass('media-wrapper');
-			// The banner and the caption are built into the wrapper rather than beside it, because the
-			// wrappers are already one per image and showActive() swaps one in whole — so a pane with
-			// three parts navigates exactly as a pane with one does, with no change to navigation at
-			// all. The class is what confines the column layout to the panes that have a caption.
+			// The banner, the caption and the listing are built into the wrapper rather than beside
+			// it, because the wrappers are already one per image and showActive() swaps one in whole —
+			// so a pane with four parts navigates exactly as a pane with one does, with no change to
+			// navigation at all. The classes are what confine the column layout to the panes that have
+			// a caption, and the top-anchored page layout to the ones that have a list under it.
 			wrapperEl.toggleClass('has-caption', image.caption !== undefined);
+			wrapperEl.toggleClass('has-listing', image.caption?.listing !== undefined);
 
 			if (image.bannerUrl) {
 				wrapperEl.createEl('img', {
@@ -191,15 +233,24 @@ export class ImageLightbox {
 			if (beside) figureEl.toggleClass('has-banner', image.bannerUrl !== undefined);
 			const subjectEl = beside ? figureEl.createDiv('downlink-lightbox-figure-media') : figureEl;
 
-			subjectEl.createEl('img', {
-				attr: { src: image.url, alt: image.alt, draggable: 'false', decoding: 'async' },
-			});
+			if (image.url) {
+				subjectEl.createEl('img', {
+					attr: { src: image.url, alt: image.alt, draggable: 'false', decoding: 'async' },
+				});
+			} else {
+				subjectEl.createDiv({ cls: 'downlink-lightbox-figure-placeholder', attr: { 'aria-hidden': 'true' } });
+			}
 
 			// Under the avatar in a row, last in the caption when stacked — where the caption already
 			// sits under the cover, so it lands in the same place relative to the image either way.
+			// The pick comes first: it's what the page is for, and the link out is the way past it.
+			if (beside && image.caption?.pick) this.renderPick(subjectEl, image.caption.pick);
 			if (beside && image.caption?.link) this.renderAction(subjectEl, image.caption.link);
 			if (image.caption) this.renderCaption(figureEl, image.caption);
 			this.wrapperEls.push(wrapperEl);
+			this.listings.push(
+				image.caption?.listing ? renderListing(wrapperEl, image.caption.listing, this.app) : undefined,
+			);
 		}
 
 		// Truthy rather than false: false means preventDefault *and* stopPropagation, which would take
@@ -209,15 +260,9 @@ export class ImageLightbox {
 			return true;
 		});
 
+		// No click-to-close on the backdrop, and no Space peek: the close button and Escape are the
+		// only ways out. See the file header.
 		this.containerEl.addEventListener('keydown', (evt) => this.onKeyDown(evt));
-		this.containerEl.addEventListener('keyup', (evt) => this.onKeyUp(evt));
-
-		// Clicking the backdrop closes; clicking the image itself does not. That's core's rule, and
-		// it inverts what this viewer used to do — once arrow keys move between images, the image is
-		// somewhere the user may click repeatedly, and having it vanish under them reads as a misfire.
-		this.mediaEl.addEventListener('click', (evt) => {
-			if (!(evt.target instanceof HTMLImageElement)) this.close();
-		});
 
 		this.showActive();
 	}
@@ -235,25 +280,29 @@ export class ImageLightbox {
 		// which needs no focus; the container keeps its own handler for it too, for a pop-out window
 		// whose keymap never sees the key.
 		this.containerEl.focus({ preventScroll: true });
+		// The constructor's showActive ran before the viewer was on screen, where a dwell timer would
+		// have been fetching for a pane nobody was looking at yet.
+		this.armListing();
 	}
 
 	close(): void {
 		if (!this.containerEl.isConnected) return;
+		window.clearTimeout(this.listingTimer);
+		this.listingTimer = undefined;
 		this.app.keymap.popScope(this.scope);
 		this.containerEl.detach();
 		this.restoreFocusEl?.focus({ preventScroll: true });
 	}
 
+	/**
+	 * Escape and the arrows are read wherever focus is inside the viewer — nothing in a pane means
+	 * anything else by them. A row's Enter and Space are the row's own and stopped there.
+	 */
 	private onKeyDown(evt: KeyboardEvent): void {
 		switch (evt.key) {
 			case 'Escape':
 				evt.preventDefault();
 				this.close();
-				break;
-			case ' ':
-				// Space closes on release rather than press, matching core, where holding it is a peek.
-				evt.preventDefault();
-				if (!evt.repeat) this.isSpaceHeld = true;
 				break;
 			case 'ArrowRight':
 				evt.preventDefault();
@@ -266,23 +315,49 @@ export class ImageLightbox {
 		}
 	}
 
-	private onKeyUp(evt: KeyboardEvent): void {
-		if (evt.key !== ' ' || !this.isSpaceHeld) return;
-		this.isSpaceHeld = false;
-		this.close();
+	/**
+	 * The "Select this show" button: the page's one action on the picker beneath it.
+	 *
+	 * A real <button>, since it's a control and not a link — and drawn with the action's own class so
+	 * the two read as one pair of buttons under the cover. Disabled is a state the caller chooses by
+	 * leaving `onPick` off, which is how "Already in your vault" takes the same slot without the pane
+	 * knowing what a vault is. The viewer closes on a pick: what was picked is the row beneath, and
+	 * staying open would hide the Add button that just went live.
+	 */
+	private renderPick(parentEl: HTMLElement, pick: { label: string; onPick?: () => void }): void {
+		const buttonEl = parentEl.createEl('button', {
+			cls: 'downlink-lightbox-action is-pick',
+			text: pick.label,
+			attr: { type: 'button' },
+		});
+		const { onPick } = pick;
+		if (!onPick) {
+			buttonEl.disabled = true;
+			return;
+		}
+		buttonEl.addEventListener('click', () => {
+			onPick();
+			this.close();
+		});
 	}
 
 	/**
-	 * The block under the image: what it is of, and what the source knows about it.
-	 *
-	 * Its clicks are stopped before they reach the media area, whose own listener closes the viewer on
-	 * anything that isn't the image — without this, reading the caption would dismiss it, and the link
-	 * inside it could never be clicked at all.
+	 * Starts the active pane's listing fetching, after the dwell. Cleared and re-armed on every move,
+	 * so a pane the arrows pass through never gets as far as a request; the listing itself remembers
+	 * whether it has already loaded, so a pane returned to arms a timer that then does nothing.
 	 */
+	private armListing(): void {
+		window.clearTimeout(this.listingTimer);
+		this.listingTimer = undefined;
+		const listing = this.listings[this.index];
+		if (!listing || !this.containerEl.isConnected) return;
+		this.listingTimer = window.setTimeout(() => listing.ensure(), LISTING_DWELL_MS);
+	}
+
+	/** The block under the image: what it is of, and what the source knows about it. */
 	private renderCaption(parentEl: HTMLElement, caption: LightboxCaption): void {
 		const captionEl = parentEl.createDiv('downlink-lightbox-caption');
 		captionEl.toggleClass('is-beside', caption.layout === 'beside');
-		captionEl.addEventListener('click', (evt) => evt.stopPropagation());
 
 		captionEl.createDiv({ cls: 'downlink-lightbox-caption-title', text: caption.title });
 		if (caption.subtitle) {
@@ -343,6 +418,15 @@ export class ImageLightbox {
 	private showActive(): void {
 		const wrapperEl = this.wrapperEls[this.index];
 		if (wrapperEl) this.mediaEl.setChildrenInPlace([wrapperEl]);
+
+		// The swap detaches the previous pane, and with it whatever inside it had focus — a listing
+		// row the user had tabbed to. Focus falls to the body, where the container's key handler sees
+		// nothing more, and the arrow that just worked is the last one that does. Back onto the
+		// viewer, then, unless focus is already somewhere inside it.
+		if (!this.containerEl.contains(this.doc.activeElement)) {
+			this.containerEl.focus({ preventScroll: true });
+		}
+		this.armListing();
 
 		// Core titles an image with its filename, which a user recognizes; Downlink's URLs are opaque
 		// CDN paths, so the artwork level's label is the readable equivalent. The counter is the one

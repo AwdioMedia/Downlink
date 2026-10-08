@@ -12,8 +12,12 @@
 //
 // It is shared across *sources* as well as surfaces: a FeedSearchSource says where results come from
 // and how the field behaves, and everything else here — the debounce, the stale-response guard, the
-// repaint indirection, the "already in your vault" row — is written once. Apple Podcasts and YouTube
-// are the two today; the Podcast Index on ROADMAP.md is a third descriptor and nothing else.
+// repaint indirection, the "already in your vault" row, the page a row opens to — is written once.
+// Apple Podcasts, the Podcast Index, YouTube and a plain feed URL are the four descriptors.
+//
+// A row opens to a page rather than selecting on click: the cover full size, what the source knows,
+// the feed's own episodes, and the button that picks it. The row is where a show is found; the page
+// is where it's judged and chosen. See renderResult.
 //
 // State belongs to the caller, not to this module, exactly as the network picker's does: the
 // dashboard re-renders its whole view whenever plugin data changes — including from a background
@@ -166,6 +170,12 @@ export interface FeedSearchSource {
 	 * without every other source's signature changing to carry a field it never sets.
 	 */
 	notice?(): string | undefined;
+	/**
+	 * The label on a row's page for the button that picks it: "Select this show", "Select this
+	 * channel". The page is where a row is chosen — see renderResult — and the word for what's being
+	 * chosen is the source's, like `itemPlural`.
+	 */
+	pickLabel: string;
 }
 
 export interface FeedSearchState {
@@ -390,35 +400,56 @@ export function renderFeedSearch(
 	};
 
 	/**
-	 * The rows, and the fullscreen viewer behind them.
+	 * The rows, and the pages behind them.
 	 *
-	 * The viewer is built once for the whole list rather than per row: clicking one row's artwork
-	 * opens every result's, so its arrow keys walk the results the way the eye does. Each image is a
+	 * The viewer is built once for the whole list rather than per row: opening one row's page opens
+	 * every result's, so its arrow keys walk the results the way the eye does. Each pane is a
 	 * different show, which is why the titlebar carries the title rather than the level's name — the
-	 * opposite of the Preview panel, where every level is one thing at a different scale.
+	 * opposite of the Preview panel, where every level is one thing at a different scale. One pane
+	 * per result, at the row's own index, artwork or no: a result Apple has no cover for still has
+	 * to open to its own page rather than to its neighbour's.
+	 *
+	 * The pick button is attached here rather than by the source, because it's the one part of a
+	 * page that's about the picker rather than about the show: it needs the state to write and the
+	 * registry to ask. It repaints through `state.paint`, never the painter this render captured — a
+	 * background refresh can rebuild the control while the page is open, and the pick has to land on
+	 * whatever is on screen when it's pressed.
 	 *
 	 * `selectable` is false for a previewed row: there's one of it, and `direct` has already
-	 * answered, so it's a confirmation of what the Add button will add rather than a choice.
+	 * answered, so its page is a confirmation of what the Add button will add rather than a choice —
+	 * and gets no pick button, there being nothing to pick.
 	 */
 	const renderRows = (results: FeedSearchResult[], selectable: boolean) => {
-		const images: LightboxImage[] = [];
-		const imageIndexes = new Map<string, number>();
-		for (const result of results) {
+		const images: LightboxImage[] = results.map((result) => {
 			const artwork = result.artwork;
-			if (!artwork) continue;
-			imageIndexes.set(result.feedUrl, images.length);
-			images.push({
-				url: artwork.largeUrl ?? artwork.url,
+			const subscribed = plugin.feedRegistry.getByFeedUrl(result.feedUrl) !== undefined;
+			const pick = !selectable
+				? undefined
+				: subscribed
+					? { label: 'Already in your vault' }
+					: {
+							label: source.pickLabel,
+							onPick: () => {
+								state.selectedFeedUrl = result.feedUrl;
+								state.paint?.();
+							},
+						};
+			const caption: LightboxCaption = {
+				...(result.caption ?? { title: result.title, subtitle: result.subtitle, details: [], layout: 'beside' }),
+				...(pick ? { pick } : {}),
+			};
+			return {
+				url: artwork ? (artwork.largeUrl ?? artwork.url) : undefined,
 				label: result.title,
-				alt: `${artwork.label}: ${result.title}`,
-				bannerUrl: artwork.bannerUrl,
-				caption: result.caption,
-			});
-		}
+				alt: `${artwork?.label ?? 'Artwork'}: ${result.title}`,
+				bannerUrl: artwork?.bannerUrl,
+				caption,
+			};
+		});
 
-		for (const result of results) {
-			renderResult(plugin, listEl, state, result, images, imageIndexes.get(result.feedUrl) ?? 0, paint, selectable);
-		}
+		results.forEach((result, index) => {
+			renderResult(plugin, listEl, state, result, images, index, selectable);
+		});
 	};
 
 	/** A second line under the status, for a status that already has a first one. */
@@ -489,7 +520,7 @@ export function renderFeedSearch(
 		}
 
 		const count = state.results.length;
-		statusEl.setText(`${count} result${count === 1 ? '' : 's'} — select one to add.`);
+		statusEl.setText(`${count} result${count === 1 ? '' : 's'} — open one for details and to select it.`);
 		appendNotice();
 
 		renderRows(state.results, true);
@@ -647,22 +678,28 @@ async function runSearch(state: FeedSearchState, source: FeedSearchSource): Prom
 /**
  * One result row: artwork, title, publisher or handle, and a line of what the source knows about it.
  *
- * A feed already in the vault is shown but not selectable — addFeed would refuse it anyway, and a
- * row that looks addable until it's clicked is worse than one that says why it isn't. It's still
- * listed rather than filtered out, because "you already have this" is the actual answer to someone
- * searching for a show they subscribed to months ago.
+ * Clicking it opens the row's page — the cover at full size, everything the source knows, the
+ * feed's own episodes under that, and the button that picks it. It used to select on click, with
+ * the artwork as a separate control that opened the viewer, and the trade that made was wrong way
+ * round: a 48px row was never enough to judge a show by (which is what the caption was added to
+ * fix), so the click that committed was the one made with the least to go on. Now the page is
+ * where a show is judged and chosen in one place, and the row's own state — `is-selected`,
+ * `aria-pressed` — reflects what was picked there.
  *
- * A div with a button role rather than a real <button>, which is what it used to be: the artwork is
- * a control of its own now, and nesting one interactive element inside another is neither valid nor
- * reliably clickable — the same call renderChapter makes in the Preview panel, and the same keyboard
- * handling to pay for it. A `disabled` button was also the wrong way to say "already in your vault":
- * it swallows pointer events across its whole subtree, so the artwork would be dead on exactly the
- * rows where a user is most likely to be checking they have the right show.
+ * A feed already in the vault opens like any other; its page says "Already in your vault" where
+ * the pick button would be. It's still listed rather than filtered out, because "you already have
+ * this" is the actual answer to someone searching for a show they subscribed to months ago, and
+ * their next question — is it the right one? — is what the page answers.
  *
- * A row that isn't `selectable` claims no button role at all — it's a previewed identifier, where
- * `direct` has already answered and there is nothing to choose between. It keeps the subscribed
- * test, which is exactly what a paste should be told, and it keeps its artwork live: someone
- * checking a URL is a show they already follow is the case both of those serve.
+ * A div with a button role rather than a real <button>, the call renderChapter makes in the Preview
+ * panel, and the same keyboard handling to pay for it. The row holds an <img> and a run of text,
+ * nothing interactive, so a <button> would be valid again — it stays a div because nothing about
+ * the row's styling or focus handling has a reason to change, and a `disabled` button would still
+ * be the wrong way to say "already in your vault" (see above: that row opens).
+ *
+ * A row that isn't `selectable` — a previewed identifier, where `direct` has already answered —
+ * opens its page too, with no pick button on it: there's one of it and nothing to choose between,
+ * but what's at the end of a pasted URL is exactly what someone pasting one wants to look at.
  */
 function renderResult(
 	plugin: DownlinkPlugin,
@@ -670,8 +707,7 @@ function renderResult(
 	state: FeedSearchState,
 	result: FeedSearchResult,
 	images: LightboxImage[],
-	imageIndex: number,
-	paint: () => void,
+	index: number,
 	selectable = true,
 ): void {
 	const subscribed = plugin.feedRegistry.getByFeedUrl(result.feedUrl) !== undefined;
@@ -679,20 +715,17 @@ function renderResult(
 
 	const row = listEl.createDiv({
 		cls: 'downlink-feed-result',
-		attr: selectable
-			? {
-					role: 'button',
-					tabindex: '0',
-					'aria-pressed': String(selected),
-					...(subscribed ? { 'aria-disabled': 'true' } : {}),
-				}
-			: {},
+		attr: {
+			role: 'button',
+			tabindex: '0',
+			...(selectable ? { 'aria-pressed': String(selected) } : {}),
+		},
 	});
 	row.toggleClass('is-selected', selected);
 	row.toggleClass('is-subscribed', subscribed);
 	row.toggleClass('is-preview', !selectable);
 
-	renderResultArtwork(plugin, row, result, images, imageIndex);
+	renderResultArtwork(row, result);
 
 	const info = row.createDiv({ cls: 'downlink-feed-result-info' });
 	info.createDiv({ cls: 'downlink-feed-result-title', text: result.title });
@@ -702,63 +735,30 @@ function renderResult(
 	if (subscribed) details.push('Already in your vault');
 	if (details.length > 0) info.createDiv({ cls: 'downlink-feed-result-meta', text: details.join(' · ') });
 
-	if (!selectable) return;
-
-	const select = (): void => {
-		if (subscribed) return;
-		state.selectedFeedUrl = selected ? '' : result.feedUrl;
-		paint();
-	};
-	row.addEventListener('click', select);
-	// The keyboard half of the button role it claims. The target check keeps the artwork's own Enter
-	// and Space from selecting the row as well as opening the viewer, and Space has to be prevented —
-	// left alone it scrolls the results list out from under the row that was just activated.
+	// The row is the viewer's source element for its document alone, so a popped-out dashboard opens
+	// the page in the window the row is in rather than always in the main one.
+	const open = (): void => new ImageLightbox(plugin.app, images, index, row).open();
+	row.addEventListener('click', open);
+	// The keyboard half of the button role it claims. Space has to be prevented — left alone it
+	// scrolls the results list out from under the row that was just activated.
 	row.addEventListener('keydown', (evt) => {
 		if (evt.target !== row || (evt.key !== 'Enter' && evt.key !== ' ')) return;
 		evt.preventDefault();
-		select();
+		open();
 	});
 }
 
 /**
- * The row's image, and the control that opens it full size.
- *
- * A real <button> inside the row's button role, so the keyboard reaches it and Enter/Space work
- * without being hand-rolled again. Its click is stopped from reaching the row, which would otherwise
- * select the feed as well: one gesture doing two unrelated things, one of them silently.
- *
- * It stays live on a subscribed row. "You already have this" is an answer about adding the feed, not
- * about looking at its cover — and a user searching for a show they subscribed to months ago is
- * exactly someone checking they have the right one.
+ * The row's image. A plain block, not a control: the row itself opens the page now, and a button
+ * inside it doing the identical thing would be a second tab stop per row for nothing.
  *
  * A result with no artwork still gets the empty block: it holds the row's shape, so a listing Apple
  * has no image for doesn't sit a step to the left of every row around it.
  */
-function renderResultArtwork(
-	plugin: DownlinkPlugin,
-	row: HTMLElement,
-	result: FeedSearchResult,
-	images: LightboxImage[],
-	imageIndex: number,
-): void {
+function renderResultArtwork(row: HTMLElement, result: FeedSearchResult): void {
+	const artEl = row.createDiv({ cls: 'downlink-feed-result-art' });
 	const artwork = result.artwork;
-	if (!artwork) {
-		row.createDiv({ cls: 'downlink-feed-result-art' });
-		return;
-	}
-
-	const artEl = row.createEl('button', {
-		cls: 'downlink-feed-result-art',
-		attr: {
-			type: 'button',
-			'aria-label': `View ${artwork.label.toLowerCase()}: ${result.title}`,
-		},
-	});
+	if (!artwork) return;
 	artEl.toggleClass('is-round', artwork.round === true);
 	artEl.createEl('img', { attr: { src: artwork.url, alt: '', loading: 'lazy' } });
-
-	artEl.addEventListener('click', (evt) => {
-		evt.stopPropagation();
-		new ImageLightbox(plugin.app, images, imageIndex, artEl).open();
-	});
 }

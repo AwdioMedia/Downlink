@@ -26,6 +26,26 @@ export function formatDuration(seconds: number | undefined): string | undefined 
 }
 
 /**
+ * A runtime the way a listing reads it: "57 min", "1 h 12 min", "45 sec". For a row in a list of
+ * episodes, where "57:12" is a timecode waiting to be seeked to and a length is what's being asked.
+ * Minutes are rounded, so a 56:40 episode reads as 57 min — the precision a list wants. Under a
+ * minute it says seconds rather than "0 min", and the same absent cases as formatDuration read as
+ * absent.
+ */
+export function formatRuntime(seconds: number | undefined): string | undefined {
+	if (seconds === undefined || !Number.isFinite(seconds) || seconds <= 0) return undefined;
+
+	const total = Math.round(seconds);
+	if (total < 60) return `${total} sec`;
+
+	const minutes = Math.round(total / 60);
+	const hours = Math.floor(minutes / 60);
+	const rest = minutes % 60;
+	if (hours === 0) return `${minutes} min`;
+	return rest === 0 ? `${hours} h` : `${hours} h ${rest} min`;
+}
+
+/**
  * The same format as a *live* readout: always a string, because a transport bar has to print
  * something at every moment — including 0:00 before playback starts, and a negative remaining time
  * on a stream whose duration the browser hasn't settled yet.
