@@ -551,6 +551,27 @@ Against the reference feed, after adding it and letting the refresh land:
 11. In fullscreen, press space, the arrows, and `m`. Play/pause, seek by the intervals printed in the
     arrows, volume, and mute all respond, and none of them also fires an Obsidian hotkey. Leave
     fullscreen: the same keys now do nothing to the player.
+11a. In fullscreen the picture runs the full width, the play button is centred on it, and an `info`
+    button sits beside the minimize one. Nothing else is on screen. Go fullscreen *before* pressing
+    play: the poster standing in for the video is as large as the display allows, not a stamp in the
+    middle of it.
+11b. Press `info`. A panel opens down the right. At its top is the episode's header as the sidebar
+    shows it — the same thumbnails (Episode and Cover on video; Cover alone on audio, whose episode art
+    is in the stage), `EPISODE`, the title and the same rows (Podcast, Published, Length, …). None of
+    it does anything when clicked: no lightbox, no link. Under it, `SHOW NOTES | CHAPTERS | TRANSCRIPT`
+    with the active tab in the accent colour, and the picture narrows to make room. Open Transcript
+    while playing: the current line is lit and centred and keeps up. Scroll to the end of it: the
+    header stays put above the tabs the whole way, as it does in the sidebar. Scroll by hand: a
+    **blue** "Jump to playhead" pill appears at the foot of the panel — blue as soon as it appears, not
+    only under the pointer; press it and the line re-centres. Click
+    a line: playback seeks there. Drag the scrubber: the highlight follows the drag. Space with a
+    transcript row focused seeks on that row rather than pausing. On an episode with chapter images,
+    let a chapter change: a `Chapter` thumbnail appears in the header, as it does in the sidebar.
+11c. Press `info` again: the panel closes and the picture takes the full width. Leave fullscreen: the
+    tabs are back at the bottom of the sidebar with the same tab selected and the same line lit, and
+    following still works; the same blue pill appears there when you scroll. Re-enter: the panel
+    starts closed. Go fullscreen *immediately* after opening a note, before its sections have
+    rendered: the panel shows the header at once and the tabs appear under it once they land.
 12. With video playing, throw the **lock** switch in the panel's top-right corner, then open an unrelated
    tracked note. The panel must not change — same player, same playhead, same metadata. Click it
    again: the panel catches up to the active note immediately, without needing another navigation.

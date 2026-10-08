@@ -387,6 +387,34 @@ export class PreviewView extends ItemView {
 	/** The transcript's own pane, so a scroll of some other section isn't read as a decision about it. */
 	private transcriptPaneEl?: HTMLElement;
 	/**
+	 * The scroll region the sections band currently lives in: the panel's own (`scrollEl`) in the
+	 * sidebar, the player's aside while the player is fullscreen (see syncFullscreenLayout). Every
+	 * measurement the transcript makes to keep up with the playhead is against this element, which is
+	 * what lets the same rows follow in both places without being rendered twice.
+	 */
+	private sectionsScrollEl!: HTMLElement;
+	/** The `.downlink-preview-sections` band itself, so fullscreen can move it rather than rebuild it. */
+	private sectionsEl?: HTMLElement;
+	/** Whether the episode player is fullscreen and the view has moved its band into the aside. The
+	 *  view's own flag rather than the player's, because the player's teardown never reports the exit. */
+	private fullscreenActive = false;
+	/**
+	 * What the fullscreen header is drawn from — the same title, kind and rows the details band shows,
+	 * kept so they can be redrawn at the top of the player's aside when it goes fullscreen. The
+	 * artwork is `episodeArtwork`, already held for the track switch.
+	 */
+	private episodeHeader?: { title: string; kind?: PreviewKind; rows: PreviewMetaRow[] };
+	/** The thumbnails the details band is showing right now, in its order — the levels broader than
+	 *  whatever the stage holds. Kept so the fullscreen header can show the same set without re-deriving
+	 *  it, and redrawn there whenever the band is (see renderEpisodeArtwork). */
+	private episodeThumbnails: ResolvedArtwork[] = [];
+	/** The header drawn at the top of the fullscreen aside, and the thumbnail column inside it. */
+	private fullscreenHeaderEl?: HTMLElement;
+	private fullscreenThumbsEl?: HTMLElement;
+	/** The part of the fullscreen aside that scrolls — the band's region there, under the fixed header.
+	 *  Built once per player, inside the player's slot, and gone with it. */
+	private asideScrollEl?: HTMLElement;
+	/**
 	 * Pins the panel to the note it's showing, so navigating the editor doesn't change it.
 	 *
 	 * The case it exists for: taking notes *on* an episode. The moment you open your own note to write
@@ -491,24 +519,11 @@ export class PreviewView extends ItemView {
 		// metadata off screen, and left them passing behind the player on the way.
 		const scrollEl = container.createDiv({ cls: 'downlink-preview-scroll' });
 		this.scrollEl = scrollEl;
+		this.sectionsScrollEl = scrollEl;
 
-		// A scroll the *user* made stops the transcript following the playhead. Told apart from this
-		// view's own scrolling by comparing against the position it last asked for, rather than by a
-		// flag: a scrollTop write that lands on the value already there fires no event, so a flag would
-		// never clear and would swallow the next real scroll. Listening for the scroll itself rather than
-		// for wheel/touch is what catches the keyboard and the scrollbar too.
-		//
-		// The catch is that Chromium reports its own clamping the same way: content that gets shorter —
-		// a pane switched out, the pill hidden, the region emptied for a new note — pulls scrollTop back
-		// to the new maximum and fires `scroll` for it a frame later, indistinguishable from a wheel
-		// tick. So every layout change this view makes claims the position it lands on (see
-		// claimScrollPosition), and a scroll while the transcript isn't the visible pane says nothing
-		// about the transcript at all.
-		this.registerDomEvent(scrollEl, 'scroll', () => {
-			if (!this.transcriptPaneEl || this.transcriptPaneEl.hidden) return;
-			if (this.autoScrollTop !== undefined && Math.abs(scrollEl.scrollTop - this.autoScrollTop) < 2) return;
-			this.setFollowingTranscript(false);
-		});
+		// This region lives as long as the view, so its listener does too; the fullscreen aside gets
+		// the same listener per player in loadEpisode.
+		this.register(this.watchScrollRegion(scrollEl));
 
 		// Mini cards get the full pane width for the same reason the notes below them do: each one is
 		// already a compressed card, and narrowing the grid by a thumbnail column it doesn't use would
@@ -531,6 +546,37 @@ export class PreviewView extends ItemView {
 
 	async onClose(): Promise<void> {
 		// Teardown is handled by the register() callback from onOpen().
+	}
+
+	/**
+	 * Watches a scroll region for a scroll the *user* made, which stops the transcript following the
+	 * playhead. Returns the remover.
+	 *
+	 * Told apart from this view's own scrolling by comparing against the position it last asked for,
+	 * rather than by a flag: a scrollTop write that lands on the value already there fires no event, so
+	 * a flag would never clear and would swallow the next real scroll. Listening for the scroll itself
+	 * rather than for wheel/touch is what catches the keyboard and the scrollbar too.
+	 *
+	 * The catch is that Chromium reports its own clamping the same way: content that gets shorter — a
+	 * pane switched out, the pill hidden, the region emptied for a new note — pulls scrollTop back to
+	 * the new maximum and fires `scroll` for it a frame later, indistinguishable from a wheel tick. So
+	 * every layout change this view makes claims the position it lands on (see claimScrollPosition),
+	 * and a scroll while the transcript isn't the visible pane says nothing about the transcript at all.
+	 *
+	 * **Nor does a scroll of a region the transcript isn't in.** There are two regions once the player
+	 * goes fullscreen (see sectionsScrollEl), and moving the band out of the sidebar's empties it —
+	 * which is exactly the clamp above, reported by a region that no longer holds anything to follow.
+	 * Without this bail every fullscreen entry switched following off.
+	 */
+	private watchScrollRegion(el: HTMLElement): () => void {
+		const onScroll = (): void => {
+			if (!this.transcriptPaneEl || this.transcriptPaneEl.hidden) return;
+			if (!el.contains(this.transcriptPaneEl)) return;
+			if (this.autoScrollTop !== undefined && Math.abs(el.scrollTop - this.autoScrollTop) < 2) return;
+			this.setFollowingTranscript(false);
+		};
+		el.addEventListener('scroll', onScroll);
+		return () => el.removeEventListener('scroll', onScroll);
 	}
 
 	/**
@@ -594,6 +640,16 @@ export class PreviewView extends ItemView {
 			// torn the player down. Setting it here puts the lock on before the navigation that would
 			// break it, rather than asking the listener to predict that they'll want it.
 			onPlay: () => this.setLocked(true),
+			// Fullscreen takes the player's root alone into the top layer, so the header and the band
+			// below it have to be brought along by hand — see syncFullscreenLayout.
+			onFullscreenChange: (active) => this.syncFullscreenLayout(active),
+			// The pane inside the aside was display: none while it was closed, so nothing could have
+			// scrolled it — the same reason the Transcript tab has an onShow.
+			onAsideToggle: (open) => {
+				if (!open) return;
+				this.scrollToActiveParagraph();
+				this.claimScrollPosition();
+			},
 			// Read through rather than copied in: a change in settings has to reach the player that's
 			// already open, since the interval is drawn inside the button it moves.
 			skipIntervals: () => ({
@@ -617,6 +673,13 @@ export class PreviewView extends ItemView {
 			durationSeconds: episode.durationSeconds,
 			posterUrl: episode.imageUrl ?? options?.channelImageUrl,
 		});
+		// A plain listener rather than registerDomEvent: the aside is the player's DOM and goes with it
+		// on destroy(), where a view-lifetime registration would keep one per episode ever opened.
+		// The aside is the sidebar's shape again: a fixed header, and a scroll region under it that is
+		// the band's. The region is the slot's child so it dies with the player, which is why its
+		// listener is a plain addEventListener (see watchScrollRegion).
+		this.asideScrollEl = this.mediaPlayer.asideHostEl.createDiv({ cls: 'downlink-preview-player-aside-scroll' });
+		this.watchScrollRegion(this.asideScrollEl);
 
 		// The chapter level isn't in here: it's appended by renderEpisodeArtwork from whatever chapter
 		// is playing, which changes under the episode rather than with it.
@@ -631,7 +694,8 @@ export class PreviewView extends ItemView {
 
 		this.renderControls({ tracks, active: track });
 
-		this.renderTitle(episode.title, options?.kind);
+		this.episodeHeader = { title: episode.title, kind: options?.kind, rows: options?.rows ?? [] };
+		this.renderTitle(this.metaEl, episode.title, options?.kind);
 		for (const row of options?.rows ?? []) this.renderMetaRow(this.metaEl, row);
 
 		this.renderActions(options?.actions);
@@ -835,6 +899,9 @@ export class PreviewView extends ItemView {
 			thumbnailsOnly: track === 'video' || !posterHostEl,
 			primary: posterHostEl ? { hostEl: posterHostEl, cls: 'downlink-preview-stage-art' } : undefined,
 		});
+		// The fullscreen header shows the band's thumbnails, so it changes when they do — a chapter
+		// image arriving mid-episode is the usual case.
+		this.renderFullscreenThumbnails();
 	}
 
 	/**
@@ -976,7 +1043,8 @@ export class PreviewView extends ItemView {
 		// tab is opened, which is what the pane's own onShow is for.
 		if (!rowEl || rowEl.offsetParent === null) return;
 
-		const scrollEl = this.scrollEl;
+		// Whichever region the band is in — the sidebar's, or the fullscreen aside's.
+		const scrollEl = this.sectionsScrollEl;
 		const offset = rowEl.getBoundingClientRect().top - scrollEl.getBoundingClientRect().top + scrollEl.scrollTop;
 		const target = Math.max(0, offset - (scrollEl.clientHeight - rowEl.offsetHeight) / 2);
 		if (Math.abs(scrollEl.scrollTop - target) < 1) return;
@@ -995,7 +1063,106 @@ export class PreviewView extends ItemView {
 	 * change to the region's content answers with the clamped position rather than the stale one.
 	 */
 	private claimScrollPosition(): void {
-		this.autoScrollTop = this.scrollEl.scrollTop;
+		this.autoScrollTop = this.sectionsScrollEl.scrollTop;
+	}
+
+	/** Where the sections band is built: the sidebar's scroll region, or the player's aside while it's
+	 *  fullscreen — a band whose read lands after the viewer went fullscreen renders straight into it. */
+	private sectionsHostEl(): HTMLElement {
+		return this.fullscreenActive && this.asideScrollEl ? this.asideScrollEl : this.notesEl;
+	}
+
+	/**
+	 * Brings the episode along when its player goes fullscreen, and takes it back on exit.
+	 *
+	 * Fullscreen takes the player's root into the browser's top layer, and everything outside it stays
+	 * behind: the header beside the artwork and the show-notes/chapters/transcript band under it. So
+	 * the header is redrawn at the top of the player's aside from what loadEpisode kept, and the band
+	 * is **moved** in under it — the same element, not a second render. That is what keeps the
+	 * transcript following across the transition for free: every row, its `is-active` class, the
+	 * index-aligned `transcriptEls`, the pill and the rendered show notes are the ones the sidebar
+	 * built, and the only thing that changes is which region scrollToActiveParagraph measures against.
+	 * (Publisher HTML that carries an `<iframe>` reloads it on the move; nothing else notices.)
+	 *
+	 * Runs synchronously inside `fullscreenchange`, which is dispatched before that frame's style and
+	 * paint, so the first fullscreen frame already has the panel in place. The exit never fires from
+	 * the player's own teardown (see MediaPlayer.destroy); resetView resets these fields itself.
+	 */
+	private syncFullscreenLayout(active: boolean): void {
+		const player = this.mediaPlayer;
+		if (!player || active === this.fullscreenActive) return;
+		this.fullscreenActive = active;
+		this.sectionsScrollEl = active && this.asideScrollEl ? this.asideScrollEl : this.scrollEl;
+
+		// The header sits above the band's scroll region, fixed, so the aside reads as the sidebar does:
+		// artwork and facts that stay put, then the tabs and whatever scrolls under them. On the way
+		// back, append restores the sidebar's order: the band is the only thing renderSections puts in
+		// notesEl for an episode.
+		if (active) this.renderFullscreenHeader(player.asideHostEl);
+		else this.clearFullscreenHeader();
+		if (this.sectionsEl) this.sectionsHostEl().appendChild(this.sectionsEl);
+
+		// The move leaves the destination at whatever scroll it had and the source clamped to zero —
+		// both this view's doing, so both are claimed. The scroll in between may find nothing to do (a
+		// closed aside is display: none), which is why the claim is repeated after it.
+		this.claimScrollPosition();
+		this.scrollToActiveParagraph();
+		this.claimScrollPosition();
+	}
+
+	/**
+	 * The episode's header, redrawn at the top of the fullscreen aside: the details band as the sidebar
+	 * draws it — the thumbnail column, the kind line, the title and the detail rows — so the viewer
+	 * reads the same thing in the same shape whichever place they're reading it.
+	 *
+	 * **Nothing in it is a control.** The thumbnails are plain images rather than createArtImage's
+	 * lightbox triggers, and every row is drawn without its `link` or `copyable`, so the Podcast row
+	 * is text: there is nowhere to navigate to from the top layer that wouldn't mean leaving
+	 * fullscreen first, and a link that does that is a link that lost the viewer their place. The
+	 * action buttons (Support this Podcast) are links too, so they stay in the sidebar.
+	 *
+	 * The band's own classes, deliberately: its stacking rule is a container query, and the aside
+	 * declares itself the `downlink-preview` container (styles.css) so that query measures the aside
+	 * rather than the sidebar the player left.
+	 */
+	private renderFullscreenHeader(hostEl: HTMLElement): void {
+		this.clearFullscreenHeader();
+		const header = this.episodeHeader;
+		if (!header) return;
+
+		// Prepended: the band's scroll region is already in the slot, and the header goes above it.
+		this.fullscreenHeaderEl = hostEl.createDiv({ cls: 'downlink-preview-player-aside-header', prepend: true });
+		const detailsEl = this.fullscreenHeaderEl.createDiv({ cls: 'downlink-preview-details' });
+		this.fullscreenThumbsEl = detailsEl.createDiv({ cls: 'downlink-preview-details-thumbs' });
+		this.renderFullscreenThumbnails();
+
+		const metaEl = detailsEl.createDiv({ cls: 'downlink-preview-meta' });
+		this.renderTitle(metaEl, header.title, header.kind);
+		for (const { label, value } of header.rows) this.renderMetaRow(metaEl, { label, value });
+	}
+
+	/** The header's thumbnail column: the band's current thumbnails, as plain images. Redrawn whole,
+	 *  as the band's own column is, whenever renderEpisodeArtwork runs. */
+	private renderFullscreenThumbnails(): void {
+		const hostEl = this.fullscreenThumbsEl;
+		if (!hostEl) return;
+		hostEl.empty();
+		if (this.episodeThumbnails.length === 0) return;
+
+		const alt = this.episodeArtwork?.alt ?? this.episodeHeader?.title ?? '';
+		const thumbsEl = hostEl.createDiv({ cls: 'downlink-preview-art-thumbs' });
+		for (const art of this.episodeThumbnails) {
+			const thumbEl = thumbsEl.createDiv({ cls: 'downlink-preview-art-thumb' });
+			const img = thumbEl.createEl('img', { attr: { src: art.url, alt: `${art.label}: ${alt}`, title: art.label } });
+			if (art.shape) img.addClass(`downlink-preview-art-${art.shape}`);
+			thumbEl.createSpan({ cls: 'downlink-preview-art-thumb-label', text: art.label });
+		}
+	}
+
+	private clearFullscreenHeader(): void {
+		this.fullscreenHeaderEl?.remove();
+		this.fullscreenHeaderEl = undefined;
+		this.fullscreenThumbsEl = undefined;
 	}
 
 	/** Turns following on or off, and shows the pill exactly when it's off. */
@@ -1080,7 +1247,11 @@ export class PreviewView extends ItemView {
 		}
 		if (sections.length === 0) return;
 
-		const containerEl = this.notesEl.createDiv({ cls: 'downlink-preview-sections' });
+		// Into the fullscreen aside if the viewer is already there (the read this waited on can land
+		// after the fullscreen button was pressed), otherwise under the details band. Kept on the view so
+		// a later fullscreen can move it — see syncFullscreenLayout.
+		const containerEl = this.sectionsHostEl().createDiv({ cls: 'downlink-preview-sections' });
+		this.sectionsEl = containerEl;
 		// Sticky, and it carries the rule dividing the fixed panel from the scrolling prose — see the
 		// stylesheet for why that rule belongs to this element rather than to the section around it.
 		const tabsEl = containerEl.createDiv({ cls: 'downlink-preview-section-tabs' });
@@ -1447,7 +1618,7 @@ export class PreviewView extends ItemView {
 		// A styled title element rather than setText on the container: the plain text node this
 		// replaced couldn't carry the title styling the other two cards use, and left nothing for the
 		// detail rows below it to sit against.
-		this.renderTitle(video.title, options?.kind);
+		this.renderTitle(this.metaEl, video.title, options?.kind);
 		for (const row of options?.rows ?? []) this.renderMetaRow(this.metaEl, row);
 
 		this.renderSectionsWhenReady(options?.notes, undefined, options?.transcript);
@@ -1459,7 +1630,7 @@ export class PreviewView extends ItemView {
 
 		this.renderArtwork(info.artwork ?? [], info.title);
 
-		this.renderTitle(info.title, info.kind);
+		this.renderTitle(this.metaEl, info.title, info.kind);
 
 		if (info.subtitle) {
 			// An anchor only when there's somewhere to go: a handle with no resolvable channel URL
@@ -1562,15 +1733,15 @@ export class PreviewView extends ItemView {
 	 * line of its own anyway. Every mode routes through here so the two can't drift apart in styling
 	 * or order.
 	 */
-	private renderTitle(title: string, kind: PreviewKind | undefined): void {
+	private renderTitle(parentEl: HTMLElement, title: string, kind: PreviewKind | undefined): void {
 		if (kind) {
-			const kindEl = this.metaEl.createDiv({ cls: 'downlink-preview-meta-kind' });
+			const kindEl = parentEl.createDiv({ cls: 'downlink-preview-meta-kind' });
 			// setIcon replaces its element's contents, so the glyph gets a span of its own.
 			setIcon(kindEl.createSpan({ cls: 'downlink-preview-meta-kind-icon' }), kind.icon);
 			kindEl.createSpan({ text: kind.label });
 		}
 
-		this.metaEl.createDiv({ text: title, cls: 'downlink-preview-meta-title' });
+		parentEl.createDiv({ text: title, cls: 'downlink-preview-meta-title' });
 	}
 
 	/**
@@ -1823,6 +1994,7 @@ export class PreviewView extends ItemView {
 		// so they read as a zoom out from the primary image: with a chapter image playing large, the
 		// episode's own art sits nearest it and the show cover furthest.
 		const thumbnails = drawn.reverse();
+		this.episodeThumbnails = thumbnails;
 		if (banners.length === 0 && !primary && thumbnails.length === 0) return;
 
 		// The viewer's order is the panel's reading order, top to bottom: the banner strip, the primary
@@ -2004,6 +2176,17 @@ export class PreviewView extends ItemView {
 		this.autoScrollTop = undefined;
 		this.followPillEl = undefined;
 		this.transcriptPaneEl = undefined;
+		// Before the claim below, which would otherwise read the scrollTop of an aside the destroy()
+		// above has already removed. The band, if it was in there, went with the player's DOM; the exit
+		// itself is never reported (see MediaPlayer.destroy), so this is where the view comes back.
+		this.sectionsEl = undefined;
+		this.fullscreenActive = false;
+		this.sectionsScrollEl = this.scrollEl;
+		this.episodeHeader = undefined;
+		this.episodeThumbnails = [];
+		this.fullscreenHeaderEl = undefined;
+		this.fullscreenThumbsEl = undefined;
+		this.asideScrollEl = undefined;
 
 		// `locked` deliberately survives this: resetView tears down the *contents* of the panel, and the
 		// lock is a mode the panel is in. (While locked nothing re-renders anyway — the sync that would

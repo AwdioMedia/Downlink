@@ -74,6 +74,10 @@ const PLAYBACK_RATES = [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2];
  *  key and dragging the thumb travel at the same rate. */
 const VOLUME_KEY_STEP = 0.05;
 
+/** Numbers the aside's `id`, which the `info` button names through `aria-controls`. Two players can be
+ *  open at once (Preview and Review), so a fixed id would be a duplicate. */
+let asideSequence = 0;
+
 /**
  * The jump intervals on offer, in seconds — in the settings dropdown and in the menu on the buttons
  * themselves, from here so the two can't drift.
@@ -132,6 +136,22 @@ export interface MediaPlayerOptions {
 	 * the resume across a track switch or an HLS fallback.
 	 */
 	onPlay?: () => void;
+	/**
+	 * The player has entered (`true`) or left (`false`) fullscreen — for a caller with something to
+	 * draw there that the sidebar already shows elsewhere.
+	 *
+	 * Fullscreen renders the player's root in the browser's top layer, and nothing outside that root
+	 * comes along: the Preview panel's episode header and its show-notes/chapters/transcript band stay
+	 * behind in the sidebar. The player doesn't know what an episode is, so it offers a slot —
+	 * `asideHostEl` — and this callback is when the caller fills or clears it.
+	 *
+	 * Fired on transitions only, never on teardown: destroy() removes the listener before it exits, so
+	 * a caller that put something in the slots has to reset its own bookkeeping there.
+	 */
+	onFullscreenChange?: (active: boolean) => void;
+	/** The fullscreen aside has been opened or closed by the `info` button. The pane inside it was
+	 *  `display: none` while closed, so anything that measures itself has to do so now. */
+	onAsideToggle?: (open: boolean) => void;
 	skipIntervals: () => SkipIntervals;
 	/**
 	 * Persists a new interval chosen from a jump button's own menu.
@@ -180,6 +200,20 @@ export class MediaPlayer {
 	private readonly rootEl: HTMLElement;
 	private readonly stageEl: HTMLElement;
 	private readonly posterEl: HTMLElement;
+	/** The fullscreen slot the caller draws into — see asideHostEl. */
+	private readonly asideEl: HTMLElement;
+	/**
+	 * The document this player lives in, which in a popped-out window is not the global one. Fullscreen
+	 * state, the `fullscreenchange` event and the key bindings all belong to that document: read off the
+	 * global `document` instead, a popped-out panel's player never sees itself go fullscreen.
+	 */
+	private readonly doc: Document;
+	/** Whether this player is fullscreen, as of the last `fullscreenchange`. The event fires for any
+	 *  element in the document, so a transition has to be told from a repeat. */
+	private fullscreen = false;
+	/** Whether the fullscreen aside is open. Closed on every entry: the picture takes the whole width
+	 *  until the viewer asks for the panel. */
+	private asideOpen = false;
 
 	private readonly scrubberEl: HTMLInputElement;
 	private readonly elapsedEl: HTMLElement;
@@ -192,6 +226,7 @@ export class MediaPlayer {
 	private readonly speedLabelEl: HTMLElement;
 	private readonly volumeEl: HTMLElement;
 	private readonly volumeSliderEl: HTMLInputElement;
+	private readonly asideButtonEl: HTMLElement;
 	private readonly fullscreenEl: HTMLElement;
 
 	/**
@@ -229,9 +264,15 @@ export class MediaPlayer {
 	 * a shared target rather than a default action.
 	 */
 	private readonly onKeyDown = (evt: KeyboardEvent): void => {
-		if (document.fullscreenElement !== this.rootEl) return;
+		if (this.doc.fullscreenElement !== this.rootEl) return;
 		// A modified arrow is somebody else's shortcut, not a volume change.
 		if (evt.ctrlKey || evt.metaKey || evt.altKey) return;
+		// Inside the aside the keys belong to what's focused there: a tab button activates on space, a
+		// transcript row seeks on enter, and the arrows scroll the panel. Nothing in it is a transport
+		// control, so nothing there is what these bindings are for.
+		// `contains` rather than `instanceof Node`, which is false across windows — a popped-out panel's
+		// targets belong to another realm's Node.
+		if (this.asideEl.contains(evt.target as Node | null)) return;
 		if (!this.handleKey(evt)) return;
 
 		evt.preventDefault();
@@ -239,6 +280,7 @@ export class MediaPlayer {
 	};
 
 	constructor(hostEl: HTMLElement, private readonly options: MediaPlayerOptions) {
+		this.doc = hostEl.ownerDocument;
 		this.rootEl = hostEl.createDiv({ cls: 'downlink-preview-player' });
 
 		// One fixed box for every kind of source. The media element and the poster are stacked in the
@@ -340,11 +382,37 @@ export class MediaPlayer {
 		// where a jump interval is two and fits in the arrow it belongs to.
 		this.speedLabelEl = speedEl.createSpan({ cls: 'downlink-preview-speed-label' });
 
+		// Between the rate and fullscreen, and that order is load-bearing: the end group pins its
+		// **last child** to the right edge with an auto margin (see .downlink-preview-button-group.is-end
+		// in styles.css), and :last-child is a fact about the DOM rather than about what's displayed —
+		// so a hidden button appended after fullscreen would take that margin and let the group collapse
+		// leftwards in the sidebar. Shown only by the stylesheet, in fullscreen, once the aside has
+		// something in it; the player never toggles its visibility itself.
+		const asideId = `downlink-preview-aside-${++asideSequence}`;
+		this.asideButtonEl = this.createButton(
+			endEl,
+			'info',
+			'Show episode details',
+			() => this.toggleAside(),
+			'downlink-preview-info',
+		);
+		this.asideButtonEl.setAttribute('aria-expanded', 'false');
+		this.asideButtonEl.setAttribute('aria-controls', asideId);
+
 		this.fullscreenEl = this.createButton(endEl, 'maximize-2', 'Fullscreen', () => this.toggleFullscreen());
 		this.fullscreenEl.hidden = true;
 
-		document.addEventListener('fullscreenchange', this.onFullscreenChange);
-		document.addEventListener('keydown', this.onKeyDown, true);
+		// The fullscreen slot, after the transport so the DOM reads stage, transport, panel. It is
+		// display: none outside fullscreen by the stylesheet — by class rather than the `hidden`
+		// property, because the rule that reveals it is more specific than the [hidden] rule above it
+		// and would win anyway (see the Obsidian internals rule on [hidden]).
+		this.asideEl = this.rootEl.createDiv({
+			cls: 'downlink-preview-player-aside',
+			attr: { id: asideId, role: 'complementary', 'aria-label': 'Episode details' },
+		});
+
+		this.doc.addEventListener('fullscreenchange', this.onFullscreenChange);
+		this.doc.addEventListener('keydown', this.onKeyDown, true);
 
 		this.updateSkipIntervals();
 		this.syncRate();
@@ -362,6 +430,25 @@ export class MediaPlayer {
 	 */
 	get posterHostEl(): HTMLElement {
 		return this.posterEl;
+	}
+
+	/**
+	 * The fullscreen slot, on the same terms as the poster: the player draws nothing into it, and what
+	 * the viewer sees there is the caller's to fill and clear (see MediaPlayerOptions.onFullscreenChange).
+	 *
+	 * It's the full-height column at the right that the `info` button opens, a scroll region of its
+	 * own: the Preview panel draws the episode's header into it (artwork, kind, title, detail rows)
+	 * and moves its show-notes/chapters/transcript band in under that rather than drawing a second
+	 * copy. Visible only in fullscreen, and the button that opens it exists only while it holds
+	 * something.
+	 */
+	get asideHostEl(): HTMLElement {
+		return this.asideEl;
+	}
+
+	/** Whether this player is currently the fullscreen element. */
+	isFullscreen(): boolean {
+		return this.fullscreen;
 	}
 
 	/**
@@ -616,7 +703,7 @@ export class MediaPlayer {
 	 * what happens today — the menu opens where it can't be seen — rather than throwing.
 	 */
 	private keepMenuVisible(menu: Menu): void {
-		if (document.fullscreenElement !== this.rootEl) return;
+		if (this.doc.fullscreenElement !== this.rootEl) return;
 
 		const { dom, bgEl } = menu as Menu & { dom?: HTMLElement; bgEl?: HTMLElement };
 		if (bgEl) this.rootEl.appendChild(bgEl);
@@ -662,11 +749,31 @@ export class MediaPlayer {
 	 * every control here is labelled by its own glyph — so fullscreen loses hover text and nothing else.
 	 */
 	private toggleFullscreen(): void {
-		if (document.fullscreenElement === this.rootEl) {
-			void document.exitFullscreen().catch(() => undefined);
+		if (this.doc.fullscreenElement === this.rootEl) {
+			void this.doc.exitFullscreen().catch(() => undefined);
 			return;
 		}
 		void this.rootEl.requestFullscreen().catch(() => undefined);
+	}
+
+	/**
+	 * Opens or closes the fullscreen aside. The layout is the stylesheet's (`is-aside-open` on the
+	 * root widens the aside's grid column from nothing), so the player only keeps the state and tells
+	 * the caller, whose pane inside it has just become measurable.
+	 */
+	private toggleAside(): void {
+		if (!this.fullscreen) return;
+		this.setAsideOpen(!this.asideOpen);
+		this.options.onAsideToggle?.(this.asideOpen);
+	}
+
+	private setAsideOpen(open: boolean): void {
+		this.asideOpen = open;
+		this.rootEl.toggleClass('is-aside-open', open);
+		this.asideButtonEl.setAttribute('aria-expanded', String(open));
+		const label = open ? 'Hide episode details' : 'Show episode details';
+		setTooltip(this.asideButtonEl, label);
+		this.asideButtonEl.setAttribute('aria-label', label);
 	}
 
 	/**
@@ -984,11 +1091,19 @@ export class MediaPlayer {
 	}
 
 	private syncFullscreen(): void {
-		const isFullscreen = document.fullscreenElement === this.rootEl;
+		const isFullscreen = this.doc.fullscreenElement === this.rootEl;
 		this.setButtonIcon(this.fullscreenEl, isFullscreen ? 'minimize-2' : 'maximize-2');
 		const label = isFullscreen ? 'Exit fullscreen' : 'Fullscreen';
 		setTooltip(this.fullscreenEl, label);
 		this.fullscreenEl.setAttribute('aria-label', label);
+
+		// `fullscreenchange` is the document's event, not this element's: it fires for anything in the
+		// document going fullscreen, so only a change in *this* player's state is reported onward.
+		if (isFullscreen === this.fullscreen) return;
+		this.fullscreen = isFullscreen;
+		// The picture takes the whole width on every entry; the aside is something the viewer asks for.
+		if (isFullscreen) this.setAsideOpen(false);
+		this.options.onFullscreenChange?.(isFullscreen);
 	}
 
 	/**
@@ -1085,11 +1200,12 @@ export class MediaPlayer {
 	/** Idempotent teardown, including the player's own DOM. Safe to call even if load() never was. */
 	destroy(): void {
 		this.teardown();
-		document.removeEventListener('fullscreenchange', this.onFullscreenChange);
-		document.removeEventListener('keydown', this.onKeyDown, true);
+		this.doc.removeEventListener('fullscreenchange', this.onFullscreenChange);
+		this.doc.removeEventListener('keydown', this.onKeyDown, true);
 		// Leaving the panel while fullscreen would strand the viewer on a black screen with the player
-		// it belonged to already gone.
-		if (document.fullscreenElement === this.rootEl) void document.exitFullscreen().catch(() => undefined);
+		// it belonged to already gone. The listener is already off, so onFullscreenChange(false) never
+		// fires for this — a caller with state in the slots resets it on its own teardown.
+		if (this.doc.fullscreenElement === this.rootEl) void this.doc.exitFullscreen().catch(() => undefined);
 		this.rootEl.remove();
 	}
 }

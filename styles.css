@@ -253,6 +253,16 @@ img.downlink-preview-art-round {
  * scrollbar. The banner strip above a channel's avatar is the one exception, for the reason its
  * short-pane rule gives: it's the level that identifies nothing. */
 
+/* The one colour Downlink fixes rather than taking from the theme: the blue of a button that has to
+ * read against a backdrop the theme never chose — the lightbox's black, or a transcript's wall of
+ * text. Dark enough to carry white text, and the hover is *lighter*, because both backdrops are
+ * darker than the button. See the .downlink-lightbox-action rule for why this isn't
+ * --interactive-accent. On body because the two users share no other ancestor. */
+body {
+	--downlink-action-blue: #2563eb;
+	--downlink-action-blue-hover: #3b82f6;
+}
+
 /* The Preview artwork viewer mirrors the DOM and class names of Obsidian's own fullscreen image
  * viewer (1.13.4+), so core's `.lightbox` rules do the real styling and this inherits its theming —
  * see src/ui/image-lightbox.ts for why core's viewer can't simply be called.
@@ -262,11 +272,10 @@ img.downlink-preview-art-round {
  * a full-viewport backdrop, an image contained inside it, a legible title. Where the two overlap
  * they agree, so it doesn't matter which wins. */
 .downlink-lightbox {
-	/* A fixed blue rather than --interactive-accent, which is the one place Downlink's buttons don't
-	 * follow the vault's theme — see the .downlink-lightbox-action rule for why. Dark enough to carry
-	 * white text, and it lightens on hover rather than darkening, because the surround is black. */
-	--downlink-lightbox-action: #2563eb;
-	--downlink-lightbox-action-hover: #3b82f6;
+	/* A fixed blue rather than --interactive-accent — see the .downlink-lightbox-action rule for why,
+	 * and the body rule above for the value it shares with the transcript's pill. */
+	--downlink-lightbox-action: var(--downlink-action-blue);
+	--downlink-lightbox-action-hover: var(--downlink-action-blue-hover);
 	position: fixed;
 	inset: 0;
 	z-index: var(--layer-modal);
@@ -557,10 +566,11 @@ img.downlink-preview-art-round {
 /* The way out to the page this pane describes — under the avatar in a row, last in the caption when
  * stacked, which is the same place relative to the image either way.
  *
- * **The one Downlink button that doesn't take core's accent.** Everywhere else --interactive-accent
- * is the rule, so the button follows the vault's theme; here the backdrop is black whatever that
- * theme is, and an accent chosen to read against a note carries no guarantee against black. It's the
- * same reasoning that keeps the caption's text off --text-accent. Don't "fix" this back to mod-cta. */
+ * **One of the two Downlink buttons that don't take core's accent** (the other is the transcript's
+ * "Jump to playhead"). Everywhere else --interactive-accent is the rule, so the button follows the
+ * vault's theme; here the backdrop is black whatever that theme is, and an accent chosen to read
+ * against a note carries no guarantee against black. It's the same reasoning that keeps the caption's
+ * text off --text-accent. Don't "fix" this back to mod-cta. */
 .downlink-lightbox-action {
 	align-self: center;
 	display: inline-flex;
@@ -1104,25 +1114,127 @@ img.downlink-preview-art-round {
 	}
 }
 
+/* The fullscreen slot the player offers its caller (MediaPlayer.asideHostEl) and the button that
+ * opens it: a full-height panel at the right for the episode's header, show notes, chapters and
+ * transcript. Outside fullscreen neither exists on screen — the sidebar already shows all of it in
+ * its own place.
+ *
+ * Hidden by class, not by the `hidden` property. The rules that reveal them below are more specific
+ * than `.downlink-preview-player [hidden]` and would beat it, which is the [hidden] trap the Obsidian
+ * internals rule documents — so the attribute isn't used at all here and nothing has to out-specify
+ * anything. */
+.downlink-preview-player-aside,
+.downlink-preview-info {
+	display: none;
+}
+
 /* Fullscreen takes the whole player, transport included — fullscreening the video element alone hands
  * the viewer Chromium's own overlay and none of these controls. The stage stops being 16:9 and simply
- * takes the room that's left, so the picture is as large as the display allows. */
+ * takes the room that's left, so the picture is as large as the display allows.
+ *
+ * A grid of two columns: the picture and its transport on the left, and the aside on the right — a
+ * column that is 0 wide until it's opened, so the stage runs the whole display until the viewer asks
+ * for the panel. The transport stays centred under the stage because the two share a column.
+ *
+ * Step-downs for a small display are `@media` here, never `@container downlink-preview`: in
+ * fullscreen the viewport *is* the display, where the container is still the sidebar the player came
+ * from — the same trap the transport's own rules below document. (The aside is the one exception,
+ * and it is one because it declares itself a container of the same name; see its rule.) */
 .downlink-preview-player:fullscreen {
 	/* The stage stops being width-derived here — it takes the room that's left after the transport,
 	 * which is what makes the picture as large as the display allows. */
 	--downlink-stage-width: 100%;
-	display: flex;
-	flex-direction: column;
+	--downlink-aside-width: 0px;
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) var(--downlink-aside-width);
+	grid-template-rows: minmax(0, 1fr) auto;
+	grid-template-areas:
+		'stage aside'
+		'transport aside';
+	column-gap: var(--size-4-4);
 	background-color: var(--background-primary);
 	padding: var(--size-4-3);
 }
 
+.downlink-preview-player:fullscreen.is-aside-open {
+	--downlink-aside-width: min(420px, 35vw);
+}
+
+/* width: 100%, not auto: the stage carries `margin: 0 auto`, and an auto margin on a grid item turns
+ * stretch off and sizes it to its content — which for a video nothing has loaded yet is the element's
+ * 300px default, so the poster standing in for it drew at 300px in the middle of a 4K display. */
 .downlink-preview-player:fullscreen .downlink-preview-stage {
-	flex: 1;
+	grid-area: stage;
 	width: 100%;
 	aspect-ratio: auto;
+	min-width: 0;
 	min-height: 0;
 	background-color: transparent;
+}
+
+/* The panel the `info` button opens, in the sidebar's shape: the episode's header (the details band,
+ * redrawn) fixed at the top, and the show-notes/chapters/transcript band in a scroll region of its
+ * own under it — so reading to the end of a transcript never takes the episode off screen, the same
+ * guarantee the sidebar makes. Painted like the sidebar the band came from (its sticky tab bar paints
+ * --background-secondary, so the two have to match or the bar reads as a stripe), and the bar's
+ * border-top is the divider between the fixed header and the scrolling band, as it is there.
+ *
+ * It names itself the `downlink-preview` container. The details band's stacking rule and the
+ * sections' narrow-pane rules are container queries by that name, and the nearest named ancestor
+ * wins — so inside the aside they measure the aside, not the sidebar the player left behind, which
+ * is the one place in fullscreen a container query is the right tool. */
+.downlink-preview-player:fullscreen.is-aside-open .downlink-preview-player-aside {
+	grid-area: aside;
+	display: block;
+	min-height: 0;
+	overflow-y: auto;
+	display: flex;
+	flex-direction: column;
+	background-color: var(--background-secondary);
+	border-left: 1px solid var(--background-modifier-border);
+	padding: 0 var(--size-4-3);
+	container: downlink-preview / inline-size;
+}
+
+.downlink-preview-player-aside-header {
+	flex-shrink: 0;
+	padding: var(--size-4-3) 0 var(--size-4-2);
+}
+
+/* The band's region: the leftover height, scrolling, with the tab bar sticking at its top edge — no
+ * padding-top, or content would scroll through the gap above the bar's border. */
+.downlink-preview-player-aside-scroll {
+	flex: 1 1 0;
+	min-height: 0;
+	overflow-y: auto;
+}
+
+/* Nothing in the header is a control: the thumbnails are plain images, not the lightbox's, so they
+ * don't advertise a zoom they can't do. */
+.downlink-preview-player-aside-header .downlink-preview-art-thumb img {
+	cursor: default;
+}
+
+/* The button exists only where there is a panel to open — in fullscreen, once the caller has put
+ * something in the aside. For the Preview panel that's the header, drawn on entry; the Review view's
+ * player fills nothing and never shows the button. :has() rather than a class the player sets, so the
+ * player needn't be told what its caller did. */
+.downlink-preview-player:fullscreen:has(.downlink-preview-player-aside:not(:empty)) .downlink-preview-info {
+	display: flex;
+}
+
+/* Paired with the fullscreen button, not with the rate: the auto margin that the end group's last
+ * child carries moves onto this one while it's shown, so the free space splits between the rate and
+ * *this*, and the two controls about how you're watching sit together at the edge. Without it the row
+ * read `gauge · info … maximize`, which paired the panel with the speed. */
+.downlink-preview-player:fullscreen:has(.downlink-preview-player-aside:not(:empty)) .downlink-preview-info {
+	margin-left: auto;
+}
+
+.downlink-preview-player:fullscreen:has(.downlink-preview-player-aside:not(:empty))
+	.downlink-preview-button-group.is-end
+	> :last-child {
+	margin-left: 0;
 }
 
 /* Fullscreen doesn't scale the controls up any more — they're this size everywhere. What it does is
@@ -1137,6 +1249,8 @@ img.downlink-preview-art-round {
 	--downlink-button-size: 24px;
 	--downlink-skip-size: 30px;
 	--downlink-play-size: 36px;
+	grid-area: transport;
+	align-self: center;
 	width: min(100%, 1400px);
 	margin: 0 auto;
 	gap: var(--size-4-3);
@@ -1915,14 +2029,36 @@ button.downlink-preview-section-tab {
  * `.downlink-preview-scroll` rather than being one.
  *
  * `width: fit-content` plus auto inline margins, not `align-self` — the pane around it is a plain
- * block, so a flex alignment property would resolve against nothing and quietly do nothing. */
-.downlink-preview-transcript-follow {
+ * block, so a flex alignment property would resolve against nothing and quietly do nothing.
+ *
+ * Solid blue, not core's default button: it appears over a wall of transcript text, and a grey pill
+ * in the theme's button colour vanished into it — readers didn't see there was a button at all. The
+ * fixed blue the lightbox's button uses rather than --interactive-accent, for the same reason: the
+ * backdrop here is prose, which no theme's accent was chosen to stand out from. A lifted shadow, so
+ * it reads as sitting over the text rather than printed in it.
+ *
+ * `button.`, like the section tabs: core styles buttons as `button:not(.clickable-icon)`, and the
+ * :not() counts as a class, so a bare class selector loses to it and the pill came up grey until it
+ * was hovered. The [hidden] rule below carries the same prefix so it keeps beating this one. */
+button.downlink-preview-transcript-follow {
 	position: sticky;
 	bottom: var(--size-4-2);
 	display: block;
 	width: fit-content;
 	margin: var(--size-4-2) auto 0;
+	padding: var(--size-4-1) var(--size-4-3);
+	border: none;
+	border-radius: var(--radius-l);
+	background-color: var(--downlink-action-blue);
+	color: #fff;
 	font-size: var(--font-ui-smaller);
+	font-weight: var(--font-medium);
+	box-shadow: var(--shadow-s);
+}
+
+button.downlink-preview-transcript-follow:hover {
+	background-color: var(--downlink-action-blue-hover);
+	color: #fff;
 }
 
 /* The view shows and hides the pill by property, and the rule above gives it a `display` of its own
@@ -1930,7 +2066,7 @@ button.downlink-preview-section-tab {
  * Obsidian carries no [hidden] rule to inherit. The same trap as the player's fullscreen button and
  * the review diff, and it cost this pill its first two builds: it was on screen before an episode
  * had started, and pressing it hid nothing, because nothing could hide it. */
-.downlink-preview-transcript-follow[hidden] {
+button.downlink-preview-transcript-follow[hidden] {
 	display: none;
 }
 
