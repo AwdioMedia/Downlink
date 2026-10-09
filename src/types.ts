@@ -175,6 +175,13 @@ export interface PodcastEpisode {
 	enclosureType?: string;
 	enclosureLength?: number;
 	durationSeconds?: number;
+	/**
+	 * The HLS alternate's own length, from the note's `video-duration-seconds` — measured off its
+	 * playlist by src/feeds/hls-duration.ts, never read from a feed. Only `playbackEpisodeFromFrontmatter`
+	 * fills it in: it's what lets Preview show the video's length, and judge it against the enclosure,
+	 * before anything is streamed.
+	 */
+	videoDurationSeconds?: number;
 	episodeNumber?: number;
 	/** itunes:season, falling back to podcast:season — the two say the same thing, and plenty of
 	 *  Podcasting 2.0 feeds publish only the newer one. */
@@ -519,6 +526,31 @@ export interface DownlinkManifestEntry {
 	media?: DownlinkMediaDownload;
 	/** The same, for the note's `image-url` — an episode's own art, or a show's cover. */
 	image?: DownlinkImageDownload;
+	/**
+	 * The last time this episode's HLS video was measured — see src/feeds/hls-duration.ts. Podcast
+	 * episodes only.
+	 *
+	 * This record, not the note's `video-duration` key, is what settles an episode: a stream is asked
+	 * once, so a key deleted by hand stays deleted. `url` is the stream that was asked, and a note whose
+	 * HLS URL has since moved is asked again. Absent means never asked.
+	 */
+	videoDuration?: DownlinkVideoDurationCheck;
+}
+
+export interface DownlinkVideoDurationCheck {
+	/** The HLS URL that was fetched — the note's, before any redirect. */
+	url: string;
+	/** When it last answered or failed, ISO. */
+	checkedAt: string;
+	/**
+	 * `measured`: the length is on the note. `unmeasurable`: the host answered and the answer has no
+	 * settled length (a 4xx, not a playlist, no `#EXT-X-ENDLIST`) — a fact about the stream, never asked
+	 * again. `unreachable`: no answer worth reading (a 5xx, the network) — asked again, up to
+	 * MAX_VIDEO_DURATION_ATTEMPTS.
+	 */
+	outcome: 'measured' | 'unmeasurable' | 'unreachable';
+	/** Consecutive `unreachable` answers. */
+	attempts?: number;
 }
 
 /**

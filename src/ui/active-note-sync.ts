@@ -23,7 +23,7 @@ import {
 	PreviewView,
 	PREVIEW_VIEW_TYPE,
 } from './preview-view';
-import { formatDuration } from '../utils/duration';
+import { EDIT_MISMATCH_TOLERANCE_SECONDS, formatDuration } from '../utils/duration';
 
 export function registerActiveNoteSync(plugin: DownlinkPlugin): void {
 	plugin.registerEvent(
@@ -498,6 +498,7 @@ function episodeRows(fm: Record<string, unknown>, sourcePath: string, downloaded
 
 	pushRow(rows, 'Published', formatDate(fm.published));
 	pushRow(rows, 'Length', durationText(fm));
+	pushRow(rows, 'Video', videoLengthText(fm));
 	// Only where the episode plays from a file in the vault — a row saying "streamed" on every other
 	// episode would be a fact about the default.
 	if (downloaded) pushRow(rows, 'Media', 'Downloaded');
@@ -546,6 +547,20 @@ function durationText(fm: Record<string, unknown>): string | undefined {
 
 	const seconds = fm['duration-seconds'];
 	return typeof seconds === 'number' ? formatDuration(seconds) : undefined;
+}
+
+/**
+ * The HLS video's length, only where it is a different edit from the enclosure `Length` describes —
+ * past the same tolerance the player's edit notice uses, so the row and the notice agree about which
+ * episodes differ. A row repeating the length above it would be the `In vault` row telling a fully
+ * tracked playlist it's fully tracked. Measured off the playlist at ingest; see hls-duration.ts.
+ */
+function videoLengthText(fm: Record<string, unknown>): string | undefined {
+	const video = fm['video-duration-seconds'];
+	const audio = fm['duration-seconds'];
+	if (typeof video !== 'number' || typeof audio !== 'number') return undefined;
+	if (Math.abs(video - audio) <= EDIT_MISMATCH_TOLERANCE_SECONDS) return undefined;
+	return text(fm['video-duration']) ?? formatDuration(video);
 }
 
 /**

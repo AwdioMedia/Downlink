@@ -74,6 +74,54 @@ understand the latter — the same reasoning as categories and funding on channe
 source is kept because it's the only one selection ever reads; the rest are mirrors of the same
 stream.
 
+### The video's own length is measured, once
+
+The feed states one length, `<itunes:duration>`, and it describes the enclosure. The HLS video can be
+a different edit (see "The video can be a different edit" below), and the player learns its length
+only once hls.js has read the playlist, which is after a press of play. But a VOD playlist *is* the
+length: a text file listing every segment with its `#EXTINF` duration. So `syncHlsDurations` in
+`src/feeds/hls-duration.ts` reads it at ingest and writes the result beside the enclosure's pair:
+
+```yaml
+duration-seconds: 3304
+duration: "55:04"
+video-duration-seconds: 3530
+video-duration: "58:50"
+```
+
+Written on every episode it measures, matching or not. A missing key means "not measured" and never
+"same as the audio". Both keys are written by `writeDuration` with a `video-` prefix, so they can't
+drift apart. They are whole seconds, like `duration-seconds`, so a Bases view can sort on them or
+compare the two.
+
+- **Two requests, no media.** It fetches the master playlist, then one variant: the
+  lowest-`BANDWIDTH` variant carrying a picture (`RESOLUTION`, or a video codec in `CODECS`), or the
+  first variant if none says it does. Every rendition of one package runs the same length to within
+  a frame, so the smallest playlist is as good as any. A URL that points straight at a media playlist
+  is summed directly. For Podnews ep. 41 that is ~1 KB and ~27 KB, and 442 segments of 8 s.
+- **Only a finished playlist is summed.** No `#EXT-X-ENDLIST` means a live stream or one still being
+  written, and its segments so far are not the episode's length. The answer is `unmeasurable`.
+- **Node, not `requestUrl`.** Variants are named by relative path, and Buzzsprout's master answers
+  from `hls.audio.buzzsprout.com` after a redirect from `www.buzzsprout.com`. `requestUrl` doesn't
+  report where it ended up, so `fetchText` in `src/utils/download-to-file.ts` follows redirects by
+  hand. It shares the redirect loop with `downloadToFile` and caps the body at 2 MB, so a
+  mislabelled video file is refused rather than buffered.
+- **Once per episode, settled by a stamp.** `entry.videoDuration` on the manifest records the URL
+  asked and the outcome. `measured` and `unmeasurable` (a 4xx, not a playlist, no `ENDLIST`) are
+  never asked again. `unreachable` (a 5xx, a 429, the network) is asked again up to
+  `MAX_VIDEO_DURATION_ATTEMPTS` (3). A note whose HLS URL changes is asked again. The note's key is
+  not the gate, so a value deleted by hand stays deleted. This is the downloads rule ("Candidacy is a
+  stamp").
+- **A few per refresh, newest first.** `HLS_DURATIONS_PER_REFRESH` (10) episodes a refresh. A
+  refresh's new episodes sort first and are measured in that refresh; a back catalogue fills in over
+  the refreshes that follow. A network failure ends the pass, since every episode after it would hit
+  the same wall. The scan reads frontmatter from the metadata cache, so a refresh with nothing to
+  measure sends no request.
+- **The stream measured is the one selection would play**: `hlsStreamUrl`, the same `findHlsSource`
+  pick `selectPlaybackTracks` makes. It is measured even when **Prefer standard video over HLS** means
+  Preview won't play it, because the length is a fact about the episode, not about the setting.
+- Podcast episodes only. A YouTube video's length comes from the Data API.
+
 ### Playback reads the note, never the feed
 
 This is the consequence that catches people. `active-note-sync.ts` rebuilds a `PodcastEpisode` from
@@ -455,7 +503,14 @@ hls.js sets the element's duration from the playlist) and judges the **alternate
 **enclosure's** track, which `selectPlaybackTracks` marks with `fromEnclosure`. The reference is the
 enclosure's measured length once that track has loaded this session, and the note's
 `duration-seconds` until then — which is what lets a video that opens first be judged without the
-audio ever playing. More than `EDIT_MISMATCH_TOLERANCE_SECONDS` (5 s: `<itunes:duration>` is whole
+audio ever playing. The alternate is judged on its own measured length, or on the note's
+`video-duration-seconds` until then (see "The video's own length is measured, once"). Where the note
+has one, the answer is known when the episode loads: `load` judges it a microtask later, once the
+caller has drawn the episode, so the notice is up before anything plays. The same figure is what the
+deferred HLS track's transport reads (`knownLength`), so it shows the video's length rather than the
+audio's. Preview's details band adds a `Video` row under `Length` only past the same tolerance
+(`EDIT_MISMATCH_TOLERANCE_SECONDS`, now in `src/utils/duration.ts` for both). More than
+`EDIT_MISMATCH_TOLERANCE_SECONDS` (5 s: `<itunes:duration>` is whole
 seconds and sometimes estimated; a pre-roll is fifteen or more) apart, and `onEditMismatch` fires,
 on change only. The enclosure against `duration-seconds` is deliberately *not* judged: a wrong
 duration tag is common, and it isn't a timing problem for a transcript made from that very file.

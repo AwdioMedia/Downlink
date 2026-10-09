@@ -1,5 +1,26 @@
-// Shared runtime formatting. Used both when writing a note's `duration` frontmatter (refresh-feed)
-// and when reading it back for the player panel (active-note-sync), so the two can never drift.
+// Shared runtime formatting. Used both when writing a note's `duration` frontmatter (refresh-feed,
+// hls-duration) and when reading it back for the player panel (active-note-sync), so the two can
+// never drift.
+
+/**
+ * How far apart two lengths of one episode can be before they're different edits rather than the same
+ * file measured twice. `<itunes:duration>` is whole seconds and sometimes estimated; a pre-roll is
+ * fifteen or more. Shared by the player's mismatch notice and Preview's `Video` row, so the row is
+ * drawn exactly when the notice would fire.
+ */
+export const EDIT_MISMATCH_TOLERANCE_SECONDS = 5;
+
+/**
+ * Writes the sortable seconds and the readable timecode together, so the two can't drift apart.
+ * `prefix` names a second runtime on the same note — `video-` for an episode's HLS video, which can be
+ * a different edit from the enclosure `duration` describes. Write-if-present: nothing is deleted.
+ */
+export function writeDuration(fm: Record<string, unknown>, durationSeconds: number | undefined, prefix = ''): void {
+	if (durationSeconds === undefined) return;
+	fm[`${prefix}duration-seconds`] = durationSeconds;
+	const formatted = formatDuration(durationSeconds);
+	if (formatted) fm[`${prefix}duration`] = formatted;
+}
 
 /**
  * Renders a runtime in seconds the way a player's timecode reads: "4:13", "0:45", "1:02:03". The

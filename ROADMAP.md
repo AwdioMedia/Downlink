@@ -919,11 +919,16 @@ follow and `evaluateEditMismatch` would flag the new track the way it flags the 
 What's in the way of it, and of the genuinely seamless version (`hls.currentLevel` dropping the video
 track without touching the timeline):
 
-- **It can't be known in advance.** Whether a manifest has an audio-only rendition is only visible
-  after `MANIFEST_PARSED`, so the track would have to appear mid-playback on some episodes and not
-  others — a control that materializes a second after the user hits play — or be discovered by a
-  media-host fetch at ingest and written to the note, which is one request per HLS episode on every
-  refresh for a URL that may never be played.
+- **It can't be known in advance — except that Downlink now reads the master playlist at ingest.**
+  Whether a manifest has an audio-only rendition is only visible after `MANIFEST_PARSED`, so the
+  track would have to appear mid-playback on some episodes and not others — a control that
+  materializes a second after the user hits play — or be discovered by a media-host fetch at ingest
+  and written to the note. That fetch was refused as "one request per HLS episode on every refresh";
+  since 2026-10-09 `syncHlsDurations` makes it **once per episode**, to measure the video's length
+  (SPEC.md → "The video's own length is measured, once"), and the master it reads already lists the
+  audio-only variant (`pickVariant` sees it and passes it over). So discovery would cost nothing new:
+  record it from the same response. That removes this blocker and only this one. The two below,
+  and the decision above against an HLS-audio track at all, stand.
 - **hls.js drops the audio-only variant from `hls.levels` in a mixed master** (1.6.17,
   `level-controller.ts`, "remove audio-only and invalid video-range levels if we also have levels
   with video codecs"), so `currentLevel` can't reach it. It would have to be loaded as a source of

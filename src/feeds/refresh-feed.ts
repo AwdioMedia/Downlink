@@ -28,7 +28,7 @@ import {
 	fetchYouTubeVideoDetails,
 	requireYouTubeApiKey,
 } from './youtube-api';
-import { formatDuration } from '../utils/duration';
+import { writeDuration } from '../utils/duration';
 import { publicationWriteOptions } from '../utils/file-times';
 import { stampModifiedTime } from './note-dates';
 import {
@@ -91,6 +91,7 @@ import {
 	requestDownloads,
 	syncMediaDownloads,
 } from './media-downloads';
+import { syncHlsDurations } from './hls-duration';
 import {
 	BASE_SECTION_VERSION,
 	baseSection,
@@ -455,6 +456,18 @@ export async function refreshFeed(
 		// are its catalogue, which is the back-catalogue button's to fetch, with a count and an estimate
 		// in front of it. See src/feeds/media-downloads.ts.
 		if (isEpisode && !firstIngestion && createdIds.length > 0) await requestDownloads(plugin, feed, createdIds);
+
+		// The HLS video's own length, off its playlist: a few episodes per refresh, newest first, each
+		// asked once — so this refresh's new episodes are measured now, and a back catalogue fills in over
+		// the refreshes that follow. Frontmatter only. Its own catch, so a host that won't answer can't
+		// report a refresh that ingested every episode as failed. See src/feeds/hls-duration.ts.
+		if (isEpisode) {
+			try {
+				await syncHlsDurations(plugin, feed);
+			} catch (error) {
+				console.error('[Downlink] Failed to measure HLS video lengths:', error);
+			}
+		}
 
 		// Before syncShorts and the playlist sync: syncEpisodeLinks writes frontmatter onto video notes,
 		// and an Accept-mode replace after that would slice at stale offsets. Its own catch, so a refused
@@ -1375,14 +1388,6 @@ async function syncPlaylistsFolderNote(
 	});
 }
 
-
-/** Writes the sortable seconds and the readable timecode together, so the two can't drift apart. */
-function writeDuration(fm: Record<string, unknown>, durationSeconds: number | undefined): void {
-	if (durationSeconds === undefined) return;
-	fm['duration-seconds'] = durationSeconds;
-	const formatted = formatDuration(durationSeconds);
-	if (formatted) fm.duration = formatted;
-}
 
 /** Re-synced on every refresh, mirroring updateChannelNote. Everything past the feed URL comes
  *  from the Data API (the Atom feed carries none of it) — see fetchYouTubeChannelMetadata. Counts

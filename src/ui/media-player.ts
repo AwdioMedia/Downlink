@@ -20,18 +20,11 @@
 
 import Hls, { ErrorData } from 'hls.js';
 import { Menu, setIcon, setTooltip } from 'obsidian';
-import { formatTimecode } from '../utils/duration';
+import { EDIT_MISMATCH_TOLERANCE_SECONDS, formatTimecode } from '../utils/duration';
 import { PlaybackKind, PlaybackTracks, SelectedSource } from '../utils/enclosure-selection';
 import { hostOf } from '../utils/urls';
 
 const MAX_FATAL_RETRIES = 2;
-
-/**
- * How far an alternate track's length may stray from the enclosure's before it counts as a different
- * edit. `<itunes:duration>` is whole seconds and some hosts estimate it, so a second or two is noise;
- * a pre-roll is fifteen or more, and a different cut is minutes.
- */
-const EDIT_MISMATCH_TOLERANCE_SECONDS = 5;
 
 /**
  * What the Notice says when hls.js gives up: the error's own kind and name, and whether there is
@@ -142,8 +135,10 @@ export interface MediaPlayerOptions {
 	 *
 	 * The reference is the enclosure's own measured length once that track has loaded this session,
 	 * and the note's `duration-seconds` until then, which is what lets a video that opens first be
-	 * judged without the audio ever playing. Fired on change only — never on every `durationchange`
-	 * — and with `undefined` when the mismatch clears (an HLS stream that fell back to an mp4 of the
+	 * judged without the audio ever playing. The HLS track is judged on its own measured length, or on
+	 * the note's `video-duration-seconds` until then — measured off its playlist at ingest — so where
+	 * the note has one, the answer is known the moment the episode loads. Fired on change only — never
+	 * on every `durationchange` — and with `undefined` when the mismatch clears (an HLS stream that fell back to an mp4 of the
 	 * enclosure's length) or the episode is torn down.
 	 */
 	onEditMismatch?: (mismatch: EditMismatch | undefined) => void;
@@ -222,6 +217,9 @@ export class MediaPlayer {
 	/** The episode's published length, so the transport reads the real duration and the scrubber is
 	 *  live before the element has fetched a byte. The element's own figure wins once it has one. */
 	private knownDuration?: number;
+	/** The HLS stream's own length off the note (`video-duration-seconds`), for the HLS track in the
+	 *  same way — it can be a different edit from the enclosure `knownDuration` describes. */
+	private knownHlsDuration?: number;
 	/** The picture a deferred video shows in place of the frame it hasn't fetched — the episode's
 	 *  artwork, drawn on the stage as an image of its own rather than as the element's `poster`, which
 	 *  Chromium paints to fill the box whatever `object-fit` the element has (verified 2026-10-07: a
@@ -500,22 +498,38 @@ export class MediaPlayer {
 	 *
 	 * Nothing is fetched here. The element is mounted with its source held back (see mount), and
 	 * `durationSeconds` — the note's own `duration-seconds`, where it has one — is what lets the
-	 * transport show the episode's length and offer a live scrubber in the meantime. `posterUrl` is
-	 * what a video track shows in that state instead of a black box: its first frame hasn't been
-	 * fetched, so the episode's artwork stands in, exactly as it does for an audio track.
+	 * transport show the episode's length and offer a live scrubber in the meantime;
+	 * `videoDurationSeconds` does the same for the HLS track, which can run longer or shorter.
+	 * `posterUrl` is what a video track shows in that state instead of a black box: its first frame
+	 * hasn't been fetched, so the episode's artwork stands in, exactly as it does for an audio track.
 	 */
-	load(tracks: PlaybackTracks, kind: PlaybackKind, options: { durationSeconds?: number; posterUrl?: string } = {}): void {
+	load(
+		tracks: PlaybackTracks,
+		kind: PlaybackKind,
+		options: { durationSeconds?: number; videoDurationSeconds?: number; posterUrl?: string } = {},
+	): void {
 		this.teardown();
 
 		this.tracks = tracks;
-		const { durationSeconds, posterUrl } = options;
+		const { durationSeconds, videoDurationSeconds, posterUrl } = options;
 		this.knownDuration = durationSeconds !== undefined && durationSeconds > 0 ? durationSeconds : undefined;
+		this.knownHlsDuration = videoDurationSeconds !== undefined && videoDurationSeconds > 0 ? videoDurationSeconds : undefined;
 		this.posterUrl = posterUrl;
 		const source = tracks[kind];
 		if (!source) return;
 
 		this.trackKind = kind;
 		this.mount(source, 0, false);
+
+		// A note carrying the HLS stream's own length can be judged now, before anything is fetched —
+		// which is the point of having measured it at ingest. A microtask later rather than inline, so
+		// the caller has finished drawing the episode (its artwork, its panes) before being told; and
+		// only if this is still the episode loaded by then.
+		if (this.knownHlsDuration !== undefined) {
+			queueMicrotask(() => {
+				if (this.tracks === tracks) this.evaluateEditMismatch();
+			});
+		}
 	}
 
 	/** Which track is playing, so the caller's toggle can render the current state without tracking
@@ -1056,11 +1070,22 @@ export class MediaPlayer {
 
 	/**
 	 * The episode's length as the transport should read it: the element's own figure once it has one,
-	 * the note's `duration-seconds` until then, and undefined for a stream nobody has measured.
+	 * the note's own figure for this track until then, and undefined for a stream nobody has measured.
 	 */
 	private duration(): number | undefined {
 		const measured = this.mediaEl?.duration;
 		if (measured !== undefined && Number.isFinite(measured) && measured > 0) return measured;
+		return this.knownLength(this.trackKind);
+	}
+
+	/**
+	 * What the note says `kind`'s track runs: `video-duration-seconds` for an HLS track that has one,
+	 * `duration-seconds` otherwise — the published length, which is the best guess the transport had
+	 * for any track before the HLS length was recorded.
+	 */
+	private knownLength(kind: PlaybackKind | undefined): number | undefined {
+		if (!kind) return undefined;
+		if (this.tracks[kind]?.isHls && this.knownHlsDuration !== undefined) return this.knownHlsDuration;
 		return this.knownDuration;
 	}
 
@@ -1093,7 +1118,10 @@ export class MediaPlayer {
 		let mismatch: EditMismatch | undefined;
 		if (enclosureKind && otherKind) {
 			const reference = this.measured[enclosureKind] ?? this.knownDuration;
-			const other = this.measured[otherKind];
+			// Only a length measured for this very stream stands in for the element's: the HLS playlist's,
+			// recorded at ingest. `knownLength`'s fallback to `duration-seconds` is the enclosure's figure,
+			// and judging it against itself would always pass.
+			const other = this.measured[otherKind] ?? (this.tracks[otherKind]?.isHls ? this.knownHlsDuration : undefined);
 			if (reference !== undefined && other !== undefined) {
 				const deltaSeconds = other - reference;
 				if (Math.abs(deltaSeconds) > EDIT_MISMATCH_TOLERANCE_SECONDS) mismatch = { kind: otherKind, deltaSeconds };
@@ -1285,6 +1313,7 @@ export class MediaPlayer {
 		this.trackKind = undefined;
 		this.armed = false;
 		this.knownDuration = undefined;
+		this.knownHlsDuration = undefined;
 		this.posterUrl = undefined;
 		this.measured = {};
 		if (this.reportedMismatch) {

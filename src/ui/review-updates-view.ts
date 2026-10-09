@@ -739,7 +739,11 @@ export class ReviewUpdatesView extends ItemView {
 					attr: { src: media.posterUrl, alt: side.title },
 				});
 			}
-			player.load(tracks, kind, { durationSeconds: media.episode.durationSeconds, posterUrl: media.posterUrl });
+			player.load(tracks, kind, {
+				durationSeconds: media.episode.durationSeconds,
+				videoDurationSeconds: media.episode.videoDurationSeconds,
+				posterUrl: media.posterUrl,
+			});
 			disposers.push(() => player.destroy());
 		}
 

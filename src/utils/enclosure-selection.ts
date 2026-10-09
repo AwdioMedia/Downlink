@@ -82,6 +82,16 @@ function findHlsSource(episode: PodcastEpisode): SelectedSource | undefined {
 	return undefined;
 }
 
+/**
+ * The HLS stream an episode publishes, whichever video source the player would pick — what
+ * src/feeds/hls-duration.ts measures. The same pick `selectPlaybackTracks` makes, so the length on the
+ * note is the stream Preview plays whenever it plays one, and is still recorded when the
+ * prefer-standard-video setting means it doesn't.
+ */
+export function hlsStreamUrl(episode: PodcastEpisode): string | undefined {
+	return findHlsSource(episode)?.url;
+}
+
 function findStandardSource(episode: PodcastEpisode, localUrl: string | undefined): SelectedSource | undefined {
 	if (!episode.enclosureUrl) return undefined;
 	const mimeType = episode.enclosureType ?? 'video/mp4';
@@ -208,6 +218,9 @@ export function playbackEpisodeFromFrontmatter(fm: Record<string, unknown>, titl
 		// fetches nothing until a gesture, and a scrubber with no end isn't a scrubber. See
 		// MediaPlayer.load.
 		durationSeconds: numberField(fm['duration-seconds']),
+		// The HLS video's own length, measured off its playlist at ingest — what the video track reads
+		// before it has loaded, where `duration-seconds` describes the enclosure. See hls-duration.ts.
+		videoDurationSeconds: numberField(fm['video-duration-seconds']),
 		alternateEnclosures: parseAlternateEnclosures(fm),
 		transcripts: [],
 	};

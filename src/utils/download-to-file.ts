@@ -14,8 +14,9 @@
 // rather than never. The hop count also tells the hosting-provider rule what the real host was.
 //
 // The User-Agent is the caller's. Downlink's own string goes on every request it makes itself, and
-// this is the one request it makes to a media host — a play goes through Chromium's loader, which
-// exposes no header hook (see ROADMAP.md, "Identify Downlink in podcast analytics").
+// these are the requests it makes to a media host — the episode file, and `fetchText`'s HLS
+// playlists — where a play goes through Chromium's loader, which exposes no header hook (see
+// ROADMAP.md, "Identify Downlink in podcast analytics").
 //
 // Pure Node: no `obsidian` import, nothing about feeds or notes. Everything here reports what
 // happened as a typed error, the FeedFetchError mould, so the caller can say *why* in one word.
@@ -106,9 +107,116 @@ export async function downloadToFile(
 
 	if (options.signal?.aborted) throw new DownloadError('aborted', 'Download cancelled.', url);
 
+	const { response, finalUrl } = await openFinalResponse(url, options.userAgent, timeoutMs, maxRedirects, options.signal);
+	const head: DownloadHead = {
+		finalUrl,
+		contentType: response.headers['content-type'],
+		contentLength: parseLength(response.headers['content-length']),
+	};
+	const refusal = options.rejectType?.(head);
+	if (refusal !== undefined) {
+		response.destroy();
+		throw new DownloadError('type', refusal, finalUrl, response.statusCode);
+	}
+
+	await assertRoom(destPath, head.contentLength, finalUrl);
+	const bytes = await writeBody(response, destPath, head, finalUrl, options);
+	return { ...head, bytes };
+}
+
+export interface FetchTextOptions {
+	userAgent: string;
+	signal?: AbortSignal;
+	/** Hops followed before giving up. Default 10. */
+	maxRedirects?: number;
+	/** Idle time on the socket before the attempt is abandoned. Default 30 s. */
+	timeoutMs?: number;
+	/** The most the body may hold before it is refused (`kind: 'size'`). Default 2 MB. */
+	maxBytes?: number;
+}
+
+export interface FetchTextResult {
+	/** The URL the text came from, after every redirect — what a relative path inside it resolves against. */
+	finalUrl: string;
+	text: string;
+}
+
+const DEFAULT_MAX_TEXT_BYTES = 2 * 1024 * 1024;
+
+/**
+ * Fetches a small text file into memory, following redirects by hand the way `downloadToFile` does.
+ * For a file whose contents name other files by relative path — an HLS playlist (see
+ * src/feeds/hls-duration.ts) — the final URL is the only thing those paths resolve against, and
+ * `requestUrl` doesn't report it. The body is capped, so a URL that turns out to be a video file is
+ * refused a few megabytes in rather than buffered whole.
+ */
+export async function fetchText(url: string, options: FetchTextOptions): Promise<FetchTextResult> {
+	const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+	const maxBytes = options.maxBytes ?? DEFAULT_MAX_TEXT_BYTES;
+	if (options.signal?.aborted) throw new DownloadError('aborted', 'Request cancelled.', url);
+
+	const { response, finalUrl } = await openFinalResponse(
+		url,
+		options.userAgent,
+		timeoutMs,
+		options.maxRedirects ?? DEFAULT_MAX_REDIRECTS,
+		options.signal,
+	);
+	const declared = parseLength(response.headers['content-length']);
+	if (declared !== undefined && declared > maxBytes) {
+		response.destroy();
+		throw new DownloadError('size', `${hostOf(finalUrl)} sent ${formatBytes(declared)}, more than a text file.`, finalUrl);
+	}
+
+	return new Promise((resolve, reject) => {
+		const chunks: Buffer[] = [];
+		let received = 0;
+		let settled = false;
+		const fail = (error: DownloadError): void => {
+			if (settled) return;
+			settled = true;
+			response.destroy();
+			reject(error);
+		};
+		response.socket?.setTimeout(timeoutMs, () => {
+			fail(new DownloadError('network', `${hostOf(finalUrl)} stopped sending.`, finalUrl));
+		});
+		response.on('data', (chunk: Buffer) => {
+			received += chunk.length;
+			if (received > maxBytes) {
+				fail(new DownloadError('size', `${hostOf(finalUrl)} sent more than a text file.`, finalUrl));
+				return;
+			}
+			chunks.push(chunk);
+		});
+		response.on('error', (error: unknown) => {
+			fail(asDownloadError(error, 'network', `Connection to ${hostOf(finalUrl)} dropped`, finalUrl));
+		});
+		response.on('close', () => {
+			if (!response.complete) fail(new DownloadError('network', `Connection to ${hostOf(finalUrl)} dropped.`, finalUrl));
+		});
+		response.on('end', () => {
+			if (settled) return;
+			settled = true;
+			resolve({ finalUrl, text: Buffer.concat(chunks).toString('utf8') });
+		});
+	});
+}
+
+/**
+ * Follows redirects by hand to a 2xx answer, resolved on its headers with the body unread. Anything
+ * else — a non-2xx, a redirect with nowhere to go, too many hops — is a DownloadError.
+ */
+async function openFinalResponse(
+	url: string,
+	userAgent: string,
+	timeoutMs: number,
+	maxRedirects: number,
+	signal: AbortSignal | undefined,
+): Promise<{ response: IncomingMessage; finalUrl: string }> {
 	let current = url;
 	for (let hop = 0; ; hop++) {
-		const response = await openResponse(current, url, options.userAgent, timeoutMs, options.signal);
+		const response = await openResponse(current, url, userAgent, timeoutMs, signal);
 
 		const status = response.statusCode ?? 0;
 		if (REDIRECT_STATUSES.has(status)) {
@@ -128,21 +236,7 @@ export async function downloadToFile(
 			response.resume();
 			throw new DownloadError('http', `${hostOf(current)} answered HTTP ${status}.`, current, status);
 		}
-
-		const head: DownloadHead = {
-			finalUrl: current,
-			contentType: response.headers['content-type'],
-			contentLength: parseLength(response.headers['content-length']),
-		};
-		const refusal = options.rejectType?.(head);
-		if (refusal !== undefined) {
-			response.destroy();
-			throw new DownloadError('type', refusal, current, status);
-		}
-
-		await assertRoom(destPath, head.contentLength, current);
-		const bytes = await writeBody(response, destPath, head, current, options);
-		return { ...head, bytes };
+		return { response, finalUrl: current };
 	}
 }
 

@@ -107,6 +107,7 @@ section.
 | --- | --- | --- | --- |
 | Podcast and YouTube feed polling | The publisher's own server | On each refresh | Nothing |
 | Chapter and transcript files | Wherever the feed points | On each refresh, for shows that publish them | Nothing |
+| HLS video playlists | The publisher's server | Once per episode that publishes an HLS video, at refresh time | Nothing |
 | YouTube metadata and captions | `googleapis.com`, with your own key or token | On each refresh | Nothing |
 | Apple Podcasts search terms | Apple's iTunes Search API | As you type in the add-feed field, on a short delay | Nothing |
 | YouTube channel search terms | `googleapis.com`, with your own key | When you press Enter in the add-feed field | Nothing |
@@ -123,9 +124,26 @@ the artwork, and stops there: no byte of the audio or video is requested until y
 seek, or scrub. Podcast media URLs routinely pass through analytics services (OP3, Podtrac,
 Chartable and others) that count every request as a listener, so a panel that loaded media on
 every note you glanced at would be telling those services, in your name, that you listened. It
-doesn't. For a YouTube video the panel embeds YouTube's own player, as any page embedding a video
+doesn't. The video's length, which the panel shows before you press play, was read when the
+episode was ingested — see below. For a YouTube video the panel embeds YouTube's own player, as any page embedding a video
 does, from Google's privacy-enhanced `youtube-nocookie.com` host — under which YouTube stores
 nothing about you until you play.
+
+### HLS video playlists
+
+Some shows publish a video version of each episode as an HLS stream beside the audio file. The video
+is often a different edit from the audio, minutes longer or shorter, and the feed only states the
+audio's length. To record the video's own length on the note, Downlink reads the stream's
+**playlist**: a short text file listing the video's segments and how long each runs, typically a few
+kilobytes up to a few dozen. It reads the master playlist and one of the variants it lists, and
+nothing else. No byte of the video itself is requested.
+
+Each episode is asked once, when it is ingested. A show already in your vault is filled in a few
+episodes per refresh. An episode is asked again only if its stream's address changes, or if the
+host couldn't be reached (up to three tries). The requests carry Downlink's own User-Agent (below).
+The host sees each request as it sees any other, and may log it. A publisher who routes the
+stream's address through an analytics redirect (OP3, Podtrac and others count every request that
+passes through theirs) may see it counted there, and under Downlink's name rather than as a play.
 
 ### Downloads
 
