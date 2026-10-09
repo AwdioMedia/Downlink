@@ -507,6 +507,52 @@ export interface DownlinkManifestEntry {
 	 * never wrote the section (an H1 it claimed on sight), and on version-1 entries, which predate it.
 	 */
 	baseSectionHash?: string;
+	/**
+	 * The episode's enclosure on disk — see src/feeds/media-downloads.ts. Podcast episodes only.
+	 *
+	 * Bookkeeping, not identity: the file itself is bound to the note by the `media-file` wikilink in
+	 * its frontmatter, which Obsidian keeps pointed at the file through renames. "Downloaded" is
+	 * `downloadedAt`; "present" is whether that link resolves. Absent means the pass was never asked
+	 * about this episode, which is the state every note ingested before downloads were switched on is
+	 * in — switching them on reaches new episodes only, and the back catalogue by request.
+	 */
+	media?: DownlinkMediaDownload;
+	/** The same, for the note's `image-url` — an episode's own art, or a show's cover. */
+	image?: DownlinkImageDownload;
+}
+
+/**
+ * What the download pass knows about one file it was asked for. `requestedAt` is the whole of
+ * candidacy: an entry without it is never downloaded, whatever the settings say.
+ */
+export interface DownlinkMediaDownload {
+	/** When this file was asked for, ISO — by the refresh that created the note, or by the back-catalogue button. */
+	requestedAt: string;
+	/** When the file landed and the note's link was written, ISO. */
+	downloadedAt?: string;
+	/** The URL it was fetched from — the note's `enclosure-url` at the time. */
+	sourceUrl?: string;
+	/** Bytes on disk, from the download itself. Feeds the "On disk" tile's downloads line. */
+	bytes?: number;
+	/** Failed attempts so far. At MAX_DOWNLOAD_ATTEMPTS the pass leaves it until asked again. */
+	attempts?: number;
+	failedAt?: string;
+	/** The last failure, in a sentence — what the feed settings modal can show. Never a whole URL. */
+	lastError?: string;
+	/**
+	 * When a refresh noticed the source URL had changed *after* the file was downloaded, ISO. Nothing
+	 * re-downloads on it: the archive is the as-published file. Recorded so a later review kind could
+	 * offer it.
+	 */
+	sourceMovedAt?: string;
+}
+
+export interface DownlinkImageDownload extends DownlinkMediaDownload {
+	/**
+	 * The episode's `image-url` was the show's cover, so no file was fetched for it — the Preview falls
+	 * back to the cover on its own. Settled, never retried.
+	 */
+	coverShared?: true;
 }
 
 /** Keyed by downlinkId. */
@@ -697,6 +743,15 @@ export interface DownlinkFeed {
 	 */
 	embedTranscripts?: boolean;
 	/**
+	 * Whether this show's new episodes get their enclosure downloaded into the vault — see
+	 * src/feeds/media-downloads.ts. Unset means inherit DownlinkSettings.downloadEpisodes, read through
+	 * `downloadsEpisodes` with `??` for the reason `embedTranscripts` gives. Podcasts only: YouTube
+	 * offers no file, and its terms forbid fetching one any other way.
+	 */
+	downloadEpisodes?: boolean;
+	/** The same, for the show's cover and its episodes' own art. Unset means inherit. Podcasts only. */
+	downloadArtwork?: boolean;
+	/**
 	 * Which generation of the uploads-playlist walk has read this channel's whole library — see
 	 * LIBRARY_WALK_VERSION in src/feeds/youtube-library.ts. YouTube feeds only.
 	 *
@@ -831,7 +886,9 @@ export type DownlinkActivityEventType =
 	| 'refresh-error'
 	| 'feed-removed'
 	/** A refresh wrote caption tracks into video notes — see src/feeds/caption-sync.ts. */
-	| 'captions-added';
+	| 'captions-added'
+	/** A pass downloaded episode files or artwork into the vault — see src/feeds/media-downloads.ts. */
+	| 'media-downloaded';
 
 export interface DownlinkActivityEvent {
 	id: string;

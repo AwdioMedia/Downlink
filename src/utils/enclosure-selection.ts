@@ -21,9 +21,16 @@ export interface SelectedSource {
 	 */
 	fromEnclosure?: true;
 	/**
-	 * Where playback goes if this source turns out to be unplayable — the standard enclosure sitting
-	 * behind an HLS alternate. Same kind as the source it backs, so a failed HLS video falls back to
-	 * video rather than dropping the listener into the audio track without saying so.
+	 * Set when `url` is a file in the vault — the downloaded enclosure, handed in through
+	 * `localEnclosureUrl` — rather than the publisher's server. The Preview says so in its rows, and
+	 * nothing is requested from the host unless the file turns out to be missing.
+	 */
+	local?: true;
+	/**
+	 * Where playback goes if this source turns out to be unplayable. Two sources carry one: the
+	 * standard enclosure sitting behind an HLS alternate, and the publisher's URL sitting behind a
+	 * downloaded file. Same kind as the source it backs, so a failed HLS video falls back to video
+	 * rather than dropping the listener into the audio track without saying so.
 	 */
 	fallback?: { url: string; mimeType: string };
 }
@@ -43,6 +50,13 @@ export interface PlaybackTracks {
 export interface SelectPlaybackSourceOptions {
 	/** When true, always choose the standard mp4 enclosure even if an HLS alternate exists. */
 	preferStandardVideoOverHls: boolean;
+	/**
+	 * A playable URL for the enclosure as it sits in the vault (`Vault.getResourcePath`), when the
+	 * episode's file has been downloaded — see src/feeds/media-downloads.ts. It takes the enclosure's
+	 * slot outright, with the publisher's URL as its fallback: a file on disk is what the download was
+	 * for, and the chapters and transcript are timed to this very file.
+	 */
+	localEnclosureUrl?: string;
 }
 
 const HLS_MIME_TYPES = ['application/vnd.apple.mpegurl', 'application/x-mpegurl'];
@@ -68,10 +82,14 @@ function findHlsSource(episode: PodcastEpisode): SelectedSource | undefined {
 	return undefined;
 }
 
-function findStandardSource(episode: PodcastEpisode): SelectedSource | undefined {
+function findStandardSource(episode: PodcastEpisode, localUrl: string | undefined): SelectedSource | undefined {
 	if (!episode.enclosureUrl) return undefined;
 	const mimeType = episode.enclosureType ?? 'video/mp4';
-	return { url: episode.enclosureUrl, mimeType, kind: classifyKind(mimeType), isHls: false, fromEnclosure: true };
+	const remote: SelectedSource = { url: episode.enclosureUrl, mimeType, kind: classifyKind(mimeType), isHls: false, fromEnclosure: true };
+	// The downloaded file stands in for the enclosure, which is exactly what it is — the same bytes the
+	// publisher served, on disk. The publisher's URL stays behind it for the day the file is gone.
+	if (!localUrl) return remote;
+	return { ...remote, url: localUrl, local: true, fallback: { url: remote.url, mimeType } };
 }
 
 /**
@@ -103,18 +121,22 @@ function findAlternateSource(episode: PodcastEpisode, kind: PlaybackKind): Selec
  * with whichever lost becoming the other's fallback.
  */
 export function selectPlaybackTracks(episode: PodcastEpisode, opts: SelectPlaybackSourceOptions): PlaybackTracks {
-	const standard = findStandardSource(episode);
+	const standard = findStandardSource(episode, opts.localEnclosureUrl);
 
 	const audio = standard?.kind === 'audio' ? standard : findAlternateSource(episode, 'audio');
 
 	const hls = findHlsSource(episode);
 	const standardVideo = standard?.kind === 'video' ? standard : findAlternateSource(episode, 'video');
-	const [preferred, backup] = opts.preferStandardVideoOverHls ? [standardVideo, hls] : [hls, standardVideo];
+	// A downloaded video enclosure wins its slot whatever the HLS preference says: the stream is
+	// what plays when there's no file, and the file is what the download was for.
+	const [preferred, backup] =
+		opts.preferStandardVideoOverHls || standardVideo?.local ? [standardVideo, hls] : [hls, standardVideo];
 
-	// A fallback is only attached to HLS, because HLS is the only source that has a route to one: the
-	// player reaches for it when hls.js gives up, and a plain mp4 that fails to load fails inside the
-	// element with nothing to hand off to. Attaching one the other way round would be a promise
-	// nothing can keep.
+	// A fallback is attached only where the player has a route to one. HLS has it when hls.js gives
+	// up; a downloaded file has it when the element reports the file unplayable — gone, most likely —
+	// and findStandardSource has already attached the publisher's URL there. A plain remote mp4 that
+	// fails to load fails inside the element with nothing to hand off to, so it carries none: that
+	// would be a promise nothing can keep.
 	const video =
 		preferred?.isHls && backup
 			? { ...preferred, fallback: { url: backup.url, mimeType: backup.mimeType } }

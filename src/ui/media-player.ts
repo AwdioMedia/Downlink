@@ -53,6 +53,9 @@ function describeHlsFailure(source: SelectedSource, data: ErrorData): string {
  *  a next step worth naming — and when it has none, saying so beats leaving a blank stage to
  *  explain itself. */
 function fallbackSuffix(source: SelectedSource): string {
+	// A downloaded file the element refuses is almost always one that is no longer there; the
+	// publisher's URL is behind it, so the listener loses nothing but the offline copy.
+	if (source.local) return source.fallback ? ' — the downloaded file could not be played, so streaming instead' : '';
 	if (!source.isHls) return '';
 	return source.fallback ? ' — falling back to standard video' : ' — this episode has no other video source';
 }

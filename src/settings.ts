@@ -13,6 +13,8 @@ import { SUBFOLDER_STRUCTURE_OPTIONS, YOUTUBE_SUBFOLDER_STRUCTURE_OPTIONS } from
 // Same arrangement again: update-mode.ts owns the two modes and the descriptor list, so this tab and
 // the feed settings modal build their controls from one place and can't offer different things.
 import { UPDATE_KINDS, UPDATE_MODE_OPTIONS } from './feeds/update-mode';
+import { DEFAULT_MEDIA_FOLDER, DownlinkMediaLocation } from './feeds/media-downloads';
+import { confirmEnableDownloads, DownloadKind } from './ui/enable-downloads-modal';
 import {
 	DownlinkFeedSort,
 	DownlinkSubfolderStructure,
@@ -198,6 +200,25 @@ export interface DownlinkSettings {
 	 */
 	embedTranscripts: boolean;
 	/**
+	 * Whether a podcast's new episodes get their enclosure downloaded into the vault — see
+	 * src/feeds/media-downloads.ts. Off, and streaming stays the way an episode is played unless a file
+	 * is there. Switching it on reaches **new** episodes only; the back catalogue is a button in each
+	 * show's own settings. The vault default; a feed carrying its own DownlinkFeed.downloadEpisodes
+	 * overrides it, through `downloadsEpisodes`.
+	 */
+	downloadEpisodes: boolean;
+	/** The same, for show covers and episode art. See downloadEpisodes. */
+	downloadArtwork: boolean;
+	/**
+	 * Where downloaded files go: a vault-root folder of Downlink's own, mirroring the feed folders
+	 * inside it, or wherever Obsidian's own *Files & Links → Default location for new attachments*
+	 * says. The Downlink folder is the default because Obsidian's own default is the vault root, and a
+	 * hundred audio files at the root is exactly the clutter a separate folder exists to avoid.
+	 */
+	mediaLocation: DownlinkMediaLocation;
+	/** The folder's name under `downlink-folder`. Created on the first download, never before. */
+	mediaFolder: string;
+	/**
 	 * What a refresh does about a description a source has rewritten — review it, or apply it. The
 	 * vault-wide default; individual feeds override it. See DownlinkUpdateMode and
 	 * src/feeds/update-mode.ts.
@@ -248,6 +269,10 @@ export const DEFAULT_SETTINGS: DownlinkSettings = {
 	setModifiedDateFromPublished: false,
 	embedSourceXml: true,
 	embedTranscripts: true,
+	downloadEpisodes: false,
+	downloadArtwork: false,
+	mediaLocation: 'downlink-folder',
+	mediaFolder: DEFAULT_MEDIA_FOLDER,
 	descriptionUpdateMode: 'review',
 	chapterUpdateMode: 'review',
 	transcriptUpdateMode: 'review',
@@ -521,9 +546,88 @@ export class DownlinkSettingTab extends PluginSettingTab {
 
 		this.addModifiedDateSetting(containerEl);
 
-		// TODO(download-to-disc): a future "Download content locally" toggle belongs here,
-		// under this same Advanced settings section, with a warning that it will consume
-		// disc space. Not implemented yet — see CLAUDE.md's Media Playback section.
+		this.addDownloadSettings(containerEl);
+	}
+
+	/**
+	 * Local downloads — see src/feeds/media-downloads.ts. The two switches ask before turning on
+	 * (confirmEnableDownloads), because theirs is the one cost here that lands on the disk and the sync
+	 * client rather than in a note; off saves on the click like every other toggle. The location row and
+	 * the folder name sit under them, the folder name only while the Downlink folder is the location.
+	 */
+	private addDownloadSettings(containerEl: HTMLElement): void {
+		const askThenSet = async (kind: DownloadKind, key: 'downloadEpisodes' | 'downloadArtwork', value: boolean, toggle: { setValue(v: boolean): unknown }) => {
+			if (value && !(await confirmEnableDownloads(this.app, kind))) {
+				// Changed their mind: the switch goes back where it was, and nothing is saved.
+				toggle.setValue(false);
+				return;
+			}
+			this.plugin.settings[key] = value;
+			await this.plugin.saveSettings();
+		};
+
+		new Setting(containerEl)
+			.setName('Download episode files')
+			.setDesc(
+				'Save each new episode’s audio or video file into your vault as it is ingested, so the ' +
+					'archive outlives the feed and plays offline. Streaming is the default. This reaches new ' +
+					'episodes only — each show’s own settings have a button for its back catalogue — and ' +
+					'turning it off removes nothing. Individual feeds can override this from their own settings.',
+			)
+			.addToggle((toggle) =>
+				toggle
+					.setValue(this.plugin.settings.downloadEpisodes)
+					.onChange((value) => void askThenSet('episodes', 'downloadEpisodes', value, toggle)),
+			);
+
+		new Setting(containerEl)
+			.setName('Download artwork')
+			.setDesc(
+				'Save each show’s cover and each new episode’s own art into your vault. Episode art that is ' +
+					'just the show’s cover again is skipped. Same rules as episode files: new notes only, nothing ' +
+					'removed on turning it off, overridable per feed.',
+			)
+			.addToggle((toggle) =>
+				toggle
+					.setValue(this.plugin.settings.downloadArtwork)
+					.onChange((value) => void askThenSet('artwork', 'downloadArtwork', value, toggle)),
+			);
+
+		let folderSetting: Setting | undefined;
+		const syncFolderRow = () => {
+			folderSetting?.settingEl.toggle(this.plugin.settings.mediaLocation === 'downlink-folder');
+		};
+
+		new Setting(containerEl)
+			.setName('Save downloads to')
+			.setDesc(
+				'A folder of Downlink’s own at the root of your vault, with one folder per show inside it — ' +
+					'or wherever Obsidian’s “Default location for new attachments” setting (under Files and ' +
+					'links) puts attachments. Applies to files downloaded from now on; nothing already saved moves.',
+			)
+			.addDropdown((dropdown) => {
+				dropdown.addOption('downlink-folder', 'Downlink’s media folder');
+				dropdown.addOption('obsidian-attachments', 'Obsidian’s attachment location');
+				dropdown.setValue(this.plugin.settings.mediaLocation).onChange(async (value) => {
+					this.plugin.settings.mediaLocation = value as DownlinkMediaLocation;
+					await this.plugin.saveSettings();
+					syncFolderRow();
+				});
+			});
+
+		folderSetting = new Setting(containerEl)
+			.setName('Media folder')
+			.setDesc(`The folder downloads go into, at the root of your vault. Created on the first download. Default: ${DEFAULT_MEDIA_FOLDER}.`)
+			.addText((text) =>
+				text
+					.setPlaceholder(DEFAULT_MEDIA_FOLDER)
+					.setValue(this.plugin.settings.mediaFolder)
+					.onChange(async (value) => {
+						this.plugin.settings.mediaFolder = value.trim() || DEFAULT_MEDIA_FOLDER;
+						await this.plugin.saveSettings();
+					}),
+			);
+		syncFolderRow();
 	}
 
 	/**

@@ -36,7 +36,7 @@ import { FeedSearchTab, activeFeedSearchTab, feedSearchTabs } from './feed-searc
 import { renderTabs as renderTabBar } from './tabs';
 import { FEED_ICONS } from './file-explorer';
 import { openPluginSettings } from './plugin-settings';
-import { downlinkDiskUsage } from './downlink-disk-usage';
+import { downlinkDiskUsage, downloadedMediaTotals } from './downlink-disk-usage';
 import { formatBytes } from './format';
 import { accountLabel, youtubeReconnectDue } from '../feeds/youtube-oauth';
 import { captionReconnectDue } from '../feeds/caption-sync';
@@ -326,8 +326,18 @@ export class DownlinkDashboardView extends ItemView {
 	 */
 	private renderDiskUsageTile(container: HTMLElement): void {
 		const { bytes, files } = downlinkDiskUsage(this.plugin);
-		const { labelEl } = this.renderStatTile(container, 'On disk', formatBytes(bytes));
+		const { tile, labelEl } = this.renderStatTile(container, 'On disk', formatBytes(bytes));
 		labelEl.appendText(` · ${files.toLocaleString()} file${files === 1 ? '' : 's'}`);
+
+		// Drawn only once something has been downloaded — the tracked-items tile's rule for its
+		// breakdown. From the manifest rather than the walk, so it is right whichever location the
+		// files went to.
+		const downloaded = downloadedMediaTotals(this.plugin);
+		if (downloaded.files === 0) return;
+		tile.createDiv({
+			cls: 'downlink-stat-detail',
+			text: `${downloaded.files.toLocaleString()} downloaded file${downloaded.files === 1 ? '' : 's'} · ${formatBytes(downloaded.bytes)}`,
+		});
 	}
 
 	private renderStatTile(

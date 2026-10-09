@@ -192,13 +192,21 @@ export async function createUniqueFolder(vault: Vault, basePath: string, qualifi
  * src/feeds/playlist-note-name.ts, its only caller today.
  */
 export function uniqueNotePath(vault: Vault, basePath: string, qualifiedPath?: string): string {
-	let candidate = `${basePath}.md`;
+	return uniqueFilePath(vault, basePath, 'md', qualifiedPath);
+}
+
+/**
+ * The same, for any extension — a downloaded episode lands as `<stem>.mp3` beside no note at all, so
+ * the suffix can't be assumed. `extension` is bare (`mp3`, not `.mp3`). Does not create the file.
+ */
+export function uniqueFilePath(vault: Vault, basePath: string, extension: string, qualifiedPath?: string): string {
+	let candidate = `${basePath}.${extension}`;
 	if (pathIsTaken(vault, candidate)) {
 		const stem = qualifiedPath ?? basePath;
-		candidate = `${stem}.md`;
+		candidate = `${stem}.${extension}`;
 		let suffix = 2;
 		while (pathIsTaken(vault, candidate)) {
-			candidate = `${stem} ${suffix}.md`;
+			candidate = `${stem} ${suffix}.${extension}`;
 			suffix++;
 		}
 	}

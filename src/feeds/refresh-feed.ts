@@ -81,6 +81,14 @@ import { syncShorts } from './youtube-shorts';
 import { descriptionSweepDue, sweepYouTubeDescriptions } from './youtube-description-sweep';
 import { CaptionSyncSummary, captionsSentence, syncYouTubeCaptions } from './caption-sync';
 import {
+	DOWNLOAD_PASS_BUDGET_MS,
+	DOWNLOADS_PER_REFRESH,
+	MediaDownloadSummary,
+	downloadsSentence,
+	requestDownloads,
+	syncMediaDownloads,
+} from './media-downloads';
+import {
 	BASE_SECTION_VERSION,
 	baseSection,
 	ensureBaseCssClass,
@@ -394,6 +402,8 @@ export async function refreshFeed(
 		// twice from any source mergeUploads didn't see.
 		const processed = new Set<string>();
 		let repeated = 0;
+		/** The notes this refresh created, by id — what the download pass is told to want. */
+		const createdIds: string[] = [];
 		// Every note created here costs two full data.json writes on its own — one registering it, one
 		// seeding its hashes — and each serializes the whole manifest alongside everything else in that
 		// file. That's quadratic in the notes being created, which a 15-item window hides and a back
@@ -414,7 +424,7 @@ export async function refreshFeed(
 				if (existingEntry) {
 					await updateItemNoteFrontmatter(plugin, feed, existingEntry, item, isEpisode, channelLanguage);
 				} else {
-					await createItemNote(plugin, feed, item, channelLanguage);
+					createdIds.push(await createItemNote(plugin, feed, item, channelLanguage));
 					newItemCount++;
 					if (newItemCount % MANIFEST_CHECKPOINT === 0) await plugin.manifestStore.checkpoint();
 				}
@@ -431,6 +441,10 @@ export async function refreshFeed(
 			// and duplicated on the next refresh.
 			await plugin.manifestStore.resumeSaves();
 		}
+
+		// The notes just created are the only ones a download switch reaches — stamped as wanted here,
+		// fetched by the pass at the end of this refresh. See src/feeds/media-downloads.ts.
+		if (isEpisode && createdIds.length > 0) await requestDownloads(plugin, feed, createdIds);
 
 		// Before syncShorts and the playlist sync: syncEpisodeLinks writes frontmatter onto video notes,
 		// and an Accept-mode replace after that would slice at stale offsets. Its own catch, so a refused
@@ -477,6 +491,23 @@ export async function refreshFeed(
 		// After the loop: playlist notes link to video notes, and the ones created this cycle only
 		// exist as of now.
 		if (playlistSync) await playlistSync();
+
+		// Last, because it is the slow one: a bounded batch of episode files and artwork for a show that
+		// has asked for them, writing frontmatter only. Its own catch, so a host that won't answer can't
+		// report a refresh that ingested every episode as failed — the summary carries the reason into
+		// the Notice instead. Nothing here for YouTube; see src/feeds/media-downloads.ts.
+		let downloads: MediaDownloadSummary | undefined;
+		if (isEpisode) {
+			try {
+				downloads = await syncMediaDownloads(plugin, feed, {
+					progress,
+					cap: DOWNLOADS_PER_REFRESH,
+					budgetMs: DOWNLOAD_PASS_BUDGET_MS,
+				});
+			} catch (error) {
+				console.error('[Downlink] Failed to download media:', error);
+			}
+		}
 
 		feed.lastRefreshedAt = new Date().toISOString();
 		feed.lastRefreshError = undefined;
@@ -539,6 +570,14 @@ export async function refreshFeed(
 				message: `Added transcripts from YouTube captions to ${captions.ingested} video${captions.ingested === 1 ? '' : 's'}`,
 			});
 		}
+		if (downloads && downloads.episodes + downloads.images > 0) {
+			await plugin.activityLog.record({
+				feedId: feed.feedId,
+				feedTitle: feed.title,
+				type: 'media-downloaded',
+				message: `Downloaded${downloadsSentence(downloads).replace(/^ Downloads:/, '')}`,
+			});
+		}
 
 		// The window had moved past videos the vault hadn't got, so the library was read again rather than
 		// those videos being lost — which has to be said, because a hundred notes arriving on a channel
@@ -558,7 +597,7 @@ export async function refreshFeed(
 				? ` YouTube's feed server answered HTTP ${source.outage.status}, so the channel was read through the Data API instead.`
 				: '';
 		new Notice(
-			`Downlink: "${feed.title}" refreshed — added ${newItemCount} new item(s).${caughtUp}${incomplete}${viaApi}${captionsSentence(captions)}`,
+			`Downlink: "${feed.title}" refreshed — added ${newItemCount} new item(s).${caughtUp}${incomplete}${viaApi}${captionsSentence(captions)}${downloadsSentence(downloads)}`,
 		);
 	} catch (error) {
 		feed.lastRefreshError = error instanceof Error ? error.message : String(error);
@@ -1491,7 +1530,7 @@ async function createItemNote(
 	feed: DownlinkFeed,
 	item: PodcastEpisode | YouTubeVideo,
 	language: string | undefined,
-): Promise<void> {
+): Promise<string> {
 	const { vault } = plugin.app;
 	const isEpisode = feed.type === 'podcast';
 	const sourceId = isEpisode ? (item as PodcastEpisode).guid : (item as YouTubeVideo).videoId;
@@ -1596,6 +1635,11 @@ async function createItemNote(
 	// After the frontmatter, never before it: writing the frontmatter is what bumps the modified time
 	// to now, so a stamp applied first would be undone a line later.
 	await stampModifiedTime(plugin, file, publishedAt);
+
+	// Returned so the item loop can say which notes this refresh made — the media download pass stamps
+	// exactly those as wanted, which is what keeps switching downloads on from reaching the back
+	// catalogue. See src/feeds/media-downloads.ts.
+	return downlinkId;
 }
 
 /** Re-syncs an already-tracked item note's frontmatter on every refresh (a corrected <link>, an

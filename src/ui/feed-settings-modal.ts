@@ -29,6 +29,14 @@ import { CAPTIONS_PER_REFRESH, CaptionsGate, captionStatusLine, captionsGate } f
 import { accountLabel, youtubeReconnectDue } from '../feeds/youtube-oauth';
 import { promptPlaylistLinks, promptPodcastLinks } from './link-podcast-modal';
 import { UPDATE_KINDS, storedUpdateMode, updateModeChoices, updateModeFor } from '../feeds/update-mode';
+import {
+	backCatalogue,
+	describeEstimate,
+	downloadBackCatalogue,
+	downloadsArtwork,
+	downloadsEpisodes,
+	mediaStatusLine,
+} from '../feeds/media-downloads';
 import { DownlinkFeed, DownlinkSubfolderStructure, DownlinkUpdateMode } from '../types';
 
 // Every override below is a dropdown of the real options, with the one matching the vault default
@@ -155,6 +163,7 @@ export class FeedSettingsModal extends Modal {
 		if (feed.type === 'podcast') {
 			this.addEmbedSourceXmlSetting(contentEl, feed);
 			this.addEmbedTranscriptsSetting(contentEl, feed);
+			this.addDownloadSettings(contentEl, feed);
 		}
 
 		this.addUpdateModeSettings(contentEl, feed);
@@ -645,7 +654,132 @@ export class FeedSettingsModal extends Modal {
 			});
 	}
 
+	/**
+	 * The per-feed half of the two download switches, and the only door to the back catalogue.
+	 *
+	 * Two inherit dropdowns in the mould above, a status line read off the notes and the manifest, and a
+	 * "Download back catalogue" button in the Reorganize mould: per feed, no command-palette equivalent,
+	 * asked where the switch was just changed. The button confirms first with a count and an estimate,
+	 * because this is the one gesture in Downlink that can write gigabytes. It is dead while neither
+	 * switch is on for the feed — there is nothing it could fetch — with the reason in a warning line,
+	 * since a disabled element shows no tooltip. See src/feeds/media-downloads.ts.
+	 */
+	private addDownloadSettings(contentEl: HTMLElement, feed: DownlinkFeed): void {
+		const inheritDropdown = (
+			setting: Setting,
+			key: 'downloadEpisodes' | 'downloadArtwork',
+			inForce: () => boolean,
+			onChange: () => void,
+		) =>
+			setting.addDropdown((dropdown) => {
+				const inherited = this.plugin.settings[key] ? 'on' : 'off';
+				dropdown.addOption('on', inherited === 'on' ? 'On (default)' : 'On');
+				dropdown.addOption('off', inherited === 'off' ? 'Off (default)' : 'Off');
+				dropdown.setValue(inForce() ? 'on' : 'off').onChange(async (value) => {
+					feed[key] = value === inherited ? undefined : value === 'on';
+					await this.plugin.feedRegistry.update(feed);
+					onChange();
+				});
+			});
+
+		let backCatalogueButton: ButtonComponent | undefined;
+		let warning: HTMLElement | undefined;
+		const syncButton = () => {
+			const anyOn =
+				downloadsEpisodes(feed, this.plugin.settings.downloadEpisodes) ||
+				downloadsArtwork(feed, this.plugin.settings.downloadArtwork);
+			backCatalogueButton?.setDisabled(!anyOn);
+			warning?.toggle(!anyOn);
+		};
+
+		inheritDropdown(
+			new Setting(contentEl)
+				.setName('Download episode files')
+				.setDesc(
+					'Save this show’s new episodes into your vault as they are ingested. Overrides the global ' +
+						'default. Turning it off stops new downloads and removes nothing.',
+				),
+			'downloadEpisodes',
+			() => downloadsEpisodes(feed, this.plugin.settings.downloadEpisodes),
+			syncButton,
+		);
+		inheritDropdown(
+			new Setting(contentEl)
+				.setName('Download artwork')
+				.setDesc('Save this show’s cover and its new episodes’ own art into your vault. Overrides the global default.'),
+			'downloadArtwork',
+			() => downloadsArtwork(feed, this.plugin.settings.downloadArtwork),
+			syncButton,
+		);
+
+		const status = new Setting(contentEl)
+			.setName('Download back catalogue')
+			.setDesc(mediaStatusLine(this.plugin, feed))
+			.addButton((button) => {
+				backCatalogueButton = button;
+				button
+					.setButtonText('Download')
+					.setCta()
+					.setTooltip('Fetch every file the switches above cover that isn’t in your vault yet, including any that were deleted')
+					.onClick(async () => {
+						const catalogue = backCatalogue(this.plugin, feed);
+						if (catalogue.episodes + catalogue.images === 0) {
+							new Notice(`Downlink: every file "${feed.title}" covers is already in your vault.`);
+							return;
+						}
+						const parts: string[] = [];
+						if (catalogue.episodes > 0) {
+							parts.push(
+								`${catalogue.episodes} episode file${catalogue.episodes === 1 ? '' : 's'} (${describeEstimate(catalogue.estimatedBytes)})`,
+							);
+						}
+						if (catalogue.images > 0) parts.push(`${catalogue.images} image${catalogue.images === 1 ? '' : 's'}`);
+						const confirmed = await confirmBackCatalogue(this.app, feed.title, parts.join(' and '));
+						if (!confirmed) return;
+						this.close();
+						await downloadBackCatalogue(this.plugin, feed);
+					});
+			});
+		warning = status.descEl.createDiv({
+			cls: 'downlink-setting-warning',
+			text: 'Switch on episode files or artwork above to download this show’s back catalogue.',
+		});
+		syncButton();
+	}
+
 	onClose(): void {
 		this.contentEl.empty();
 	}
+}
+
+/** The back-catalogue confirm: what it will fetch and roughly what it weighs, then one warning button. */
+function confirmBackCatalogue(app: App, title: string, what: string): Promise<boolean> {
+	return new Promise((resolve) => {
+		let settled = false;
+		const modal = new (class extends Modal {
+			onOpen(): void {
+				this.contentEl.createEl('h2', { text: `Download ${title}’s back catalogue?` });
+				this.contentEl.createEl('p', {
+					text: `This fetches ${what}, one file at a time, into your vault. It runs until it is done and reports when it finishes; refreshes of other feeds carry on meanwhile. Nothing is ever removed.`,
+				});
+				new Setting(this.contentEl)
+					.addButton((button) => button.setButtonText('Cancel').onClick(() => this.close()))
+					.addButton((button) =>
+						button
+							.setButtonText('Download')
+							.setWarning()
+							.onClick(() => {
+								settled = true;
+								resolve(true);
+								this.close();
+							}),
+					);
+			}
+			onClose(): void {
+				this.contentEl.empty();
+				if (!settled) resolve(false);
+			}
+		})(app);
+		modal.open();
+	});
 }

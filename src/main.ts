@@ -37,6 +37,7 @@ import { migrateChannelNotesIntoFeedFolders } from './feeds/migrate-folder-notes
 import { backfillFeedAddedDates } from './feeds/backfill-added-dates';
 import { claimChaptersCssClasses } from './feeds/claim-chapters-css-class';
 import { syncNoteDates } from './feeds/note-dates';
+import { MediaDownloadQueue, sweepPartials } from './feeds/media-downloads';
 
 interface DownlinkData {
 	settings: DownlinkSettings;
@@ -125,6 +126,12 @@ export default class DownlinkPlugin extends Plugin {
 	 * podcast-index-health.ts.
 	 */
 	podcastIndexHealth = new DownlinkPodcastIndexHealth(() => this.events.trigger('data-changed'));
+	/**
+	 * The one lane every media download goes through — see media-downloads.ts. In memory only; what it
+	 * holds is an in-flight request, which `register` below tears down on unload so a reload mid-file
+	 * doesn't leave a stream writing into a folder the old instance owned.
+	 */
+	mediaDownloads = new MediaDownloadQueue();
 
 	async onload() {
 		const data = await this.loadPluginData();
@@ -176,6 +183,8 @@ export default class DownlinkPlugin extends Plugin {
 			}),
 		);
 
+		this.register(() => this.mediaDownloads.abortAll());
+
 		registerFeedFolderContextMenu(this);
 		registerFileExplorerBehaviors(this);
 		registerChannelNoteTabIcons(this);
@@ -226,6 +235,10 @@ export default class DownlinkPlugin extends Plugin {
 				// give the back catalogue's chapters tables the class styles.css reaches them
 				// through. Runs at most once per vault.
 				await claimChaptersCssClasses(this);
+				// A download cut short by a quit or a reload leaves a partial under the plugin's own folder;
+				// nothing resumes one, so every one found here is dead. Before the refresh that may start
+				// the next.
+				await sweepPartials(this);
 				await refreshDueFeeds(this);
 			})();
 			this.closeLegacyPlayerLeaves();

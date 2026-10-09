@@ -12,6 +12,7 @@ import { DESCRIPTION_HEADING, SHOW_NOTES_HEADING } from '../feeds/description-sy
 import { readSection } from '../feeds/note-sections';
 import { httpUrl } from '../utils/urls';
 import { playbackEpisodeFromFrontmatter } from '../utils/enclosure-selection';
+import { IMAGE_FILE_KEY, MEDIA_FILE_KEY, linkedFile } from '../feeds/media-downloads';
 import { CONTENT_KINDS } from './content-kind';
 import { formatCountry, formatDate, text } from './format';
 import {
@@ -74,13 +75,24 @@ export function syncNoteToPreview(plugin: DownlinkPlugin, file: TFile): void {
 			const feed = plugin.feedRegistry.getByFeedUrl(entry.feedUrl);
 			// <podcast:funding> is a channel-level tag, so the show's note is the only place it lands —
 			// read here for the same reason the cover is, and once for both.
-			const showFm = feed ? getChannelFrontmatter(plugin, feed) : undefined;
+			const showFile = feed ? getChannelNote(plugin, feed) : undefined;
+			const showFm = showFile ? plugin.app.metadataCache.getFileCache(showFile)?.frontmatter : undefined;
+			const episode = playbackEpisodeFromFrontmatter(fm, String(fm.title ?? file.basename));
+			// Downloaded files, where the note links to them — see src/feeds/media-downloads.ts. The
+			// art swaps in for its URL outright; the enclosure goes in beside its URL, so the player can
+			// fall back to the stream if the file turns out to be gone.
+			const localArt = localFileUrl(plugin, fm, IMAGE_FILE_KEY, file.path);
+			if (localArt) episode.imageUrl = localArt;
+			const localEnclosureUrl = localFileUrl(plugin, fm, MEDIA_FILE_KEY, file.path);
 			view.loadEpisode(
-				playbackEpisodeFromFrontmatter(fm, String(fm.title ?? file.basename)),
+				episode,
 				{
-					channelImageUrl: text(showFm?.['image-url']),
+					channelImageUrl:
+						(showFile && showFm ? localFileUrl(plugin, showFm, IMAGE_FILE_KEY, showFile.path) : undefined) ??
+						text(showFm?.['image-url']),
+					localEnclosureUrl,
 					kind,
-					rows: episodeRows(fm, file.path),
+					rows: episodeRows(fm, file.path, localEnclosureUrl !== undefined),
 					// The show's support links, on the episode the listener is actually playing. An
 					// episode is where a podcast asks for support — it's what they came for, and the
 					// show note is a note most listeners never open — so a funding target that only
@@ -136,7 +148,8 @@ export function syncNoteToPreview(plugin: DownlinkPlugin, file: TFile): void {
 			view.showInfoCard({
 				title: String(fm.title ?? file.basename),
 				kind,
-				artwork: [{ url: fm['image-url'] as string | undefined, label: 'Cover' }],
+				// The downloaded cover where the note links to one, else the publisher's URL.
+				artwork: [{ url: localFileUrl(plugin, fm, IMAGE_FILE_KEY, file.path) ?? text(fm['image-url']), label: 'Cover' }],
 				rows: podcastShowRows(fm),
 				actions: fundingActions(fm),
 				// Off the body, not the `description` property: a show's <description> is publisher HTML,
@@ -471,7 +484,7 @@ function playlistActions(fm: Record<string, unknown>): PreviewActionLink[] {
  * and not a sign of a failed parse. `sourcePath` is the episode note's own path, needed to resolve
  * the show wikilink the same way Obsidian would resolve it from inside that note.
  */
-function episodeRows(fm: Record<string, unknown>, sourcePath: string): PreviewMetaRow[] {
+function episodeRows(fm: Record<string, unknown>, sourcePath: string, downloaded: boolean): PreviewMetaRow[] {
 	const rows: PreviewMetaRow[] = [];
 
 	// refresh-feed.ts writes `podcast` as a wikilink to the show note, so this row can be a real
@@ -481,6 +494,9 @@ function episodeRows(fm: Record<string, unknown>, sourcePath: string): PreviewMe
 
 	pushRow(rows, 'Published', formatDate(fm.published));
 	pushRow(rows, 'Length', durationText(fm));
+	// Only where the episode plays from a file in the vault — a row saying "streamed" on every other
+	// episode would be a fact about the default.
+	if (downloaded) pushRow(rows, 'Media', 'Downloaded');
 	pushRow(rows, 'Season', formatNumber(fm['season-number']));
 	pushRow(rows, 'Episode', formatNumber(fm['episode-number']));
 	// Feeds carry itunes:episodeType lowercase ("full", "trailer", "bonus"); frontmatter keeps it
@@ -744,12 +760,25 @@ function capitalize(value: string | undefined): string | undefined {
 
 /** The feed's channel/show note's frontmatter — what an item note borrows from the note that owns it
  *  (a show's cover, a channel's avatar), and what the playlists hub builds its whole card out of. */
-function getChannelFrontmatter(plugin: DownlinkPlugin, feed: DownlinkFeed): Record<string, unknown> | undefined {
+function getChannelNote(plugin: DownlinkPlugin, feed: DownlinkFeed): TFile | undefined {
 	const channelEntry = plugin.manifestStore.get(feed.channelNoteDownlinkId);
 	const channelFile = channelEntry ? plugin.app.vault.getAbstractFileByPath(channelEntry.path) : undefined;
-	if (!(channelFile instanceof TFile)) return undefined;
+	return channelFile instanceof TFile ? channelFile : undefined;
+}
 
-	return plugin.app.metadataCache.getFileCache(channelFile)?.frontmatter;
+function getChannelFrontmatter(plugin: DownlinkPlugin, feed: DownlinkFeed): Record<string, unknown> | undefined {
+	const channelFile = getChannelNote(plugin, feed);
+	return channelFile ? plugin.app.metadataCache.getFileCache(channelFile)?.frontmatter : undefined;
+}
+
+/**
+ * A `media-file` / `image-file` link as a URL the browser engine can load, when the file is there.
+ * `getResourcePath` is the `app://` form Obsidian's own embeds use, mtime-stamped so a replaced file
+ * isn't served from cache.
+ */
+function localFileUrl(plugin: DownlinkPlugin, fm: Record<string, unknown>, key: string, sourcePath: string): string | undefined {
+	const target = linkedFile(plugin, fm, key, sourcePath);
+	return target ? plugin.app.vault.getResourcePath(target) : undefined;
 }
 
 function getChannelFrontmatterField(plugin: DownlinkPlugin, feed: DownlinkFeed, key: string): string | undefined {

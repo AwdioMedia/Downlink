@@ -18,10 +18,29 @@
 import { TFile, TFolder } from 'obsidian';
 import DownlinkPlugin from '../main';
 import { feedNetworkPath, podcastNetworks } from '../feeds/podcast-network';
+import { mediaFolderName } from '../feeds/media-downloads';
 
 export interface DownlinkDiskUsage {
 	bytes: number;
 	files: number;
+}
+
+/**
+ * What the download passes have put on disk, summed from the manifest's own records rather than
+ * walked — the one place that is right by construction whatever location the files went to. Under
+ * Obsidian's attachment location the folder is the user's and may hold anything, so the tile's
+ * folder measure can't claim it; this line can still say what Downlink's share of it is.
+ */
+export function downloadedMediaTotals(plugin: DownlinkPlugin): DownlinkDiskUsage {
+	const usage: DownlinkDiskUsage = { bytes: 0, files: 0 };
+	for (const entry of Object.values(plugin.manifestStore.toJSON())) {
+		for (const record of [entry.media, entry.image]) {
+			if (!record?.downloadedAt) continue;
+			usage.files += 1;
+			usage.bytes += record.bytes ?? 0;
+		}
+	}
+	return usage;
 }
 
 export function downlinkDiskUsage(plugin: DownlinkPlugin): DownlinkDiskUsage {
@@ -60,6 +79,11 @@ function diskUsageRoots(plugin: DownlinkPlugin): string[] {
 		if (networks.has(feedNetworkPath(feed))) continue;
 		roots.add(feed.episodeFolderPath);
 	}
+
+	// Downloads under Downlink's own folder are Downlink's to count. Under Obsidian's attachment
+	// location they are not walked: that folder is the user's, and may hold a great deal that isn't
+	// Downlink's — downloadedMediaTotals reports that share from the manifest instead.
+	if (plugin.settings.mediaLocation === 'downlink-folder') roots.add(mediaFolderName(plugin));
 
 	return [...roots].filter((path) => path !== '' && !isUnder(path, roots));
 }

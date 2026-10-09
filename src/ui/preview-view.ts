@@ -616,6 +616,8 @@ export class PreviewView extends ItemView {
 		episode: PodcastEpisode,
 		options?: {
 			channelImageUrl?: string;
+			/** The enclosure as a file in the vault, when it has been downloaded — see selectPlaybackTracks. */
+			localEnclosureUrl?: string;
 			kind?: PreviewKind;
 			rows?: PreviewMetaRow[];
 			actions?: PreviewActionLink[];
@@ -626,6 +628,7 @@ export class PreviewView extends ItemView {
 	): void {
 		const tracks = selectPlaybackTracks(episode, {
 			preferStandardVideoOverHls: this.plugin.settings.preferStandardVideoOverHls,
+			localEnclosureUrl: options?.localEnclosureUrl,
 		});
 
 		// The remembered choice leads, video by default, and resolveTrackKind falls back to whatever
