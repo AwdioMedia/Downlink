@@ -199,13 +199,22 @@ export function uniqueNotePath(vault: Vault, basePath: string, qualifiedPath?: s
  * The same, for any extension — a downloaded episode lands as `<stem>.mp3` beside no note at all, so
  * the suffix can't be assumed. `extension` is bare (`mp3`, not `.mp3`). Does not create the file.
  */
-export function uniqueFilePath(vault: Vault, basePath: string, extension: string, qualifiedPath?: string): string {
+export function uniqueFilePath(
+	vault: Vault,
+	basePath: string,
+	extension: string,
+	qualifiedPath?: string,
+	alsoTaken?: (path: string) => boolean,
+): string {
+	// `alsoTaken` is a second opinion beside the index — a downloaded file under an extension Obsidian
+	// doesn't index has no TFile, and only the disk can say it is there.
+	const taken = (path: string) => pathIsTaken(vault, path) || alsoTaken?.(path) === true;
 	let candidate = `${basePath}.${extension}`;
-	if (pathIsTaken(vault, candidate)) {
+	if (taken(candidate)) {
 		const stem = qualifiedPath ?? basePath;
 		candidate = `${stem}.${extension}`;
 		let suffix = 2;
-		while (pathIsTaken(vault, candidate)) {
+		while (taken(candidate)) {
 			candidate = `${stem} ${suffix}.${extension}`;
 			suffix++;
 		}

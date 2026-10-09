@@ -34,7 +34,8 @@ const EXTENSION_BY_MIME: Record<string, string> = {
 	'audio/flac': 'flac',
 	'audio/x-flac': 'flac',
 	'video/mp4': 'mp4',
-	'video/x-m4v': 'm4v',
+	// An .m4v is an MP4 container under Apple's name. Obsidian indexes .mp4 and not .m4v, so it lands as the one it can see.
+	'video/x-m4v': 'mp4',
 	'video/quicktime': 'mov',
 	'video/webm': 'webm',
 	'image/jpeg': 'jpg',
@@ -46,6 +47,19 @@ const EXTENSION_BY_MIME: Record<string, string> = {
 
 /** Every extension the map above can produce — what a URL path's suffix is checked against. */
 const KNOWN_EXTENSIONS = new Set(Object.values(EXTENSION_BY_MIME));
+
+/** The extensions an enclosure can land under — what a note's own download is looked for by. */
+export const MEDIA_EXTENSIONS: readonly string[] = extensionsFor(['audio/', 'video/']);
+/** The extensions an image can land under. Kept apart from the media ones so `Episode 12.jpg` is never taken for the enclosure. */
+export const IMAGE_EXTENSIONS: readonly string[] = extensionsFor(['image/']);
+
+function extensionsFor(prefixes: string[]): string[] {
+	const extensions = new Set<string>();
+	for (const [mime, extension] of Object.entries(EXTENSION_BY_MIME)) {
+		if (prefixes.some((prefix) => mime.startsWith(prefix))) extensions.add(extension);
+	}
+	return [...extensions];
+}
 
 /**
  * A `Content-Type` that says nothing about the bytes. `text/*` is here on purpose: for a media URL it

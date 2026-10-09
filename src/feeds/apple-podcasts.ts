@@ -10,8 +10,9 @@
 // XML, exactly as it is for a URL the user pasted. Nothing Apple says about a show is ever written
 // into a note — not even the extra fields the artwork viewer's caption reads.
 //
-// The Podcast Index is the richer second source, and it's next — it needs a user-supplied API key,
-// so it can't be the default the way this is. See ROADMAP.md.
+// The Podcast Index is the richer second source, reached through a proxy Downlink operates
+// (search.downlink.io), because its terms don't allow a key in a public bundle — see
+// src/feeds/podcast-index.ts. Off by default, since a search term then leaves for a server of ours.
 //
 // Search is off unless the user asks for it (see `searchApplePodcasts` in settings.ts). The only
 // thing that ever leaves the vault is the search term the user typed.

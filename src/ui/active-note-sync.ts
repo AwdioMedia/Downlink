@@ -80,16 +80,20 @@ export function syncNoteToPreview(plugin: DownlinkPlugin, file: TFile): void {
 			const episode = playbackEpisodeFromFrontmatter(fm, String(fm.title ?? file.basename));
 			// Downloaded files, where the note links to them — see src/feeds/media-downloads.ts. The
 			// art swaps in for its URL outright; the enclosure goes in beside its URL, so the player can
-			// fall back to the stream if the file turns out to be gone.
+			// fall back to the stream if the file turns out to be gone. An episode whose art *is* the
+			// show's cover (the coverShared case, which gets no file of its own) takes the downloaded
+			// cover the same way, so opening it asks the publisher's image host for nothing.
+			const localCover = showFile && showFm ? localFileUrl(plugin, showFm, IMAGE_FILE_KEY, showFile.path) : undefined;
 			const localArt = localFileUrl(plugin, fm, IMAGE_FILE_KEY, file.path);
 			if (localArt) episode.imageUrl = localArt;
+			else if (localCover && episode.imageUrl !== undefined && episode.imageUrl === text(showFm?.['image-url'])) {
+				episode.imageUrl = localCover;
+			}
 			const localEnclosureUrl = localFileUrl(plugin, fm, MEDIA_FILE_KEY, file.path);
 			view.loadEpisode(
 				episode,
 				{
-					channelImageUrl:
-						(showFile && showFm ? localFileUrl(plugin, showFm, IMAGE_FILE_KEY, showFile.path) : undefined) ??
-						text(showFm?.['image-url']),
+					channelImageUrl: localCover ?? text(showFm?.['image-url']),
 					localEnclosureUrl,
 					kind,
 					rows: episodeRows(fm, file.path, localEnclosureUrl !== undefined),

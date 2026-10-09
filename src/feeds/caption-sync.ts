@@ -82,7 +82,7 @@ export function captionsGate(plugin: DownlinkPlugin, feed: DownlinkFeed, options
 	if (!options.ignoreSwitch && feed.ingestCaptions !== true) return { ok: false, reason: 'off' };
 
 	const state = youtubeAccountState(plugin);
-	if (state.state === 'client-missing') return { ok: false, reason: 'client-missing' };
+	if (state.state === 'client-missing') return { ok: false, reason: 'client-missing', account: state.account };
 	if (state.state === 'none') return { ok: false, reason: 'no-account' };
 	// The channel test comes before the keychain one on purpose: for a feed that isn't the connected
 	// account's, a missing token here is beside the point — captions could never work for it either way,

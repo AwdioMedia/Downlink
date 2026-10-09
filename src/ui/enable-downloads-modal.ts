@@ -36,8 +36,8 @@ export class EnableDownloadsModal extends Modal {
 		points.createEl('li', {
 			text:
 				this.kind === 'episodes'
-					? 'New episodes are downloaded as they are ingested, one at a time, a few per refresh. Episodes already in your vault are not — each show has a “Download back catalogue” button in its own settings for that.'
-					: 'New show covers and episode art are downloaded as they are ingested. Art for notes already in your vault is not — each show has a “Download back catalogue” button in its own settings for that.',
+					? 'New episodes are downloaded as they are ingested, one at a time, a few per refresh. Episodes already in your vault are not, and nor is the catalogue of a show you add later — each show has a “Download back catalogue” button in its own settings for those.'
+					: 'New episode art is downloaded as episodes are ingested, and each show you follow gets its cover once, on its next refresh. Art for episodes already in your vault is not — each show has a “Download back catalogue” button in its own settings for that.',
 		});
 		points.createEl('li', {
 			text:

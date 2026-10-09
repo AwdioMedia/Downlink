@@ -263,7 +263,7 @@ Caption ingestion (see CLAUDE.md, "YouTube captions, and the account behind them
 
   The original research, kept because it is what the refusal rests on: Google's OAuth policy forbids committing client credentials to a public repository, so the secret would live in a Cloudflare Worker like the Podcast Index key — one that sees every user's refresh token on every hourly refresh, a heavier claim than forwarding a search term. The sensitive scope needs Google's app verification (brand verification, then sensitive-scope review: a verified domain, a privacy policy on it, a demo video of the consent flow, a written scope justification; typically days to a few weeks), and until then only test users added by email can connect, with tokens expiring every 7 days. And YouTube charges quota to the client's project, so every user's captions would draw on one 10,000-unit pool — 40 videos a day across everyone — until a quota extension is granted after a compliance audit, which reviews how the app stores YouTube data against Developer Policy III.E.4's 30-day cap. Downlink's permanent local archive is the question that audit would put on the table. Build it only with verification and a grant in hand.
 - **Creator edits and the auto-generated → creator upgrade.** A track corrected on YouTube, or a creator uploading a real track over the auto-generated one Downlink already ingested, is never noticed: re-checking costs 50 units a video and re-downloading 200, and a 500-video channel re-checked weekly would be 25,000 units a week. The shape it would take is the `transcript` review kind opened to YouTube feeds, with a per-feed "Re-check captions" button in the Reorganize/Relink mould that lists the auto-generated-only videos within the same budget and offers a found creator track as a diff. Needs a cheaper change signal first; `captions.list`'s `lastUpdated` is one, but reading it is the 50 units.
-- **Several accounts, brand channels, and per-device connections.** One connected account per vault today. A manager of several channels — each a brand account, so each its own sign-in — connects them one at a time, and the connection lives on the device that made it (the record syncs, the token doesn't). A list of accounts keyed by channel id, and a "connect on this device" step per machine, would remove both limits. The per-device behaviour of the API key, the client secret and this token is pinned down by `QA.md`, run on a vault shared over a network folder; the same cases over **Obsidian Sync** — sync lag, conflict copies instead of silent overwrite, a device that was open when a sync landed — are written there as a deferred pass and wait on a Sync subscription or trial.
+- **Several accounts, brand channels, and per-device connections.** One connected account per vault today. A manager of several channels — each a brand account, so each its own sign-in — connects them one at a time, and the connection lives on the device that made it (the record syncs, the token doesn't). A list of accounts keyed by channel id, and a "connect on this device" step per machine, would remove both limits. The per-device behaviour of the API key, the client secret and this token was pinned down by a manual pass on a vault shared over a network folder; the same cases over **Obsidian Sync** — sync lag, conflict copies instead of silent overwrite, a device that was open when a sync landed — are a deferred pass waiting on a Sync subscription or trial.
 - **`onBehalfOfContentOwner`** for CMS users acting for a content owner. Both caption endpoints accept it; nothing here sends it.
 
 ### Filtering shorts out of a channel's library
@@ -964,21 +964,24 @@ behave differently is worse than one that isn't drawn.
 
 Shipped 2026-10-09 on the `local-downloads` branch, podcasts only: two opt-in switches under
 Settings → Advanced (episode files; artwork) with per-feed inherit dropdowns, a confirm modal on
-turning either on, a `Downlink Media` folder mirroring the feed folders (or Obsidian's own attachment
-location), the note bound to its file by a `media-file` / `image-file` frontmatter wikilink, a
-bounded pass at the end of each refresh for the episodes that refresh created, a per-show "Download
-back catalogue" button with a size estimate, and Preview playing the file when it is there with the
-stream as its fallback. The design and every rule it rests on are in `.claude/rules/media-downloads.md`;
-the manual QA list is in `QA.md`.
+turning either on from either door, a `Downlink Media` folder mirroring the feed folders (or
+Obsidian's own attachment location), the note bound to its file by a `media-file` / `image-file`
+frontmatter wikilink, a bounded pass at the end of each refresh for the episodes that refresh created
+(never a show's first ingestion — that is its catalogue, and the button's), a per-show "Download back
+catalogue" button with a size estimate, and Preview opening on the file when it is there, whichever
+track it is, with the stream as its fallback. The design and every rule it rests on are in
+`.claude/rules/media-downloads.md`.
 
 What was deliberately left for later, each waiting on someone to want it:
 
 - **Non-HLS `<podcast:alternateEnclosure>` files** — a plain `video/mp4` beside an audio enclosure. A
   third switch, the same pass; the enclosure is what shipped because it is the file the chapters and
   transcript are timed to and the one every podcast app receives.
-- **Chapter art.** The URLs live in the `# Chapters` body table, which Downlink doesn't rewrite, and
-  `httpUrl` drops vault paths from that column — so it needs a manifest-held URL→file map that Preview
-  consults rather than a table rewrite. Dozens of files per episode, often the same image repeated.
+- **Chapter art.** The URLs live in the `# Chapters` body table, which only an Accept-mode chapters
+  update ever rewrites, and `httpUrl` drops vault paths from that column — so it needs a manifest-held
+  URL→file map that Preview consults rather than a table rewrite. Dozens of files per episode, often
+  the same image repeated. Until then a chapter's image is fetched from the publisher as it comes up,
+  the one request playing a downloaded file still makes; PRIVACY.md says so.
 - **`Range` resume** on a partial. Today a download cut short starts over; the partial lives under the
   plugin's own folder and is swept at startup.
 - **A Review kind for `media.sourceMovedAt`.** An `enclosure-url` that changes after download is
@@ -993,6 +996,12 @@ What was deliberately left for later, each waiting on someone to want it:
   (2026-10-08): a channel's art can't "go down" the way a podcast host can, and it keeps the feature
   clear of YouTube's terms on downloading content. Video files are refused outright: no API path, and
   channel owners have YouTube Studio and Takeout.
+- **The download pass outside the refresh loop.** `syncMediaDownloads` is awaited at the end of
+  `refreshFeed`, and `refreshEach` awaits one feed after another, so several opted-in feeds due at
+  once can each hold the next feed's metadata ingestion for up to the pass's ten-minute budget.
+  Detaching it means the Notice clause and the `media-downloaded` activity record move into the pass,
+  with the lane (`isBusy`) still keeping two from running at once. Waiting on a vault where the wait
+  is felt: with only new episodes reaching the pass, it is usually empty or a file or two.
 
 ---
 

@@ -28,6 +28,7 @@ import { needsLibraryWalk } from '../feeds/youtube-library';
 import { CAPTIONS_PER_REFRESH, CaptionsGate, captionStatusLine, captionsGate } from '../feeds/caption-sync';
 import { accountLabel, youtubeReconnectDue } from '../feeds/youtube-oauth';
 import { promptPlaylistLinks, promptPodcastLinks } from './link-podcast-modal';
+import { confirmEnableDownloads, DownloadKind } from './enable-downloads-modal';
 import { UPDATE_KINDS, storedUpdateMode, updateModeChoices, updateModeFor } from '../feeds/update-mode';
 import {
 	backCatalogue,
@@ -657,8 +658,10 @@ export class FeedSettingsModal extends Modal {
 	/**
 	 * The per-feed half of the two download switches, and the only door to the back catalogue.
 	 *
-	 * Two inherit dropdowns in the mould above, a status line read off the notes and the manifest, and a
-	 * "Download back catalogue" button in the Reorganize mould: per feed, no command-palette equivalent,
+	 * Two inherit dropdowns in the mould above — each confirming on the way from off to on exactly as the
+	 * vault switch does, since it is the other door to the same disk — a status line read off the notes
+	 * and the manifest, and a "Download back catalogue" button in the Reorganize mould: per feed, no
+	 * command-palette equivalent,
 	 * asked where the switch was just changed. The button confirms first with a count and an estimate,
 	 * because this is the one gesture in Downlink that can write gigabytes. It is dead while neither
 	 * switch is on for the feed — there is nothing it could fetch — with the reason in a warning line,
@@ -668,6 +671,7 @@ export class FeedSettingsModal extends Modal {
 		const inheritDropdown = (
 			setting: Setting,
 			key: 'downloadEpisodes' | 'downloadArtwork',
+			kind: DownloadKind,
 			inForce: () => boolean,
 			onChange: () => void,
 		) =>
@@ -675,7 +679,17 @@ export class FeedSettingsModal extends Modal {
 				const inherited = this.plugin.settings[key] ? 'on' : 'off';
 				dropdown.addOption('on', inherited === 'on' ? 'On (default)' : 'On');
 				dropdown.addOption('off', inherited === 'off' ? 'Off (default)' : 'Off');
+				let reverting = false;
 				dropdown.setValue(inForce() ? 'on' : 'off').onChange(async (value) => {
+					if (reverting) return;
+					// Asked only on the way from off to on, and only here is "On" in force whatever the vault
+					// default says. Cancelling puts the dropdown back and writes nothing.
+					if (value === 'on' && !inForce() && !(await confirmEnableDownloads(this.app, kind))) {
+						reverting = true;
+						dropdown.setValue('off');
+						reverting = false;
+						return;
+					}
 					feed[key] = value === inherited ? undefined : value === 'on';
 					await this.plugin.feedRegistry.update(feed);
 					onChange();
@@ -700,6 +714,7 @@ export class FeedSettingsModal extends Modal {
 						'default. Turning it off stops new downloads and removes nothing.',
 				),
 			'downloadEpisodes',
+			'episodes',
 			() => downloadsEpisodes(feed, this.plugin.settings.downloadEpisodes),
 			syncButton,
 		);
@@ -708,6 +723,7 @@ export class FeedSettingsModal extends Modal {
 				.setName('Download artwork')
 				.setDesc('Save this show’s cover and its new episodes’ own art into your vault. Overrides the global default.'),
 			'downloadArtwork',
+			'artwork',
 			() => downloadsArtwork(feed, this.plugin.settings.downloadArtwork),
 			syncButton,
 		);

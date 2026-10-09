@@ -288,8 +288,12 @@ export function hasYouTubeOAuthClient(plugin: DownlinkPlugin): boolean {
 }
 
 export type YouTubeAccountState =
-	/** No account, and no client to connect one with. */
-	| { state: 'client-missing' }
+	/**
+	 * No client to connect with — or, with `account` set, to refresh the connection with: the record
+	 * synced in, and this device has no client ID or no secret for it, so a Reconnect would fail with
+	 * `invalid_client` before the keychain was even asked. The first thing to do is the client rows.
+	 */
+	| { state: 'client-missing'; account?: DownlinkYouTubeAccount }
 	| { state: 'none' }
 	| { state: 'connected'; account: DownlinkYouTubeAccount }
 	/** The last refresh was refused: revoked, or expired under a consent screen still in Testing. */
@@ -306,7 +310,11 @@ export type YouTubeAccountState =
  */
 export function youtubeAccountState(plugin: DownlinkPlugin): YouTubeAccountState {
 	const account = plugin.settings.youtubeAccount;
-	if (!account) return hasYouTubeOAuthClient(plugin) ? { state: 'none' } : { state: 'client-missing' };
+	// The client first, account or not: a token is only ever refreshed through it, so without one the
+	// keychain's answer about the token is beside the point and "connected" would be a state that
+	// fails on its first use.
+	if (!hasYouTubeOAuthClient(plugin)) return account ? { state: 'client-missing', account } : { state: 'client-missing' };
+	if (!account) return { state: 'none' };
 
 	const secrets = plugin.app.secretStorage?.listSecrets() ?? [];
 	if (!secrets.includes(account.secretId)) return { state: 'secret-missing', account };

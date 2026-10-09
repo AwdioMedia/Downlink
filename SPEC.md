@@ -121,12 +121,19 @@ Two video sources can compete — an HLS alternate and a standard mp4. HLS wins 
 The setting decides only *which of two video sources* wins. It never decides whether video is chosen
 at all, and it has no effect on an episode with only one video source.
 
+One thing outranks the setting: a standard video enclosure that has been **downloaded** into the
+vault (`local` on the source — see `.claude/rules/media-downloads.md`) wins its slot whatever the
+toggle says. The file is what the download was for, and the HLS stream is dropped rather than kept
+behind it.
+
 ### Fallback
 
-The losing video source becomes the winner's `fallback` — but **only when the winner is HLS**. hls.js
-giving up is the only code path that ever reaches a fallback; a plain mp4 that fails to load fails
-inside the media element with nothing to hand off to. Attaching a fallback the other way round would
-be a promise nothing can keep.
+A `fallback` is attached only where the player has a route to one, and there are two. The losing
+video source sits behind an **HLS** winner, reached when hls.js gives up. The publisher's URL sits
+behind a **downloaded file**, reached through the media element's own `error` event when the file
+turns out to be unplayable — gone, most likely — so playback resumes as the stream at the same
+position. A plain remote mp4 that fails to load fails inside the media element with nothing to hand
+off to, and carries none: attaching one there would be a promise nothing can keep.
 
 The fallback is always the **same kind** as the source it backs. A failed HLS video falls back to
 video, never sideways into the audio track — silently swapping what the user is watching for
@@ -378,6 +385,7 @@ The Preview panel is a preview.
 | Episode publishes | Opens on | Toggle |
 |---|---|---|
 | Audio + video | **Video** | Yes |
+| Audio + video, audio downloaded | **Audio** — the file | Yes |
 | Audio only | Audio | No |
 | Video only | Video | No |
 
@@ -386,6 +394,10 @@ shipping an HLS alternate beside an audio enclosure is shipping a show meant to 
 enclosure is audio because that's the constraint every podcast app imposes, and Preview doesn't have
 it. An earlier build read the enclosure type instead, which made an audio-first feed with video
 alternates open on audio forever — precisely the case the toggle exists to serve.
+
+A downloaded file is the one thing that displaces that default: when the episode's audio is in the
+vault and its video is only streamed, Preview opens on the audio (`defaultTrackFor`), because the
+file is what the download was for. A track chosen during the session still wins over it.
 
 `resolveTrackKind` corrects the default down to whatever the episode actually publishes, so the
 default is a preference rather than an assertion.
@@ -499,7 +511,9 @@ without reading that first.
 **Local downloads.** Streaming is the default. A downloaded enclosure (`.claude/rules/media-downloads.md`)
 takes the enclosure's slot in `selectPlaybackTracks` through `localEnclosureUrl`, with the publisher's URL
 as its fallback — the second source after HLS to carry one, reached through the element's own `error`
-rather than hls.js. Nothing here downloads HLS: a manifest of segments is not a file.
+rather than hls.js. A downloaded video wins its slot over HLS whatever the toggle says, and a downloaded
+audio beside a streamed video is the track the episode opens on (see Defaults). Nothing here downloads
+HLS: a manifest of segments is not a file.
 
 ---
 

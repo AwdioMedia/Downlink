@@ -113,7 +113,7 @@ section.
 | Podcast Index search terms *(off by default)* | `search.downlink.io`, a server I operate | As you type, on a short delay, once switched on | Nothing |
 | Artwork | The publisher's server, Apple's image servers, YouTube's image servers | When a note or a search result is shown | Nothing |
 | Audio and video, streamed | The publisher's server, and any analytics service it routes through | **Only when you press play** | Nothing |
-| Audio, video and artwork, downloaded *(off by default)* | The publisher's server, and any analytics service it routes through | At refresh time, for new episodes of a show you have switched downloads on for; the back catalogue only when you press the button | The file itself, in your vault |
+| Audio, video and artwork, downloaded *(off by default)* | The publisher's server, and any analytics service it routes through | At refresh time, for new episodes of a show you have switched downloads on for (and each show's cover, once); the back catalogue only when you press the button. The file lands in your vault | Nothing |
 | YouTube's player | `youtube-nocookie.com`, Google's privacy-enhanced embed | When a video note is shown | Nothing |
 
 ### Opening a note is not a request
@@ -130,13 +130,16 @@ nothing about you until you play.
 ### Downloads
 
 Switching on **Download episode files** or **Download artwork** (Settings → Advanced, or a show's
-own settings) is the one way Downlink fetches a media file without you pressing play. It then
-downloads each *new* episode's file as the episode is ingested, a few per refresh, and the back
-catalogue only when you press the button for it — never on its own. Each download is a request to
-the publisher's server, through whatever analytics services sit in front of it, and those services
-count it exactly as they count a download by any podcast app. The request carries Downlink's own
-User-Agent (below). Nothing about it reaches me. Once the file is in your vault, playing it sends
-nothing anywhere.
+own settings — you confirm first either way) is the one way Downlink fetches a media file without
+you pressing play. It then downloads each *new* episode's file as the episode is ingested, a few per
+refresh, and the back catalogue only when you press the button for it — never on its own, though a
+back-catalogue run cut short by quitting Obsidian is finished by the refreshes that follow, a few
+files each. With artwork on, every show you follow also gets its cover, once. Each download is a
+request to the publisher's server, through whatever analytics services sit in front of it, and those
+services count it exactly as they count a download by any podcast app. The request carries
+Downlink's own User-Agent (below). Nothing about it reaches me. Once the file is in your vault,
+playing it sends nothing anywhere — with one exception: an episode's chapter art stays on the
+publisher's server and is fetched as each chapter comes up, exactly as it is when streaming.
 
 ### Artwork
 
@@ -149,7 +152,8 @@ no cookie.
 ### User-Agent
 
 Each request Downlink makes itself carries a User-Agent identifying the plugin and its version —
-`Downlink/1.0.0 (Obsidian plugin; +https://downlink.io)`. That exists so a publisher reading their
+`Downlink/<version> (Obsidian plugin; +https://downlink.io)`, with the installed version in place of
+`<version>`. That exists so a publisher reading their
 own server logs can see what has been polling them, which is the same courtesy any podcast app
 extends. It travels one way. Nothing is sent back to me.
 
@@ -248,10 +252,13 @@ stops it; Downlink asks you to confirm, then drops the feed from its list, and l
 note alone.
 
 Downloaded files are the same: turning a download switch off stops new downloads and removes
-nothing, and deleting a note leaves its file where it is. The one way a downloaded file is ever
+nothing, and deleting a note leaves its file where it is — a note the next refresh re-creates binds
+back to that file rather than fetching it again. The one way a file that has gone missing is ever
 fetched again is the back-catalogue button.
 
-To remove everything: delete the notes and the media folder yourself, disconnect any YouTube
+To remove everything: delete the notes and the media folder yourself (`Downlink Media` at the root
+of your vault unless you renamed it in settings, or the downloaded files in your attachment folder if
+you chose that location), disconnect any YouTube
 account in settings, and uninstall the plugin, which removes `data.json`. Keychain entries you created yourself are yours to
 delete under **Settings → Keychain**.
 

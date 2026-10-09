@@ -4,7 +4,7 @@ Downlink is a community plugin for the note taking app Obsidian. Downlink contin
 # Code
 - You will write code in TypeScript and JavaScript.
 - Use DOMParser and XPath to parse XML from RSS feeds.
-- Users will supply their own secret API keys for YouTube and the Podcast Index. Users will keep keys in their Obsidian Keychains. You will use the secret keys to fetch metadata from YouTube and the Podcast Index. 
+- Users will supply their own secret API key for YouTube, kept in their Obsidian Keychain; you will use it to fetch metadata from YouTube. Podcast Index search goes through a proxy Downlink operates (`search.downlink.io`, source in `worker/`) and needs no user key. 
 
 # Tags
 - **Downlink does not use tags.** Obsidian users hold strong opinions on how best to implement tags in their vaults and we don't want to muddy up your systems. We use folders out of necessity, but won't complicate your vaults much more than that.

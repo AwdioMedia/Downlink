@@ -6,9 +6,11 @@
 //
 // **Candidacy is a stamp, never a scan.** An entry is downloaded only once `media.requestedAt` (or
 // `image.requestedAt`) is set — by the refresh that created the note, when the policy was on for that
-// feed, or by the back-catalogue button in the feed's settings. So switching downloads on reaches new
-// episodes only, which is what every other switch in Downlink does, and the back catalogue is a
-// gesture per show. A "newest first across the manifest" scan, the captions precedent, would have
+// feed and the feed had been refreshed before, or by the back-catalogue button in the feed's settings.
+// So switching downloads on reaches new episodes only, which is what every other switch in Downlink
+// does, and the back catalogue is a gesture per show: a show's first ingestion *is* its catalogue, so
+// that refresh stamps nothing and the button, with its count and estimate, is the one way those
+// episodes are fetched. A "newest first across the manifest" scan, the captions precedent, would have
 // downloaded every episode in the vault the moment the toggle moved.
 //
 // **One download at a time, vault-wide.** `MediaDownloadQueue` is a single lane: the refresh pass
@@ -23,14 +25,14 @@
 // manifest, since only a note can carry a `downlink-id`.
 
 import { FileSystemAdapter, normalizePath, Notice, requestUrl, TFile } from 'obsidian';
-import { promises as fsp } from 'fs';
+import { existsSync, promises as fsp, statSync } from 'fs';
 import { dirname, join } from 'path';
 import DownlinkPlugin from '../main';
 import { DownlinkFeed, DownlinkManifestEntry } from '../types';
 import { ProgressNotice } from '../ui/progress-notice';
 import { DownloadError, downloadToFile, hostOf } from '../utils/download-to-file';
 import { formatBytes } from '../ui/format';
-import { extensionFor, isTextContentType } from '../utils/media-extensions';
+import { extensionFor, IMAGE_EXTENSIONS, isTextContentType, MEDIA_EXTENSIONS } from '../utils/media-extensions';
 import { ensureFolder, uniqueFilePath } from '../utils/vault-paths';
 import { resolveLink } from '../utils/wikilinks';
 import { downlinkUserAgent } from './user-agent';
@@ -166,7 +168,7 @@ function requestCover(plugin: DownlinkPlugin, feed: DownlinkFeed): boolean {
 	if (!file) return false;
 	const fm = plugin.app.metadataCache.getFileCache(file)?.frontmatter;
 	if (typeof fm?.['image-url'] !== 'string') return false;
-	if (linkedFile(plugin, fm, IMAGE_FILE_KEY, file.path)) return false;
+	if (linkedFilePresent(plugin, fm, IMAGE_FILE_KEY, file.path)) return false;
 	entry.image = { requestedAt: new Date().toISOString() };
 	return true;
 }
@@ -213,9 +215,9 @@ export async function syncMediaDownloads(
 	const artwork = downloadsArtwork(feed, plugin.settings.downloadArtwork);
 	if (!episodes && !artwork) return undefined;
 
-	if (artwork && requestCover(plugin, feed)) await plugin.manifestStore.save();
-
-	const candidates = await candidateJobs(plugin, feed);
+	const stampedCover = artwork && requestCover(plugin, feed);
+	const { jobs: candidates, settled } = await candidateJobs(plugin, feed, { episodes, artwork });
+	if (stampedCover || settled > 0) await plugin.manifestStore.save();
 	const summary: MediaDownloadSummary = { episodes: 0, images: 0, failed: 0, remaining: candidates.length };
 	if (candidates.length === 0) return summary;
 
@@ -239,7 +241,7 @@ export async function syncMediaDownloads(
 			try {
 				outcome =
 					job.kind === 'media'
-						? await downloadEpisodeMedia(plugin, job.entry, job.file, signal, (text) => options.progress.update(`${label} ${text}`))
+						? await downloadEpisodeMedia(plugin, feed, job.entry, job.file, signal, (text) => options.progress.update(`${label} ${text}`))
 						: await downloadImage(plugin, feed, job.entry, job.file, job.basename);
 			} finally {
 				await plugin.manifestStore.save();
@@ -281,30 +283,54 @@ function wants(job: DownloadJob): boolean {
 	return job.kind === 'media' ? wantsMedia(job.entry) : wantsImage(job.entry);
 }
 
-/** Every wanted file for this feed, in the order the pass takes them. */
-async function candidateJobs(plugin: DownlinkPlugin, feed: DownlinkFeed): Promise<DownloadJob[]> {
+/** Which of the two kinds the feed's policy has on — what the pass may start this time. */
+interface DownloadPolicy {
+	episodes: boolean;
+	artwork: boolean;
+}
+
+/**
+ * Every wanted file for this feed, in the order the pass takes them, under the policy in force. A
+ * stamp made while a switch was on is kept but not acted on while that switch is off — that is what
+ * "turning it off stops new downloads" means for a kind whose other half stays on, and what lets the
+ * switch coming back on resume what was asked. An episode whose art is the show's cover is settled
+ * here rather than spending one of the batch's slots on a job that would fetch nothing; `settled`
+ * says how many, so the caller can save them.
+ */
+async function candidateJobs(
+	plugin: DownlinkPlugin,
+	feed: DownlinkFeed,
+	policy: DownloadPolicy,
+): Promise<{ jobs: DownloadJob[]; settled: number }> {
 	const jobs: DownloadJob[] = [];
+	let settled = 0;
 
 	const cover = plugin.manifestStore.get(feed.channelNoteDownlinkId);
 	const coverFile = cover ? plugin.manifestStore.fileOf(cover) : undefined;
-	if (cover && coverFile && wantsImage(cover)) {
+	if (policy.artwork && cover && coverFile && wantsImage(cover)) {
 		jobs.push({ kind: 'image', entry: cover, file: coverFile, basename: COVER_BASENAME, what: 'the cover', order: Number.POSITIVE_INFINITY });
 	}
 
+	const coverUrl = policy.artwork ? showCoverUrl(plugin, feed) : undefined;
 	for (const entry of plugin.manifestStore.getByFeedUrl(feed.feedUrl)) {
 		if (entry.contentType !== 'podcast-episode') continue;
-		const media = wantsMedia(entry);
-		const image = wantsImage(entry);
+		const media = policy.episodes && wantsMedia(entry);
+		let image = policy.artwork && wantsImage(entry);
 		if (!media && !image) continue;
 		const file = plugin.manifestStore.fileOf(entry);
 		if (!file) continue;
 		const fm = await noteFrontmatter(plugin, file);
+		if (image && entry.image && coverUrl !== undefined && fm?.['image-url'] === coverUrl) {
+			entry.image.coverShared = true;
+			settled++;
+			image = false;
+		}
 		const order = timestamp(fm?.published);
 		if (media) jobs.push({ kind: 'media', entry, file, basename: file.basename, what: 'the episode file', order });
 		if (image) jobs.push({ kind: 'image', entry, file, basename: file.basename, what: 'the episode art', order });
 	}
 
-	return jobs.sort((a, b) => b.order - a.order);
+	return { jobs: jobs.sort((a, b) => b.order - a.order), settled };
 }
 
 type ItemOutcome =
@@ -318,6 +344,7 @@ type ItemOutcome =
 
 async function downloadEpisodeMedia(
 	plugin: DownlinkPlugin,
+	feed: DownlinkFeed,
 	entry: DownlinkManifestEntry,
 	file: TFile,
 	signal: AbortSignal,
@@ -330,7 +357,7 @@ async function downloadEpisodeMedia(
 
 	// A manifest that lost its record for a file still on disk: the link is the record, so the file is
 	// simply claimed. Never re-fetched.
-	if (fm && linkedFile(plugin, fm, MEDIA_FILE_KEY, file.path)) {
+	if (fm && linkedFilePresent(plugin, fm, MEDIA_FILE_KEY, file.path)) {
 		media.downloadedAt = now;
 		return { status: 'settled' };
 	}
@@ -341,6 +368,20 @@ async function downloadEpisodeMedia(
 		media.failedAt = now;
 		media.lastError = 'The note has no enclosure URL.';
 		return { status: 'failed', stop: false, reason: media.lastError };
+	}
+
+	// A note deleted and re-created by the next refresh has no link, but the file its predecessor
+	// downloaded is still where this note's own download would land. Bound to it rather than fetched
+	// again beside it: the note is new, the file was never gone.
+	const existing = existingMediaFile(plugin, feed, file, file.basename, 'media');
+	if (existing) {
+		await writeFileLink(plugin, file, fm, MEDIA_FILE_KEY, existing.path);
+		media.downloadedAt = now;
+		media.sourceUrl = url;
+		media.bytes = existing.bytes;
+		delete media.failedAt;
+		delete media.lastError;
+		return { status: 'settled' };
 	}
 
 	const adapter = fileSystemAdapter(plugin);
@@ -402,7 +443,7 @@ async function downloadImage(
 	const fm = await noteFrontmatter(plugin, file);
 	const now = new Date().toISOString();
 
-	if (fm && linkedFile(plugin, fm, IMAGE_FILE_KEY, file.path)) {
+	if (fm && linkedFilePresent(plugin, fm, IMAGE_FILE_KEY, file.path)) {
 		image.downloadedAt = now;
 		return { status: 'settled' };
 	}
@@ -419,6 +460,18 @@ async function downloadImage(
 	// <itunes:image> to the cover, and the Preview already falls back to it.
 	if (entry.contentType === 'podcast-episode' && url === showCoverUrl(plugin, feed)) {
 		image.coverShared = true;
+		return { status: 'settled' };
+	}
+
+	// The claim an enclosure makes, one file over: a re-created note finds the art its predecessor downloaded.
+	const existing = existingMediaFile(plugin, feed, file, basename, 'image');
+	if (existing) {
+		await writeFileLink(plugin, file, fm, IMAGE_FILE_KEY, existing.path);
+		image.downloadedAt = now;
+		image.sourceUrl = url;
+		image.bytes = existing.bytes;
+		delete image.failedAt;
+		delete image.lastError;
 		return { status: 'settled' };
 	}
 
@@ -488,11 +541,75 @@ async function mediaTargetPath(plugin: DownlinkPlugin, note: TFile, basename: st
 	if (plugin.settings.mediaLocation === 'obsidian-attachments') {
 		return normalizePath(await fileManager.getAvailablePathForAttachment(`${basename}.${extension}`, note.path));
 	}
-	const noteFolder = note.parent?.path ?? '';
-	const folder = noteFolder && noteFolder !== '/' ? `${mediaFolderName(plugin)}/${noteFolder}` : mediaFolderName(plugin);
+	const folder = mediaFolderFor(plugin, note);
 	// createFolder makes intermediate folders, so one call covers the whole mirror path.
 	await ensureFolder(vault, folder);
-	return uniqueFilePath(vault, `${folder}/${basename}`, extension);
+	// The index alone can't say a path is free: a file under an extension Obsidian doesn't index
+	// (`.aac`) has no TFile, and a rename over it would be the one way Downlink ever lost a download.
+	return uniqueFilePath(vault, `${folder}/${basename}`, extension, undefined, (path) => existsOnDisk(plugin, path));
+}
+
+/** The folder a note's files mirror into under the Downlink location: `Downlink Media/<the note's own folder>`. */
+function mediaFolderFor(plugin: DownlinkPlugin, note: TFile): string {
+	const noteFolder = note.parent?.path ?? '';
+	return noteFolder && noteFolder !== '/' ? `${mediaFolderName(plugin)}/${noteFolder}` : mediaFolderName(plugin);
+}
+
+/** Whether a vault path has a file on disk, whatever the index says — a `.aac` is invisible to Obsidian and there all the same. */
+function existsOnDisk(plugin: DownlinkPlugin, path: string): boolean {
+	const adapter = fileSystemAdapter(plugin);
+	return adapter !== undefined && existsSync(adapter.getFullPath(path));
+}
+
+/**
+ * A file already sitting where this note's download would land, with nothing else of the feed's
+ * linking to it — what a note deleted and re-created by the next refresh finds, since the mirror
+ * path is the note's own. Only under the Downlink folder: the attachment location names its paths as
+ * it goes, so there is nothing to look for. The extensions are the kind's, so an episode's art is
+ * never claimed as its enclosure.
+ */
+function existingMediaFile(
+	plugin: DownlinkPlugin,
+	feed: DownlinkFeed,
+	note: TFile,
+	basename: string,
+	kind: 'media' | 'image',
+): { path: string; bytes: number } | undefined {
+	if (plugin.settings.mediaLocation !== 'downlink-folder') return undefined;
+	const folder = mediaFolderFor(plugin, note);
+	const key = kind === 'media' ? MEDIA_FILE_KEY : IMAGE_FILE_KEY;
+	for (const extension of kind === 'media' ? MEDIA_EXTENSIONS : IMAGE_EXTENSIONS) {
+		const path = `${folder}/${basename}.${extension}`;
+		const bytes = fileBytes(plugin, path);
+		if (bytes === undefined) continue;
+		if (linkedElsewhere(plugin, feed, key, path)) continue;
+		return { path, bytes };
+	}
+	return undefined;
+}
+
+/** The size of the file at a vault path, from the index or the disk; undefined when there is none. */
+function fileBytes(plugin: DownlinkPlugin, path: string): number | undefined {
+	const file = plugin.app.vault.getAbstractFileByPath(path);
+	if (file instanceof TFile) return file.stat.size;
+	const adapter = fileSystemAdapter(plugin);
+	if (!adapter) return undefined;
+	try {
+		return statSync(adapter.getFullPath(path)).size;
+	} catch {
+		return undefined;
+	}
+}
+
+/** Whether some note of this feed already links `path` under `key` — a file that is a sibling's, not this note's. */
+function linkedElsewhere(plugin: DownlinkPlugin, feed: DownlinkFeed, key: string, path: string): boolean {
+	for (const other of plugin.manifestStore.getByFeedUrl(feed.feedUrl)) {
+		const file = plugin.manifestStore.fileOf(other);
+		const fm = file ? plugin.app.metadataCache.getFileCache(file)?.frontmatter : undefined;
+		if (!file || !fm) continue;
+		if (linkedPath(fm, key) === path || linkedFile(plugin, fm, key, file.path)?.path === path) return true;
+	}
+	return false;
 }
 
 /** Writes the link, as a full vault path so it resolves whatever the vault's link format setting is. */
@@ -521,6 +638,25 @@ export function linkedFile(
 	return typeof value === 'string' ? resolveLink(plugin, value, sourcePath) : undefined;
 }
 
+/** The vault path a `media-file` / `image-file` link names — the full path writeFileLink wrote — whether or not anything is there. */
+function linkedPath(fm: Record<string, unknown>, key: string): string | undefined {
+	const value = fm[key];
+	const inner = typeof value === 'string' ? /^\[\[([^\]]+)\]\]$/.exec(value.trim())?.[1] : undefined;
+	const path = inner?.split('|')[0];
+	return path ? normalizePath(path) : undefined;
+}
+
+/**
+ * Whether the linked file is there: resolved through the index, or found on disk for an extension
+ * Obsidian doesn't index (`.aac`), which has a file and no TFile. Everything that decides whether to
+ * fetch asks this; `linkedFile` is for a caller that needs the TFile itself, such as playback.
+ */
+export function linkedFilePresent(plugin: DownlinkPlugin, fm: Record<string, unknown>, key: string, sourcePath: string): boolean {
+	if (linkedFile(plugin, fm, key, sourcePath)) return true;
+	const path = linkedPath(fm, key);
+	return path !== undefined && existsOnDisk(plugin, path);
+}
+
 function fileSystemAdapter(plugin: DownlinkPlugin): FileSystemAdapter | undefined {
 	const adapter = plugin.app.vault.adapter;
 	return adapter instanceof FileSystemAdapter ? adapter : undefined;
@@ -538,6 +674,9 @@ function partialPath(plugin: DownlinkPlugin, adapter: FileSystemAdapter, downlin
 
 /** A rename inside the vault's filesystem; a symlinked config dir can cross one, hence the copy fallback. */
 async function moveIntoVault(from: string, to: string): Promise<void> {
+	// mediaTargetPath has already found a free path; this is the backstop that keeps a download from
+	// ever landing on top of another file, whatever changed in between.
+	if (existsSync(to)) throw new Error('Another file already occupies the path this download would take.');
 	await fsp.mkdir(dirname(to), { recursive: true });
 	try {
 		await fsp.rename(from, to);
@@ -606,12 +745,12 @@ export function backCatalogue(plugin: DownlinkPlugin, feed: DownlinkFeed): BackC
 		const file = plugin.manifestStore.fileOf(entry);
 		const fm = file ? plugin.app.metadataCache.getFileCache(file)?.frontmatter : undefined;
 		if (!file || !fm) continue;
-		if (episodes && !linkedFile(plugin, fm, MEDIA_FILE_KEY, file.path) && typeof fm['enclosure-url'] === 'string') {
+		if (episodes && !linkedFilePresent(plugin, fm, MEDIA_FILE_KEY, file.path) && typeof fm['enclosure-url'] === 'string') {
 			result.episodes++;
 			const seconds: unknown = fm['duration-seconds'];
 			result.estimatedBytes += typeof seconds === 'number' && seconds > 0 ? seconds * ESTIMATED_BYTES_PER_SECOND : 0;
 		}
-		if (artwork && typeof fm['image-url'] === 'string' && fm['image-url'] !== cover && !linkedFile(plugin, fm, IMAGE_FILE_KEY, file.path)) {
+		if (artwork && typeof fm['image-url'] === 'string' && fm['image-url'] !== cover && !linkedFilePresent(plugin, fm, IMAGE_FILE_KEY, file.path)) {
 			result.images++;
 		}
 	}
@@ -619,7 +758,7 @@ export function backCatalogue(plugin: DownlinkPlugin, feed: DownlinkFeed): BackC
 	if (artwork) {
 		const note = getFolderNote(plugin, feed);
 		const fm = note ? plugin.app.metadataCache.getFileCache(note)?.frontmatter : undefined;
-		if (note && fm && typeof fm['image-url'] === 'string' && !linkedFile(plugin, fm, IMAGE_FILE_KEY, note.path)) result.images++;
+		if (note && fm && typeof fm['image-url'] === 'string' && !linkedFilePresent(plugin, fm, IMAGE_FILE_KEY, note.path)) result.images++;
 	}
 	return result;
 }
@@ -649,10 +788,10 @@ export async function downloadBackCatalogue(plugin: DownlinkPlugin, feed: Downli
 		const file = plugin.manifestStore.fileOf(entry);
 		const fm = file ? plugin.app.metadataCache.getFileCache(file)?.frontmatter : undefined;
 		if (!file || !fm) continue;
-		if (episodes && !linkedFile(plugin, fm, MEDIA_FILE_KEY, file.path)) {
+		if (episodes && !linkedFilePresent(plugin, fm, MEDIA_FILE_KEY, file.path)) {
 			entry.media = { requestedAt: entry.media?.requestedAt ?? now };
 		}
-		if (artwork && typeof fm['image-url'] === 'string' && fm['image-url'] !== cover && !linkedFile(plugin, fm, IMAGE_FILE_KEY, file.path)) {
+		if (artwork && typeof fm['image-url'] === 'string' && fm['image-url'] !== cover && !linkedFilePresent(plugin, fm, IMAGE_FILE_KEY, file.path)) {
 			entry.image = { requestedAt: entry.image?.requestedAt ?? now };
 		}
 	}
@@ -660,7 +799,7 @@ export async function downloadBackCatalogue(plugin: DownlinkPlugin, feed: Downli
 		const entry = plugin.manifestStore.get(feed.channelNoteDownlinkId);
 		const note = entry ? plugin.manifestStore.fileOf(entry) : undefined;
 		const fm = note ? plugin.app.metadataCache.getFileCache(note)?.frontmatter : undefined;
-		if (entry && note && fm && typeof fm['image-url'] === 'string' && !linkedFile(plugin, fm, IMAGE_FILE_KEY, note.path)) {
+		if (entry && note && fm && typeof fm['image-url'] === 'string' && !linkedFilePresent(plugin, fm, IMAGE_FILE_KEY, note.path)) {
 			entry.image = { requestedAt: entry.image?.requestedAt ?? now };
 		}
 	}
@@ -685,7 +824,8 @@ export async function downloadBackCatalogue(plugin: DownlinkPlugin, feed: Downli
 	new Notice(`Downlink: "${feed.title}" back catalogue —${downloadsSentence(summary) || ' nothing to download.'}`);
 }
 
-function downloadedPhrase(summary: MediaDownloadSummary): string {
+/** `1 episode file and 2 images` — what landed, for the activity log and the back-catalogue Notice. */
+export function downloadedPhrase(summary: MediaDownloadSummary): string {
 	const parts: string[] = [];
 	if (summary.episodes > 0) parts.push(`${summary.episodes} episode file${summary.episodes === 1 ? '' : 's'}`);
 	if (summary.images > 0) parts.push(`${summary.images} image${summary.images === 1 ? '' : 's'}`);
@@ -709,8 +849,10 @@ export function downloadsSentence(summary: MediaDownloadSummary | undefined): st
 
 /** The feed settings modal's readout: what the vault holds for this show, read off the notes and the manifest. */
 export function mediaStatusLine(plugin: DownlinkPlugin, feed: DownlinkFeed): string {
+	const episodes = downloadsEpisodes(feed, plugin.settings.downloadEpisodes);
 	let total = 0;
 	let downloaded = 0;
+	let unindexed = 0;
 	let missing = 0;
 	let failed = 0;
 	let queued = 0;
@@ -721,13 +863,16 @@ export function mediaStatusLine(plugin: DownlinkPlugin, feed: DownlinkFeed): str
 		total++;
 		const file = plugin.manifestStore.fileOf(entry);
 		const fm = file ? plugin.app.metadataCache.getFileCache(file)?.frontmatter : undefined;
-		const present = file && fm ? linkedFile(plugin, fm, MEDIA_FILE_KEY, file.path) !== undefined : false;
+		const indexed = file && fm ? linkedFile(plugin, fm, MEDIA_FILE_KEY, file.path) !== undefined : false;
+		const present = indexed || (file && fm ? linkedFilePresent(plugin, fm, MEDIA_FILE_KEY, file.path) : false);
 		if (present) {
 			downloaded++;
 			bytes += entry.media?.bytes ?? 0;
+			if (!indexed) unindexed++;
 		} else if (entry.media?.downloadedAt) {
 			missing++;
-		} else if (wantsMedia(entry)) {
+		} else if (episodes && wantsMedia(entry)) {
+			// Only while the switch is on: a stamp the pass won't act on isn't a queue.
 			queued++;
 		} else if (entry.media && (entry.media.attempts ?? 0) >= MAX_DOWNLOAD_ATTEMPTS) {
 			failed++;
@@ -736,6 +881,9 @@ export function mediaStatusLine(plugin: DownlinkPlugin, feed: DownlinkFeed): str
 
 	const parts = [`${downloaded} of ${total} episode${total === 1 ? '' : 's'} downloaded${bytes > 0 ? ` (${formatBytes(bytes)})` : ''}`];
 	if (queued > 0) parts.push(`${queued} queued`);
+	if (unindexed > 0) {
+		parts.push(`${unindexed} downloaded but not indexed by Obsidian — turn on “Detect all file extensions” under Files and links`);
+	}
 	if (missing > 0) parts.push(`${missing} downloaded but no longer in the vault`);
 	if (failed > 0) parts.push(`${failed} failed — the back catalogue button retries them`);
 	return parts.join(' · ');

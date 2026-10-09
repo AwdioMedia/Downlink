@@ -84,6 +84,9 @@ import {
 	DOWNLOAD_PASS_BUDGET_MS,
 	DOWNLOADS_PER_REFRESH,
 	MediaDownloadSummary,
+	downloadedPhrase,
+	downloadsArtwork,
+	downloadsEpisodes,
 	downloadsSentence,
 	requestDownloads,
 	syncMediaDownloads,
@@ -177,6 +180,11 @@ export async function refreshFeed(
 		return;
 	}
 	inFlight.add(feedId);
+
+	// A feed that has never completed a refresh is about to ingest its catalogue, not new episodes:
+	// what the download pass is told to want below turns on this. `lastRefreshedAt` is written only
+	// once a refresh completes, so a first refresh that failed part-way still counts as first.
+	const firstIngestion = !feed.lastRefreshedAt;
 
 	// Draws nothing unless something asks it to, so an ordinary refresh is as silent as it ever was.
 	const progress = new ProgressNotice();
@@ -443,8 +451,10 @@ export async function refreshFeed(
 		}
 
 		// The notes just created are the only ones a download switch reaches — stamped as wanted here,
-		// fetched by the pass at the end of this refresh. See src/feeds/media-downloads.ts.
-		if (isEpisode && createdIds.length > 0) await requestDownloads(plugin, feed, createdIds);
+		// fetched by the pass at the end of this refresh. Never on a show's first ingestion: those notes
+		// are its catalogue, which is the back-catalogue button's to fetch, with a count and an estimate
+		// in front of it. See src/feeds/media-downloads.ts.
+		if (isEpisode && !firstIngestion && createdIds.length > 0) await requestDownloads(plugin, feed, createdIds);
 
 		// Before syncShorts and the playlist sync: syncEpisodeLinks writes frontmatter onto video notes,
 		// and an Accept-mode replace after that would slice at stale offsets. Its own catch, so a refused
@@ -575,7 +585,7 @@ export async function refreshFeed(
 				feedId: feed.feedId,
 				feedTitle: feed.title,
 				type: 'media-downloaded',
-				message: `Downloaded${downloadsSentence(downloads).replace(/^ Downloads:/, '')}`,
+				message: `Downloaded ${downloadedPhrase(downloads)}`,
 			});
 		}
 
@@ -596,8 +606,17 @@ export async function refreshFeed(
 			'outage' in source
 				? ` YouTube's feed server answered HTTP ${source.outage.status}, so the channel was read through the Data API instead.`
 				: '';
+		// A show's first ingestion is its catalogue and the catalogue is the button's — said here, or a
+		// switch that is on and a refresh that downloaded nothing reads as the switch not working.
+		const catalogueWaits =
+			isEpisode &&
+			firstIngestion &&
+			newItemCount > 0 &&
+			(downloadsEpisodes(feed, plugin.settings.downloadEpisodes) || downloadsArtwork(feed, plugin.settings.downloadArtwork))
+				? " Downloads: this show's episodes wait for the Download button in its settings."
+				: '';
 		new Notice(
-			`Downlink: "${feed.title}" refreshed — added ${newItemCount} new item(s).${caughtUp}${incomplete}${viaApi}${captionsSentence(captions)}${downloadsSentence(downloads)}`,
+			`Downlink: "${feed.title}" refreshed — added ${newItemCount} new item(s).${caughtUp}${incomplete}${viaApi}${captionsSentence(captions)}${downloadsSentence(downloads)}${catalogueWaits}`,
 		);
 	} catch (error) {
 		feed.lastRefreshError = error instanceof Error ? error.message : String(error);
@@ -1695,6 +1714,18 @@ async function updateItemNoteFrontmatter(
 			fm['description-last-changed'] = changes[changes.length - 1];
 		}
 	});
+
+	// An enclosure URL that moved after the file was downloaded is recorded and never re-fetched: the
+	// archive is the as-published file (see DownlinkMediaDownload.sourceMovedAt). Saved through the
+	// store so the item loop's suspended write carries it.
+	const media = entry.media;
+	if (isEpisode && media?.downloadedAt && media.sourceUrl && !media.sourceMovedAt) {
+		const current = (item as PodcastEpisode).enclosureUrl;
+		if (current && current !== media.sourceUrl) {
+			media.sourceMovedAt = new Date().toISOString();
+			await plugin.manifestStore.save();
+		}
+	}
 
 	// Before the stamp below and after the frontmatter above, for the same reason the stamp is last:
 	// these can write to the body, and a modified time set before that write would be undone by it.

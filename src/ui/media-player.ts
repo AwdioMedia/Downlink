@@ -49,9 +49,9 @@ function describeHlsFailure(source: SelectedSource, data: ErrorData): string {
 	return `${kind} (${data.details})${fallbackSuffix(source)}`;
 }
 
-/** Only an HLS source ever carries a fallback (see selectPlaybackTracks), so only an HLS failure has
- *  a next step worth naming — and when it has none, saying so beats leaving a blank stage to
- *  explain itself. */
+/** Two sources carry a fallback (see selectPlaybackTracks): an HLS stream, with the standard video
+ *  behind it, and a downloaded file, with the publisher's URL behind it. Each failure names its next
+ *  step — and when there is none, saying so beats leaving a blank stage to explain itself. */
 function fallbackSuffix(source: SelectedSource): string {
 	// A downloaded file the element refuses is almost always one that is no longer there; the
 	// publisher's URL is behind it, so the listener loses nothing but the offline copy.

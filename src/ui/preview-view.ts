@@ -20,9 +20,9 @@ import DownlinkPlugin from '../main';
 import { PodcastChapter, PodcastEpisode } from '../types';
 import { formatTimecode } from '../utils/duration';
 import {
-	DEFAULT_TRACK,
 	PlaybackKind,
 	PlaybackTracks,
+	defaultTrackFor,
 	resolveTrackKind,
 	selectPlaybackTracks,
 } from '../utils/enclosure-selection';
@@ -631,10 +631,10 @@ export class PreviewView extends ItemView {
 			localEnclosureUrl: options?.localEnclosureUrl,
 		});
 
-		// The remembered choice leads, video by default, and resolveTrackKind falls back to whatever
-		// this episode actually publishes — so a preference survives an episode that can't honor it
-		// (an audio-only one mid-feed) rather than being spent on it.
-		const track = resolveTrackKind(tracks, this.preferredTrack ?? DEFAULT_TRACK);
+		// The remembered choice leads; without one, a downloaded track, else video (defaultTrackFor).
+		// resolveTrackKind then falls back to whatever this episode actually publishes — so a preference
+		// survives an episode that can't honor it (an audio-only one mid-feed) rather than being spent on it.
+		const track = resolveTrackKind(tracks, this.preferredTrack ?? defaultTrackFor(tracks));
 
 		if (!track) {
 			this.renderEmptyState('No playable source found for this episode.');

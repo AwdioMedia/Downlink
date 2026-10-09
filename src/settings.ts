@@ -562,6 +562,9 @@ export class DownlinkSettingTab extends PluginSettingTab {
 				toggle.setValue(false);
 				return;
 			}
+			// ToggleComponent.setValue fires onChange (see media-playback.md), so the reset above lands
+			// here again with the value the setting already holds. Nothing to write for that.
+			if (this.plugin.settings[key] === value) return;
 			this.plugin.settings[key] = value;
 			await this.plugin.saveSettings();
 		};
@@ -571,8 +574,9 @@ export class DownlinkSettingTab extends PluginSettingTab {
 			.setDesc(
 				'Save each new episode’s audio or video file into your vault as it is ingested, so the ' +
 					'archive outlives the feed and plays offline. Streaming is the default. This reaches new ' +
-					'episodes only — each show’s own settings have a button for its back catalogue — and ' +
-					'turning it off removes nothing. Individual feeds can override this from their own settings.',
+					'episodes only — each show’s own settings have a button for its back catalogue, and a show ' +
+					'added while this is on gets its catalogue from that button too — and turning it off removes ' +
+					'nothing. Individual feeds can override this from their own settings.',
 			)
 			.addToggle((toggle) =>
 				toggle
@@ -583,9 +587,10 @@ export class DownlinkSettingTab extends PluginSettingTab {
 		new Setting(containerEl)
 			.setName('Download artwork')
 			.setDesc(
-				'Save each show’s cover and each new episode’s own art into your vault. Episode art that is ' +
-					'just the show’s cover again is skipped. Same rules as episode files: new notes only, nothing ' +
-					'removed on turning it off, overridable per feed.',
+				'Save each show’s cover and each new episode’s own art into your vault. Every show you follow ' +
+					'gets its cover on its next refresh; episode art reaches new episodes only, and art that is ' +
+					'just the show’s cover again is skipped. Nothing is removed on turning it off, and feeds can ' +
+					'override it from their own settings.',
 			)
 			.addToggle((toggle) =>
 				toggle
@@ -866,7 +871,10 @@ export class DownlinkSettingTab extends PluginSettingTab {
 						desc.createEl('br');
 						desc.createSpan({
 							cls: 'downlink-setting-warning',
-							text: 'Enter an OAuth client ID and link its secret above to connect.',
+							text: state.account
+								? `Connected as ${accountLabel(state.account)} on another device, but this device has no OAuth client to ` +
+									'refresh that connection with. Enter the client ID and link its secret above, then reconnect.'
+								: 'Enter an OAuth client ID and link its secret above to connect.',
 						});
 						break;
 					case 'none':
@@ -900,7 +908,7 @@ export class DownlinkSettingTab extends PluginSettingTab {
 			}),
 		);
 
-		if (state.state === 'client-missing' || state.state === 'none') {
+		if (state.state === 'none' || (state.state === 'client-missing' && !state.account)) {
 			account.addButton((button) =>
 				button
 					.setButtonText('Connect')
@@ -910,7 +918,15 @@ export class DownlinkSettingTab extends PluginSettingTab {
 			);
 		} else {
 			if (state.state !== 'connected') {
-				account.addButton((button) => button.setButtonText('Reconnect').setCta().onClick(() => void connect()));
+				// Dead while the client is missing: the first thing to do is the rows above, and a button
+				// that fails with invalid_client would say otherwise.
+				account.addButton((button) =>
+					button
+						.setButtonText('Reconnect')
+						.setCta()
+						.setDisabled(state.state === 'client-missing')
+						.onClick(() => void connect()),
+				);
 			}
 			account.addButton((button) => button.setButtonText('Disconnect').setWarning().onClick(() => void disconnect()));
 		}

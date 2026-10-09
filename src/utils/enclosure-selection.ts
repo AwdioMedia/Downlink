@@ -163,6 +163,18 @@ export function selectPlaybackTracks(episode: PodcastEpisode, opts: SelectPlayba
 export const DEFAULT_TRACK: PlaybackKind = 'video';
 
 /**
+ * The track an episode opens on when the viewer hasn't chosen one this session: a downloaded track
+ * over a streamed one, else DEFAULT_TRACK. The file is what the download was for, and "Preview plays
+ * from the file when it's there" has to hold for an audio enclosure sitting beside an HLS alternate —
+ * the common shape — not only for a downloaded video. A choice the viewer made (`preferredTrack`)
+ * still wins; this is only the default it replaces.
+ */
+export function defaultTrackFor(tracks: PlaybackTracks): PlaybackKind {
+	if (tracks.audio?.local && !tracks.video?.local) return 'audio';
+	return DEFAULT_TRACK;
+}
+
+/**
  * The track to actually load: `preferred` when this episode has it, the other one when it doesn't,
  * and undefined when there's nothing playable at all.
  *
