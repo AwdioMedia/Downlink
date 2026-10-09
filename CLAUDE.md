@@ -60,6 +60,7 @@ Design rationale for each subsystem lives in `.claude/rules/`, one file per topi
 - `review-updates.md` — Downlink Review, and review-or-accept modes
 - `youtube-hashtags.md` — Tags, continued: YouTube hashtags and description rendering
 - `media-playback.md` — Media playback: tracks, HLS, transport, fullscreen
+- `media-downloads.md` — Local downloads: the opt-in archive of enclosures and artwork, where files go, how a note binds to one
 - `preview-panel.md` — The Preview panel, and its kind line
 - `dashboard.md` — The dashboard: feeds list and stat tiles
 - `links.md` — Links Downlink draws itself

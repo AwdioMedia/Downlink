@@ -161,7 +161,7 @@ Every folder note Downlink writes — a network's, a show's, a channel's, its `P
 > Publisher hashtags are the one thing that could sneak past that. A YouTube description often ends in twenty or more of them, and a `#podcasts` sitting in a note body is an Obsidian tag — in *your* vault-wide namespace, not YouTube's. So Downlink writes them as links to YouTube's own hashtag pages instead: they read as `#podcasts`, they click through to where the creator pointed them, and your tag pane stays yours.
 
 **Are media files going to eat up all my disc space?**
-> We default to streaming to save you disc space. You can choose to download media files by default in advanced settings.
+> Not unless you ask. Downlink streams by default and downloads nothing. Two switches under Advanced settings — **Download episode files** and **Download artwork** — save a podcast's audio or video and its art into your vault as new episodes are ingested, so the archive outlives the feed and plays offline. They reach new episodes only; each show's own settings have a **Download back catalogue** button for what's already there, with a size estimate before it starts. Files go into a `Downlink Media` folder at the root of your vault, one folder per show, or wherever Obsidian's own *Default location for new attachments* setting points. Each note links to its file in a `media-file` (or `image-file`) property, which you can show as a Bases column; Preview plays from the file when it's there and streams when it isn't. The dashboard's "On disk" tile counts what it all weighs. Turning a switch off stops new downloads and removes nothing — Downlink never deletes a file it downloaded. YouTube isn't covered: there is no file to fetch through the Data API, and YouTube's terms forbid getting one any other way.
 
 **Telemetry?**
 > No. None. No telemetry. No tracking. Downlink never reports on you, and never phones home to say what you have in your vault or what you're doing with it. Outbound traffic is the feeds you subscribe to, the chapter and transcript files they point at, the artwork they name, plus API calls to Apple Podcasts, the Podcast Index, YouTube, etc. — every one of them listed in [PRIVACY.md](./PRIVACY.md).
@@ -261,7 +261,7 @@ Highlights:
 - **Podcasting** — `<podcast:podping>` live notifications, `<podcast:publisher>` networks (including subscribing to a whole network from one publisher feed)
 - **YouTube** — Shows with seasons and episodes, once the Data API exposes them
 - **Views** — per-channel dashboards, a playlists view
-- **Playback** — optional local downloads; Preview playing a linked YouTube video as an episode's video track
+- **Playback** — Preview playing a linked YouTube video as an episode's video track; downloads of chapter art and of non-HLS video alternates
 - **More feed types** — Twitch, Vimeo, PeerTube, Ghost, Substack, beehiiv, press releases, the Federal Register, academic journals
 
 # 8 More from Awdio

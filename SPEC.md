@@ -496,7 +496,10 @@ without reading that first.
 
 **Live streams.** `<podcast:liveItem>` isn't ingested; nothing here assumes a live playlist.
 
-**Local downloads.** Streaming is the default and currently the only mode — see `ROADMAP.md`.
+**Local downloads.** Streaming is the default. A downloaded enclosure (`.claude/rules/media-downloads.md`)
+takes the enclosure's slot in `selectPlaybackTracks` through `localEnclosureUrl`, with the publisher's URL
+as its fallback — the second source after HLS to carry one, reached through the element's own `error`
+rather than hls.js. Nothing here downloads HLS: a manifest of segments is not a file.
 
 ---
 

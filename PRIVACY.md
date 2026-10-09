@@ -112,7 +112,8 @@ section.
 | YouTube channel search terms | `googleapis.com`, with your own key | When you press Enter in the add-feed field | Nothing |
 | Podcast Index search terms *(off by default)* | `search.downlink.io`, a server I operate | As you type, on a short delay, once switched on | Nothing |
 | Artwork | The publisher's server, Apple's image servers, YouTube's image servers | When a note or a search result is shown | Nothing |
-| Audio and video | The publisher's server, and any analytics service it routes through | **Only when you press play** | Nothing |
+| Audio and video, streamed | The publisher's server, and any analytics service it routes through | **Only when you press play** | Nothing |
+| Audio, video and artwork, downloaded *(off by default)* | The publisher's server, and any analytics service it routes through | At refresh time, for new episodes of a show you have switched downloads on for; the back catalogue only when you press the button | The file itself, in your vault |
 | YouTube's player | `youtube-nocookie.com`, Google's privacy-enhanced embed | When a video note is shown | Nothing |
 
 ### Opening a note is not a request
@@ -125,6 +126,17 @@ every note you glanced at would be telling those services, in your name, that yo
 doesn't. For a YouTube video the panel embeds YouTube's own player, as any page embedding a video
 does, from Google's privacy-enhanced `youtube-nocookie.com` host — under which YouTube stores
 nothing about you until you play.
+
+### Downloads
+
+Switching on **Download episode files** or **Download artwork** (Settings → Advanced, or a show's
+own settings) is the one way Downlink fetches a media file without you pressing play. It then
+downloads each *new* episode's file as the episode is ingested, a few per refresh, and the back
+catalogue only when you press the button for it — never on its own. Each download is a request to
+the publisher's server, through whatever analytics services sit in front of it, and those services
+count it exactly as they count a download by any podcast app. The request carries Downlink's own
+User-Agent (below). Nothing about it reaches me. Once the file is in your vault, playing it sends
+nothing anywhere.
 
 ### Artwork
 
@@ -141,10 +153,11 @@ Each request Downlink makes itself carries a User-Agent identifying the plugin a
 own server logs can see what has been polling them, which is the same courtesy any podcast app
 extends. It travels one way. Nothing is sent back to me.
 
-Media, images and the YouTube player are loaded by Obsidian's browser engine rather than by
-Downlink's own code, and carry its User-Agent instead — a string naming Obsidian, Chromium and
-Electron and their versions. Downlink cannot change that header on those requests, and does not
-try to.
+Streamed media, images shown on screen and the YouTube player are loaded by Obsidian's browser
+engine rather than by Downlink's own code, and carry its User-Agent instead — a string naming
+Obsidian, Chromium and Electron and their versions. Downlink cannot change that header on those
+requests, and does not try to. A file Downlink *downloads* is the exception: that request is
+Downlink's own, and carries Downlink's string.
 
 Downlink has no telemetry, no crash reporting, no usage statistics and no update pings of its
 own. There is no mechanism by which I learn that you installed it, what you follow, or whether
@@ -216,10 +229,14 @@ plainly what is there.
   bookkeeping a refresh needs. It is not encrypted. Together these say what you subscribe to.
 - **Your operating system's keychain** — API keys, the OAuth client secret, the refresh token.
   These are device-local; Obsidian's secret storage does not sync them.
+- **Downloaded media and artwork**, if you switched downloads on — in a `Downlink Media` folder at
+  the root of your vault, or wherever your Obsidian attachment setting points. An hour of audio is
+  tens of megabytes and a video episode can be a gigabyte; the dashboard's "On disk" tile keeps
+  count. A download in progress sits under the plugin's own folder until it is complete.
 
-If you sync your vault — Obsidian Sync, iCloud, Dropbox, git, anything else — your notes and
-`data.json` go wherever that provider takes them, under that provider's terms. Downlink plays no
-part in that and has no visibility into it.
+If you sync your vault — Obsidian Sync, iCloud, Dropbox, git, anything else — your notes,
+`data.json` and any downloaded files go wherever that provider takes them, under that provider's
+terms. Downlink plays no part in that and has no visibility into it.
 
 ### Pausing a feed, and removing what it made
 
@@ -230,8 +247,12 @@ and its notes stay where they are. Deleting a show's or channel's own note (or i
 stops it; Downlink asks you to confirm, then drops the feed from its list, and leaves every other
 note alone.
 
-To remove everything: delete the notes yourself, disconnect any YouTube account in settings, and
-uninstall the plugin, which removes `data.json`. Keychain entries you created yourself are yours to
+Downloaded files are the same: turning a download switch off stops new downloads and removes
+nothing, and deleting a note leaves its file where it is. The one way a downloaded file is ever
+fetched again is the back-catalogue button.
+
+To remove everything: delete the notes and the media folder yourself, disconnect any YouTube
+account in settings, and uninstall the plugin, which removes `data.json`. Keychain entries you created yourself are yours to
 delete under **Settings → Keychain**.
 
 ---

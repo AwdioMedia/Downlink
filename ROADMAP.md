@@ -698,6 +698,11 @@ So the work is **asking OP3 to map the `obsidian/` token** in their app identifi
 conversation with an open-source project rather than a code change, and close to accurate for as
 long as Downlink is the main thing streaming podcasts inside Obsidian.
 
+One media request *does* carry Downlink's own User-Agent now: a **download** (opt-in, see
+`.claude/rules/media-downloads.md`) is made by Downlink's own Node request rather than Chromium's
+loader, so it arrives as `Downlink/<version> (…)`. That is also the one request that is honestly a
+download — the whole file is fetched — so a prefix counting it as one is counting correctly.
+
 Setting a *custom* User-Agent is separately blocked, recorded here so it isn't attempted: the
 requests that get counted are made by Chromium's media loader for the `<audio>`/`<video>` element,
 which exposes no JS header hook, and on the paths that do have one (hls.js's `xhrSetup`) Chromium
@@ -955,16 +960,39 @@ without driving the embed over the interface the panel already refuses to drive.
 third kind of track rather than a third source for the existing one, and a switch whose two ends
 behave differently is worse than one that isn't drawn.
 
-### Local downloads
+### Local downloads: what shipped, and what's left
 
-An opt-in "Download content locally" toggle under Settings → Advanced, for users who want episodes
-on disc rather than streamed. Streaming stays the default. Enabling it must warn plainly that it
-will consume disc space.
+Shipped 2026-10-09 on the `local-downloads` branch, podcasts only: two opt-in switches under
+Settings → Advanced (episode files; artwork) with per-feed inherit dropdowns, a confirm modal on
+turning either on, a `Downlink Media` folder mirroring the feed folders (or Obsidian's own attachment
+location), the note bound to its file by a `media-file` / `image-file` frontmatter wikilink, a
+bounded pass at the end of each refresh for the episodes that refresh created, a per-show "Download
+back catalogue" button with a size estimate, and Preview playing the file when it is there with the
+stream as its fallback. The design and every rule it rests on are in `.claude/rules/media-downloads.md`;
+the manual QA list is in `QA.md`.
 
-The dashboard's "On disk" tile is the surface that reports what it costs, and it is already measured
-the way this needs — over each feed's own folder and each network folder rather than by summing the
-notes in the manifest, so a downloaded episode counts the moment it lands beside its note, with no
-change to the tile at all.
+What was deliberately left for later, each waiting on someone to want it:
+
+- **Non-HLS `<podcast:alternateEnclosure>` files** — a plain `video/mp4` beside an audio enclosure. A
+  third switch, the same pass; the enclosure is what shipped because it is the file the chapters and
+  transcript are timed to and the one every podcast app receives.
+- **Chapter art.** The URLs live in the `# Chapters` body table, which Downlink doesn't rewrite, and
+  `httpUrl` drops vault paths from that column — so it needs a manifest-held URL→file map that Preview
+  consults rather than a table rewrite. Dozens of files per episode, often the same image repeated.
+- **`Range` resume** on a partial. Today a download cut short starts over; the partial lives under the
+  plugin's own folder and is swept at startup.
+- **A Review kind for `media.sourceMovedAt`.** An `enclosure-url` that changes after download is
+  recorded and never re-fetched — the archive is the as-published file, and dynamic ad insertion means
+  the bytes differ per request anyway. It would be a `links`-style comparison row, not a diff.
+- **Re-downloading a show cover that changed upstream**, the same question one file over.
+- **Proxies.** Node's `https` ignores the system proxy where Electron's `net` honours it, so a user
+  behind a corporate proxy may see streaming work and downloads fail. `HTTPS_PROXY` support is the fix.
+- **Moving a sibling file with its note** under the attachment-location mode's "same folder as current
+  file" option. Reorganize moves no media today; the link still resolves, so nothing breaks.
+- **YouTube artwork** — thumbnails, avatars, banners — is excluded by decision rather than by omission
+  (2026-10-08): a channel's art can't "go down" the way a podcast host can, and it keeps the feature
+  clear of YouTube's terms on downloading content. Video files are refused outright: no API path, and
+  channel owners have YouTube Studio and Takeout.
 
 ---
 
