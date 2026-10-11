@@ -623,6 +623,60 @@ feeds are not. Any index added here must not quietly turn the second kind into a
 trashed. The same question covers one podcast served by two RSS feeds, which Downlink already
 duplicates today, so it should be answered once for both rather than for YouTube alone.
 
+### Private, unlisted and members-only videos
+
+Nothing here is built, and no user has asked for it yet. Recorded 2026-10-11 so a request starts from
+what was checked rather than from the assumption that a signed-in account unlocks all three. It unlocks
+two of them, and only on the user's own channel. **Build on demand.**
+
+**Members-only videos, on any channel.** A viewer's OAuth cannot prove membership. `members.list`, the
+only memberships endpoint, must be authorised by the channel's *owner* under
+`youtube.channel-memberships.creator`, with access arranged through a Google representative; nothing
+lets a viewer ask "am I a member of this channel?". It doesn't need to, because the gate is on playback,
+not metadata. Checked against Linus Tech Tips: the derived playlist `UUMO` + the channel id's tail
+answered `feeds/videos.xml?playlist_id=` with fifteen members-only videos and no credentials, and a
+developer report (google-api-python-client #2648) has `videos.list` returning a members-only video's
+full metadata to an API key while `search.list` omits them. The same check found the channel's Atom
+feed **leaves them out**: six members-only uploads dated inside its window weren't in it. **The open
+question is the library walk**: whether `playlistItems.list` on `UU…` includes them under a key is
+untested, because no channel in the dev vault has any (every `UUMO…` there answers 404). One unit
+against LTT's `UU…` settles it. No resource carries a members-only field (`snippet.publishedAt`'s
+description mentions the case and nothing else), so `UUMO…` membership would be the only marking: a
+derived id that has to earn its place the way `UUSH…` does, adding a marking only and degrading to an
+absent answer. Captions stay out of reach, since `captions.download` needs ownership. And the product
+question comes before the API one: a creator's paywalled catalogue listed in someone else's published
+vault is public data, but it may not be what either party wants.
+
+**Private and unlisted videos, on the user's own channel.** Only a request the owner authorised returns
+a private video. Under the key, the uploads playlist lists a private upload as a placeholder, which
+`playlistItemVideo` drops on `status.privacyStatus`, and `videos.list` returns nothing for it. An
+unlisted video never appears in the Atom feed; `videos.list` returns one to a key when its id is known,
+and the uploads playlist is believed to omit it unless the owner asks (unverified). The credential
+already exists: the caption connection's `youtube.force-ssl` covers reads, and it is the user's own
+client in the project that holds their key, so the quota pool is the same. What's missing is any
+ingestion call made with the bearer, since every one goes through the key today. Google's docs don't say
+outright that the owner's `playlistItems.list` on `UU…` returns private and unlisted items, so probe the
+connected channel before building. Four things the design has to answer first:
+
+- **Obsidian Publish.** Publishing a vault is a headline use case, and it would put the titles and
+  descriptions of videos the owner deliberately hid on the public web. Opt-in per feed at minimum, and
+  probably a folder of their own that a Publish configuration can exclude.
+- **`privacy-status` is written once.** It comes from `withVideoDetails`, which looks a video up only
+  until its `detailsVersion` is current, so a note ingested while private keeps saying `private`
+  after the video goes public. Owner ingestion makes that key volatile for the first time, and the
+  item-level "static facts only" rule has to be revisited for it.
+- **Scheduled videos.** A scheduled upload is private until `publishAt`, so its note appears before
+  release, which is useful for preparing show notes. But `snippet.publishedAt` moves to the moment a
+  private video is made public, so the date a note was created with is not the one it ends up with
+  (see `note-dates.md`).
+- **The weekly reconnect.** At Testing status the connection lapses every seven days, so private
+  ingestion stalls between reconnects. A video that went public in the meantime still arrives by the
+  ordinary path, so the cost is the private ones only.
+
+**Other channels' private and unlisted videos stay out.** A private video can be shared with named
+accounts, but nothing in the API documents returning it to them, and another channel's unlisted video
+is reachable only by an id the user already has.
+
 ### A YouTube channel's description in the note body
 
 Podcast show notes now keep their `<description>` in the note body under `# Description`, with a
