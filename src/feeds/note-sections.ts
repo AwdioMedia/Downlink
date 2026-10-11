@@ -97,33 +97,6 @@ export async function appendSection(plugin: DownlinkPlugin, file: TFile, heading
 }
 
 /**
- * Removes a note's `# Heading` section — heading and body — leaving everything else exactly as it was.
- *
- * The one operation here that takes body text away, and it exists for a development reset alone (see
- * resetIngestedCaptions in caption-sync.ts): nothing a refresh or a review does removes a section.
- * Same offset discipline as insertSectionBefore — the heading's start is verified against the content,
- * and a stale offset means nothing is touched rather than the wrong slice. Returns whether it removed
- * anything.
- */
-export async function removeSection(plugin: DownlinkPlugin, file: TFile, heading: string): Promise<boolean> {
-	const headings = plugin.app.metadataCache.getFileCache(file)?.headings ?? [];
-	let removed = false;
-
-	await plugin.app.vault.process(file, (content) => {
-		const start = headingStart(headings, heading, content);
-		const range = sectionRange(headings, heading, content.length);
-		if (start === undefined || !range) return content;
-
-		removed = true;
-		const before = content.slice(0, start).replace(/\s+$/, '');
-		const after = content.slice(range[1]).replace(/^\s+/, '');
-		return after ? `${before}\n\n${after}` : `${before}\n`;
-	});
-
-	return removed;
-}
-
-/**
  * Reads a note's `# Heading` section back out of its body — exactly what replaceSection would replace.
  *
  * This is what makes the review modal honest. The "before" it shows is what the note *actually holds*,

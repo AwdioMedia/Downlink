@@ -630,10 +630,6 @@ episode rather than a survey of the ecosystem.
   no fallback attached at all — correctly, since there is no other video source to fall back to.
 - Any failure path: a dead manifest, a 403, a mid-stream network drop.
 
-The `[Dev] Load test episode (…)` commands cover several of these gaps against public-domain assets —
-including `[Dev] Load test episode (Audio + video)`, which mirrors this feed's shape without needing
-the network round-trip through ingestion.
-
 ### Manual checklist
 
 Against the reference feed, after adding it and letting the refresh land:

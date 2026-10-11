@@ -435,7 +435,7 @@ export class PreviewView extends ItemView {
 	private lockSwitch?: SwitchHandle;
 	/**
 	 * The `downlinkId` of the note the panel is currently showing, or undefined when it's showing an
-	 * empty state or something with no note behind it (the test episode).
+	 * empty state.
 	 *
 	 * What it's for: a sync that resolves to the note already on screen must do nothing at all. Every
 	 * loader here opens with resetView(), which destroys the MediaPlayer — so re-running one to arrive

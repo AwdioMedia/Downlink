@@ -13,13 +13,7 @@ import { registerGraphNoteTitles } from './ui/graph-note-titles';
 import { registerActiveNoteSync, syncNoteToPreview } from './ui/active-note-sync';
 import { promptStopMonitoring, registerChannelNoteDeleteGuard } from './ui/channel-note-delete-guard';
 import { registerViewPlacement } from './ui/view-placement';
-import {
-	DownlinkActivityLogData,
-	DownlinkFeed,
-	DownlinkFeedRegistryData,
-	DownlinkManifest,
-	PodcastEpisode,
-} from './types';
+import { DownlinkActivityLogData, DownlinkFeedRegistryData, DownlinkManifest } from './types';
 import { DEFAULT_SETTINGS, DownlinkSettings, DownlinkSettingTab } from './settings';
 import { DownlinkManifestStore } from './manifest';
 import { loadDataFile } from './data-file';
@@ -28,8 +22,6 @@ import { DownlinkActivityLog } from './feeds/activity-log';
 import { DownlinkYouTubeApiHealth, YouTubeApiHealthData } from './feeds/youtube-api-health';
 import { setYouTubeApiReporter } from './feeds/youtube-api';
 import { clearYouTubeAccessToken } from './feeds/youtube-oauth';
-import { probeVideoCaptions } from './feeds/youtube-captions';
-import { resetIngestedCaptions } from './feeds/caption-sync';
 import { DownlinkPodcastIndexHealth } from './feeds/podcast-index-health';
 import { setPodcastIndexReporter } from './feeds/podcast-index';
 import { setDownlinkVersion } from './feeds/user-agent';
@@ -52,55 +44,6 @@ interface DownlinkData {
 	 *  left of the shared channel-notes folder, and what tells the migration where to look. */
 	legacyChannelNotesFolder?: string;
 }
-
-// Public-domain/CC0 test assets used only by the [Dev] commands below.
-const TEST_EPISODE_MP4: PodcastEpisode = {
-	title: '[Dev] MP4 test episode',
-	guid: 'downlink-dev-mp4',
-	enclosureUrl: 'https://interactive-examples.mdn.mozilla.net/media/cc0-videos/flower.mp4',
-	enclosureType: 'video/mp4',
-	alternateEnclosures: [],
-	transcripts: [],
-};
-
-const TEST_EPISODE_HLS: PodcastEpisode = {
-	title: '[Dev] HLS test episode',
-	guid: 'downlink-dev-hls',
-	enclosureUrl: 'https://test-videos.co.uk/vids/bigbuckbunny/mp4/h264/360/Big_Buck_Bunny_360_10s_1MB.mp4',
-	enclosureType: 'video/mp4',
-	alternateEnclosures: [
-		{
-			type: 'application/vnd.apple.mpegurl',
-			sources: ['https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8'],
-		},
-	],
-	transcripts: [],
-};
-
-// An audio show with a video alternate — the shape the Preview panel's audio/video toggle exists for,
-// and the only one that renders it.
-const TEST_EPISODE_BOTH: PodcastEpisode = {
-	title: '[Dev] Audio + video test episode',
-	guid: 'downlink-dev-both',
-	enclosureUrl: 'https://www.soundhelix.com/examples/mp3/SoundHelix-Song-1.mp3',
-	enclosureType: 'audio/mpeg',
-	alternateEnclosures: [
-		{
-			type: 'application/vnd.apple.mpegurl',
-			sources: ['https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8'],
-		},
-	],
-	transcripts: [],
-};
-
-const TEST_EPISODE_AUDIO: PodcastEpisode = {
-	title: '[Dev] Audio test episode',
-	guid: 'downlink-dev-audio',
-	enclosureUrl: 'https://www.soundhelix.com/examples/mp3/SoundHelix-Song-1.mp3',
-	enclosureType: 'audio/mpeg',
-	alternateEnclosures: [],
-	transcripts: [],
-};
 
 export default class DownlinkPlugin extends Plugin {
 	settings!: DownlinkSettings;
@@ -286,57 +229,6 @@ export default class DownlinkPlugin extends Plugin {
 			callback: () => openPluginSettings(this.app, this.manifest.id),
 		});
 
-		// TODO(ingestion): remove these once real feed data can be loaded into the player.
-		this.addCommand({
-			id: 'dev-load-test-episode-mp4',
-			name: '[Dev] Load test episode (MP4)',
-			callback: () => this.loadTestEpisode(TEST_EPISODE_MP4),
-		});
-		this.addCommand({
-			id: 'dev-load-test-episode-hls',
-			name: '[Dev] Load test episode (HLS)',
-			callback: () => this.loadTestEpisode(TEST_EPISODE_HLS),
-		});
-		this.addCommand({
-			id: 'dev-load-test-episode-audio',
-			name: '[Dev] Load test episode (Audio)',
-			callback: () => this.loadTestEpisode(TEST_EPISODE_AUDIO),
-		});
-		this.addCommand({
-			id: 'dev-load-test-episode-both',
-			name: '[Dev] Load test episode (Audio + video)',
-			callback: () => this.loadTestEpisode(TEST_EPISODE_BOTH),
-		});
-		// Every caption track the active video has, and whether each downloads — the check the caption
-		// pass's rules were written against, run on the user's own channel. Console only; see
-		// probeVideoCaptions for the cost.
-		this.addCommand({
-			id: 'dev-probe-captions',
-			name: '[Dev] Probe captions for the active video note',
-			checkCallback: (checking) => {
-				const file = this.app.workspace.getActiveFile();
-				const entry = file ? this.manifestStore.getByPath(file.path) : undefined;
-				if (entry?.contentType !== 'youtube-video') return false;
-				if (!checking) void this.probeCaptions(entry.sourceId);
-				return true;
-			},
-		});
-		// Takes back every caption section the pass wrote for a channel and forgets what it recorded, so
-		// the next refresh ingests them again under whatever rule changed — see resetIngestedCaptions.
-		// Aimed by the active note: any of the channel's notes will do.
-		this.addCommand({
-			id: 'dev-reset-captions',
-			name: '[Dev] Reset ingested captions for the active channel',
-			checkCallback: (checking) => {
-				const file = this.app.workspace.getActiveFile();
-				const entry = file ? this.manifestStore.getByPath(file.path) : undefined;
-				const feed = entry ? this.feedRegistry.getByFeedUrl(entry.feedUrl) : undefined;
-				if (feed?.type !== 'youtube') return false;
-				if (!checking) void this.resetCaptions(feed);
-				return true;
-			},
-		});
-
 		this.addCommand({
 			id: 'repair-manifest',
 			name: 'Repair note tracking',
@@ -435,34 +327,6 @@ export default class DownlinkPlugin extends Plugin {
 
 	async saveSettings(): Promise<void> {
 		await this.savePluginData();
-	}
-
-	private async probeCaptions(videoId: string): Promise<void> {
-		new Notice(`Downlink: probing captions for ${videoId}…`);
-		try {
-			const lines = await probeVideoCaptions(this, videoId);
-			// debug rather than log: the plugin guidelines allow only warn, error and debug, and this is a
-			// probe rather than a warning. It shows under the console's "Verbose" level.
-			console.debug(`[Downlink] Caption probe for ${videoId}\n${lines.join('\n')}`);
-			new Notice(`Downlink: ${lines[0] ?? 'no answer'} — details in the developer console (Verbose level).`, 8000);
-		} catch (error) {
-			console.error('[Downlink] Caption probe failed:', error);
-			new Notice(`Downlink: caption probe failed — ${error instanceof Error ? error.message : String(error)}`, 10000);
-		}
-	}
-
-	private async resetCaptions(feed: DownlinkFeed): Promise<void> {
-		try {
-			const { sectionsRemoved, entriesReset } = await resetIngestedCaptions(this, feed);
-			new Notice(
-				`Downlink: reset captions for "${feed.title}" — removed ${sectionsRemoved} transcript section(s) and forgot ` +
-					`${entriesReset} video(s). The next refresh ingests them again.`,
-				10000,
-			);
-		} catch (error) {
-			console.error('[Downlink] Caption reset failed:', error);
-			new Notice(`Downlink: caption reset failed — ${error instanceof Error ? error.message : String(error)}`, 10000);
-		}
 	}
 
 	/** The manifest ids no repair may drop: each feed's own channel note, which the feed holds by id. */
@@ -708,14 +572,6 @@ export default class DownlinkPlugin extends Plugin {
 		} catch (err) {
 			console.error('[Downlink] Failed to initialize the preview leaf on startup:', err);
 			new Notice('Downlink: failed to set up the preview panel. See console for details.');
-		}
-	}
-
-	private async loadTestEpisode(episode: PodcastEpisode, channelImageUrl?: string): Promise<void> {
-		const leaf = await this.activatePreviewView();
-		const view = leaf?.view;
-		if (view instanceof PreviewView) {
-			view.loadEpisode(episode, { channelImageUrl });
 		}
 	}
 }

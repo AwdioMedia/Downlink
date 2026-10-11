@@ -21,9 +21,9 @@ import { TFile } from 'obsidian';
 import DownlinkPlugin from '../main';
 import { DownlinkFeed, DownlinkManifestEntry, DownlinkYouTubeAccount, YouTubeVideo } from '../types';
 import { ProgressNotice } from '../ui/progress-notice';
-import { TRANSCRIPT_HEADING, TranscriptCue, hashTranscript, parseTranscriptSection, transcriptBody } from './transcripts';
+import { TRANSCRIPT_HEADING, TranscriptCue, hashTranscript, transcriptBody } from './transcripts';
 import { isTranscriptUntracked } from './transcript-sync';
-import { appendSection, hasHeading, readSection, removeSection } from './note-sections';
+import { appendSection, hasHeading } from './note-sections';
 import { stampModifiedTime } from './note-dates';
 import { getFolderNote } from './folder-note';
 import { channelIdFromFeedUrl } from './resolve-youtube-feed-url';
@@ -359,55 +359,6 @@ export function captionsSentence(summary: CaptionSyncSummary | undefined): strin
 	let sentence = parts.length > 0 ? ` Captions: ${parts.join(', ')}.` : '';
 	if (summary.stopped) sentence += ` Captions stopped early: ${summary.stopped.message.replace(/\.$/, '')}.`;
 	return sentence;
-}
-
-/**
- * Forgets everything the pass recorded for a channel and takes back the sections it wrote — the [Dev]
- * reset behind "Reset ingested captions for the active channel". Development only: it is the one thing
- * here that removes body text, and it does so only for a section Downlink itself wrote and nobody has
- * touched since (the section re-renders to the hash that was claimed for it), leaving any other
- * `# Transcript` alone and merely forgetting it. Everything cleared is re-derived by the next refresh,
- * which is the point: a rule that changed — the track kind's spelling, the rolling dedupe — gets a
- * second run over the same videos, at the same 250 units each.
- */
-export async function resetIngestedCaptions(
-	plugin: DownlinkPlugin,
-	feed: DownlinkFeed,
-): Promise<{ sectionsRemoved: number; entriesReset: number }> {
-	let sectionsRemoved = 0;
-	let entriesReset = 0;
-
-	for (const entry of plugin.manifestStore.getByFeedUrl(feed.feedUrl)) {
-		if (entry.contentType !== 'youtube-video') continue;
-		const touched =
-			entry.captionsCheckedAt !== undefined || entry.captionTrackId !== undefined || entry.captionRefusedAt !== undefined;
-		if (!touched) continue;
-
-		const file = plugin.manifestStore.fileOf(entry);
-		if (file && entry.captionTrackId !== undefined) {
-			const current = await readSection(plugin, file, TRANSCRIPT_HEADING);
-			const untouched = current !== undefined && hashTranscript(parseTranscriptSection(current)) === entry.transcriptHash;
-			if (untouched && (await removeSection(plugin, file, TRANSCRIPT_HEADING))) {
-				await plugin.app.fileManager.processFrontMatter(file, (fm: Record<string, unknown>) => {
-					delete fm['caption-kind'];
-					delete fm['caption-language'];
-				});
-				sectionsRemoved++;
-			}
-		}
-
-		delete entry.transcriptHash;
-		delete entry.sourceTranscriptHash;
-		delete entry.captionTrackId;
-		delete entry.captionTrackKind;
-		delete entry.captionLanguage;
-		delete entry.captionsCheckedAt;
-		delete entry.captionRefusedAt;
-		entriesReset++;
-	}
-
-	await plugin.manifestStore.save();
-	return { sectionsRemoved, entriesReset };
 }
 
 /** The feed settings modal's readout: what the manifest says about this channel's transcripts. */
