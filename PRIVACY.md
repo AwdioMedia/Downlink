@@ -6,7 +6,7 @@ Downlink is an Obsidian plugin published by Awdio LLC under the GPL-3.0 licence.
 entirely on your own computer. There are no accounts, no servers holding your content, and no
 analytics. Everything Downlink ingests is written to files in your own vault, on your own disk.
 
-One optional feature sends a search term to a server I operate, and retains nothing. That
+One optional feature sends a search term to a server Awdio operates, and retains nothing. That
 feature is off until you switch it on, and it is described in full below.
 
 This page also says what Downlink writes into your notes about *other* people — the hosts and
@@ -100,10 +100,10 @@ removes the connection record.
 ## Everything else Downlink connects to
 
 Every request below goes from your computer to its destination directly. Nothing is proxied
-through me and nothing is reported back to me, with the single exception noted in the next
+through Awdio and nothing is reported back to Awdio, with the single exception noted in the next
 section.
 
-| What | Where it goes | When | What I keep |
+| What | Where it goes | When | What Awdio keeps |
 | --- | --- | --- | --- |
 | Podcast and YouTube feed polling | The publisher's own server | On each refresh | Nothing |
 | Chapter and transcript files | Wherever the feed points | On each refresh, for shows that publish them | Nothing |
@@ -111,7 +111,7 @@ section.
 | YouTube metadata and captions | `googleapis.com`, with your own key or token | On each refresh | Nothing |
 | Apple Podcasts search terms | Apple's iTunes Search API | As you type in the add-feed field, on a short delay | Nothing |
 | YouTube channel search terms | `googleapis.com`, with your own key | When you press Enter in the add-feed field | Nothing |
-| Podcast Index search terms *(off by default)* | `search.downlink.io`, a server I operate | As you type, on a short delay, once switched on | Nothing |
+| Podcast Index search terms *(off by default)* | `search.downlink.io`, a server Awdio operates | As you type, on a short delay, once switched on | Nothing |
 | Artwork | The publisher's server, Apple's image servers, YouTube's image servers | When a note or a search result is shown | Nothing |
 | Audio and video, streamed | The publisher's server, and any analytics service it routes through | **Only when you press play** | Nothing |
 | Audio, video and artwork, downloaded *(off by default)* | The publisher's server, and any analytics service it routes through | At refresh time, for new episodes of a show you have switched downloads on for (and each show's cover, once); the back catalogue only when you press the button. The file lands in your vault | Nothing |
@@ -155,7 +155,7 @@ back-catalogue run cut short by quitting Obsidian is finished by the refreshes t
 files each. With artwork on, every show you follow also gets its cover, once. Each download is a
 request to the publisher's server, through whatever analytics services sit in front of it, and those
 services count it exactly as they count a download by any podcast app. The request carries
-Downlink's own User-Agent (below). Nothing about it reaches me. Once the file is in your vault,
+Downlink's own User-Agent (below). Nothing about it reaches Awdio. Once the file is in your vault,
 playing it sends nothing anywhere — with one exception: an episode's chapter art stays on the
 publisher's server and is fetched as each chapter comes up, exactly as it is when streaming.
 
@@ -173,7 +173,7 @@ Each request Downlink makes itself carries a User-Agent identifying the plugin a
 `Downlink/<version> (Obsidian plugin; +https://downlink.io)`, with the installed version in place of
 `<version>`. That exists so a publisher reading their
 own server logs can see what has been polling them, which is the same courtesy any podcast app
-extends. It travels one way. Nothing is sent back to me.
+extends. It travels one way. Nothing is sent back to Awdio.
 
 Streamed media, images shown on screen and the YouTube player are loaded by Obsidian's browser
 engine rather than by Downlink's own code, and carry its User-Agent instead — a string naming
@@ -182,11 +182,11 @@ requests, and does not try to. A file Downlink *downloads* is the exception: tha
 Downlink's own, and carries Downlink's string.
 
 Downlink has no telemetry, no crash reporting, no usage statistics and no update pings of its
-own. There is no mechanism by which I learn that you installed it, what you follow, or whether
+own. There is no mechanism by which Awdio learns that you installed it, what you follow, or whether
 you use it at all. Downlink does not respond to Do Not Track signals, because it tracks nothing
 for the signal to switch off.
 
-### The one server I operate
+### The one server Awdio operates
 
 Podcast Index search is **off until you turn it on**. When it is on, the term you type is sent to
 `search.downlink.io`, a Cloudflare Worker that passes it to the Podcast Index and returns the
@@ -198,13 +198,13 @@ platform logs record URLs and not bodies. The Worker contains no logging code, r
 address, attaches no identifier and stores nothing. Its full source is published alongside the
 plugin's, so this is checkable rather than a claim you have to take on trust.
 
-Cloudflare runs the server on my behalf and, like every host, sees the connection that reaches it:
+Cloudflare runs the server on Awdio's behalf and, like every host, sees the connection that reaches it:
 the IP address it came from and the request's headers, held for its own operational purposes
-under its [privacy policy](https://www.cloudflare.com/privacypolicy/) and processed on my
+under its [privacy policy](https://www.cloudflare.com/privacypolicy/) and processed on Awdio's
 instructions under its data processing addendum. The Worker itself never reads the address, and
-nothing at Cloudflare is configured to keep request logs for me.
+nothing at Cloudflare is configured to keep request logs for Awdio.
 
-What I will not claim is that the term is invisible to me. Any proxy that works can see what
+What Awdio will not claim is that the term is invisible to it. Any proxy that works can see what
 passes through it. The claim is that nothing is retained. If that distinction matters to you,
 leave the setting off — Apple Podcasts search and pasted feed URLs both work without it.
 
@@ -289,4 +289,4 @@ material is also noted in the plugin's release notes.
 
 ## Contact
 
-josh@downlink.io
+<inbox@downlink.io>
