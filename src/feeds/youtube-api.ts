@@ -382,11 +382,15 @@ export function requireYouTubeApiKey(app: App, secretId: string): string {
 		throw new YouTubeApiError("This version of Obsidian has no keychain, so the API key can't be read.");
 	}
 
+	// Doesn't guess at a cause. Deletion and renaming are the rarer ones: keychain entries are per
+	// device, so a vault synced to a second computer arrives linked to a name that keychain never
+	// held, and Obsidian stops showing a vault's entries if it re-registers the vault. This line is
+	// repeated on every YouTube feed's row, so the explanation is in the settings row it points at.
 	const key = app.secretStorage.getSecret(secretId)?.trim();
 	if (!key) {
 		throw new YouTubeApiError(
-			`The keychain has no secret named "${secretId}" (it may have been deleted or renamed). ` +
-				'Re-link the key in Settings → Downlink → YouTube.',
+			`This device's keychain has no secret named "${secretId}". Add the key under Settings → Keychain ` +
+				'with that name, or link another in Settings → Downlink → YouTube.',
 		);
 	}
 	return key;

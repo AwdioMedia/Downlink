@@ -369,7 +369,8 @@ export class DownlinkDashboardView extends ItemView {
 		const secretId = this.plugin.settings.youtubeApiKeySecretId;
 		if (!secretId && !feeds.some((feed) => feed.type === 'youtube')) return;
 
-		// Linked to a secret the keychain no longer holds — deleted or renamed since. Checked through
+		// Linked to a secret this device's keychain doesn't hold — deleted or renamed, never added on
+		// this device, or hidden by Obsidian re-registering the vault (see settings.ts). Checked through
 		// listSecrets rather than getSecret so the key itself is never read to draw a tile; it's the
 		// same test requireYouTubeApiKey fails on, and its failure never reaches the reporter below
 		// because it happens before any request is made.
@@ -416,7 +417,7 @@ export class DownlinkDashboardView extends ItemView {
 			status = undefined;
 			hint = 'Re-link a key in settings';
 			tone = 'warning';
-			fix = `The keychain has no secret named "${secretId}". Click to re-link your key in Downlink settings.`;
+			fix = `This device's keychain has no secret named "${secretId}". Click to see why, and fix it, in Downlink settings.`;
 		} else if (failing) {
 			status = YOUTUBE_ERROR_STATUS[failing.kind];
 			tone = 'error';

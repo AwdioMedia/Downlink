@@ -282,6 +282,26 @@ export const DEFAULT_SETTINGS: DownlinkSettings = {
 	chaptersCssClassClaimed: false,
 };
 
+/**
+ * Why Obsidian's keychain might not hold an entry Downlink is linked to, and what to do about it.
+ *
+ * The link syncs with the vault while the keychain does not, and Obsidian keeps a vault's keychain
+ * entries under the ID it registered the vault with. If it registers the vault again — removed from
+ * the vault list and opened again, or opened from a new path — the vault gets a new ID, the old
+ * entries stop being shown, and "Trust author and enable plugins?" is asked again. That prompt is the
+ * one sign a user can recognise, so the warning names it. (Verified on a Mac, 2026-10-11: the old
+ * `<id>-secrets-meta` was still on disk, and restoring the old ID in obsidian.json brought every
+ * entry back. Re-adding the entry under the same name is the fix that works everywhere.)
+ */
+function missingSecretWarning(secretId: string): string {
+	return (
+		`Linked to “${secretId}”, but this device's keychain has no secret by that name. Keychain entries ` +
+		"stay on the device they were added on, so they don't arrive with a synced vault, and Obsidian " +
+		'stops showing them if it ever treats this vault as new (it asks “Trust author and enable plugins?” ' +
+		`again when it does). Add it under Settings → Keychain as “${secretId}”, and Downlink will find it.`
+	);
+}
+
 export class DownlinkSettingTab extends PluginSettingTab {
 	plugin: DownlinkPlugin;
 
@@ -751,12 +771,20 @@ export class DownlinkSettingTab extends PluginSettingTab {
 		containerEl: HTMLElement,
 		options: { name: string; desc: string; secretId: string; emptyWarning: string; apply: (secretId: string) => void },
 	): void {
-		const hasSecrets = (this.app.secretStorage?.listSecrets() ?? []).length > 0;
+		const secrets = this.app.secretStorage?.listSecrets() ?? [];
+		const hasSecrets = secrets.length > 0;
+		// Linked, but to a name this device's keychain doesn't hold. Checked ahead of the empty case,
+		// which it usually is: the row that says what's wrong is the one every other message about a
+		// missing key points at, so it's where the explanation lives.
+		const linkMissing = options.secretId !== '' && !secrets.includes(options.secretId);
 
 		const setting = new Setting(containerEl).setName(options.name).setDesc(
 			createFragment((desc) => {
 				desc.appendText(options.desc);
-				if (!hasSecrets) {
+				if (linkMissing) {
+					desc.createEl('br');
+					desc.createSpan({ cls: 'downlink-setting-warning', text: missingSecretWarning(options.secretId) });
+				} else if (!hasSecrets) {
 					desc.createEl('br');
 					desc.createSpan({ cls: 'downlink-setting-warning', text: options.emptyWarning });
 				} else if (options.secretId) {
@@ -900,8 +928,9 @@ export class DownlinkSettingTab extends PluginSettingTab {
 						desc.createSpan({
 							cls: 'downlink-setting-warning',
 							text:
-								`This device's keychain has no entry for ${accountLabel(state.account)} — connections are per ` +
-								'device. Reconnect here to ingest captions on this device.',
+								`This device's keychain has no entry for ${accountLabel(state.account)}. Connections are per ` +
+								'device, and Obsidian stops showing them if it ever treats this vault as new. Reconnect here ' +
+								'to ingest captions on this device.',
 						});
 						break;
 				}
