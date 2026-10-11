@@ -118,8 +118,8 @@ compare the two.
   the same wall. The scan reads frontmatter from the metadata cache, so a refresh with nothing to
   measure sends no request.
 - **The stream measured is the one selection would play**: `hlsStreamUrl`, the same `findHlsSource`
-  pick `selectPlaybackTracks` makes. It is measured even when **Prefer standard video over HLS** means
-  Preview won't play it, because the length is a fact about the episode, not about the setting.
+  pick `selectPlaybackTracks` makes. It is measured even when a downloaded video means Preview won't
+  play it, because the length is a fact about the episode, not about which source plays.
 - Podcast episodes only. A YouTube video's length comes from the Data API.
 
 ### Playback reads the note, never the feed
@@ -163,16 +163,23 @@ for a list being searched, where it would match a subtitle file and offer the re
 
 ### The video hierarchy
 
-Two video sources can compete — an HLS alternate and a standard mp4. HLS wins by default; the
-**Settings → Prefer standard video over HLS** toggle inverts it.
+Two video sources can compete — an HLS alternate and a standard mp4. HLS wins, with the mp4 as its
+fallback. The one thing that outranks it is a standard video enclosure that has been **downloaded**
+into the vault (`local` on the source — see `.claude/rules/media-downloads.md`): the file is what the
+download was for, and the HLS stream is dropped rather than kept behind it.
 
-The setting decides only *which of two video sources* wins. It never decides whether video is chosen
-at all, and it has no effect on an episode with only one video source.
+This only ever decides *which of two video sources* wins. It never decides whether video is chosen at
+all, and it has no effect on an episode with only one video source.
 
-One thing outranks the setting: a standard video enclosure that has been **downloaded** into the
-vault (`local` on the source — see `.claude/rules/media-downloads.md`) wins its slot whatever the
-toggle says. The file is what the download was for, and the HLS stream is dropped rather than kept
-behind it.
+**There is no setting for it.** A "Prefer standard video over HLS" toggle shipped with the first HLS
+build and was removed on 2026-10-11, once downloads covered the reasons for it:
+
+- *HLS fails to play.* hls.js giving up already falls back to the mp4.
+- *The enclosure is the file chapters and transcripts are timed to*, and an HLS stream can be a
+  different edit. Downloading the episode puts that file first, and makes it playable offline too.
+- What was left was streaming the mp4 instead of HLS without saving it, for an episode that publishes
+  both — a pair even the reference feed doesn't carry — behind a label that asked the reader to know
+  what HLS is. A new case for it needs a new reason, not this list again.
 
 ### Fallback
 
@@ -566,7 +573,7 @@ without reading that first.
 **Local downloads.** Streaming is the default. A downloaded enclosure (`.claude/rules/media-downloads.md`)
 takes the enclosure's slot in `selectPlaybackTracks` through `localEnclosureUrl`, with the publisher's URL
 as its fallback — the second source after HLS to carry one, reached through the element's own `error`
-rather than hls.js. A downloaded video wins its slot over HLS whatever the toggle says, and a downloaded
+rather than hls.js. A downloaded video wins its slot over HLS, and a downloaded
 audio beside a streamed video is the track the episode opens on (see Defaults). Nothing here downloads
 HLS: a manifest of segments is not a file.
 
@@ -625,8 +632,8 @@ episode rather than a survey of the ecosystem.
 - More than one `<podcast:source>` inside an alternate (Downlink keeps only the first).
 - An `audio/*` alternate — so the "audio track came from an alternate rather than the enclosure" path
   is untested by this feed.
-- A `video/mp4` enclosure alongside HLS, which is what actually exercises the fallback and the
-  **Prefer standard video over HLS** setting. This feed's enclosure is audio, so its HLS alternate has
+- A `video/mp4` enclosure alongside HLS, which is what actually exercises the fallback, and a
+  downloaded mp4 beating HLS. This feed's enclosure is audio, so its HLS alternate has
   no fallback attached at all — correctly, since there is no other video source to fall back to.
 - Any failure path: a dead manifest, a 403, a mid-stream network drop.
 
@@ -685,9 +692,7 @@ Against the reference feed, after adding it and letting the refresh land:
 12. With video playing, throw the **lock** switch in the panel's top-right corner, then open an unrelated
    tracked note. The panel must not change — same player, same playhead, same metadata. Click it
    again: the panel catches up to the active note immediately, without needing another navigation.
-13. Toggle **Prefer standard video over HLS** on. This feed has no standard video, so nothing should
-    change — the setting picks between video sources, it doesn't turn video off.
-14. Against a different feed — one whose HLS video is a longer edit than its MP3, like the reference
+13. Against a different feed — one whose HLS video is a longer edit than its MP3, like the reference
     case under "The video can be a different edit" — open an episode's note on video and the Transcript
     tab. Before play: no notice. Press play: within a second or two a line appears under the
     transport reading "Video is M:SS longer than the audio. Chapter and transcript tracking

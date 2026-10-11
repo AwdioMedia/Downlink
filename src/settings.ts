@@ -117,7 +117,6 @@ const ABOUT_LINKS: AboutLink[] = [
 ];
 
 export interface DownlinkSettings {
-	preferStandardVideoOverHls: boolean;
 	/** Seconds the player's jump-back button rewinds by. */
 	skipBackSeconds: number;
 	/** Seconds the player's jump-forward button skips by. */
@@ -341,7 +340,6 @@ export interface DownlinkSettings {
 }
 
 export const DEFAULT_SETTINGS: DownlinkSettings = {
-	preferStandardVideoOverHls: false,
 	skipBackSeconds: 10,
 	skipForwardSeconds: 30,
 	refreshIntervalMinutes: 1440,
@@ -570,7 +568,7 @@ export class DownlinkSettingTab extends PluginSettingTab {
 			);
 	}
 
-	/** The player's jump distances, and which video source it prefers. */
+	/** The player's jump distances. */
 	private renderPlaybackTab(containerEl: HTMLElement): void {
 		this.addSkipIntervalSetting(containerEl, {
 			name: 'Skip back',
@@ -589,21 +587,6 @@ export class DownlinkSettingTab extends PluginSettingTab {
 				this.plugin.settings.skipForwardSeconds = seconds;
 			},
 		});
-
-		new Setting(containerEl)
-			.setName('Prefer standard video over HLS')
-			.setDesc(
-				'Play standard MP4 video even when an HLS stream is available from the feed. ' +
-					'By default, Downlink prefers HLS for smoother streaming.',
-			)
-			.addToggle((toggle) =>
-				toggle
-					.setValue(this.plugin.settings.preferStandardVideoOverHls)
-					.onChange(async (value) => {
-						this.plugin.settings.preferStandardVideoOverHls = value;
-						await this.plugin.saveSettings();
-					}),
-			);
 	}
 
 	/**

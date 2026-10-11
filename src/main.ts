@@ -306,6 +306,10 @@ export default class DownlinkPlugin extends Plugin {
 		const legacyChannelNotesFolder = (settings as unknown as Record<string, unknown>).channelNotesFolder;
 		delete (settings as unknown as Record<string, unknown>).channelNotesFolder;
 
+		// "Prefer standard video over HLS", retired: a downloaded file now beats HLS, which was the case
+		// it served. Dropped so the dead key doesn't sit in data.json.
+		delete (settings as unknown as Record<string, unknown>).preferStandardVideoOverHls;
+
 		return {
 			settings,
 			manifest: stored?.manifest ?? {},

@@ -320,8 +320,7 @@ export class PreviewView extends ItemView {
 	 * Someone who switches a show to video means it about the show, not about the one episode — and
 	 * a toggle that snapped back to audio on every navigation would have to be re-flipped down the
 	 * whole feed. Held on the view rather than in settings deliberately: it's a viewing mode for the
-	 * session, not a preference worth writing to data.json and syncing across the user's devices
-	 * (`preferStandardVideoOverHls` is the setting that shapes what's on offer here).
+	 * session, not a preference worth writing to data.json and syncing across the user's devices.
 	 */
 	private preferredTrack?: PlaybackKind;
 	/** The current episode's artwork levels, held so a track switch can redraw them at the size that
@@ -626,10 +625,7 @@ export class PreviewView extends ItemView {
 			transcript?: Promise<TranscriptCue[]>;
 		},
 	): void {
-		const tracks = selectPlaybackTracks(episode, {
-			preferStandardVideoOverHls: this.plugin.settings.preferStandardVideoOverHls,
-			localEnclosureUrl: options?.localEnclosureUrl,
-		});
+		const tracks = selectPlaybackTracks(episode, { localEnclosureUrl: options?.localEnclosureUrl });
 
 		// The remembered choice leads; without one, a downloaded track, else video (defaultTrackFor).
 		// resolveTrackKind then falls back to whatever this episode actually publishes — so a preference

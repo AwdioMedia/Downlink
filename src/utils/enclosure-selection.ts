@@ -48,8 +48,6 @@ export interface PlaybackTracks {
 }
 
 export interface SelectPlaybackSourceOptions {
-	/** When true, always choose the standard mp4 enclosure even if an HLS alternate exists. */
-	preferStandardVideoOverHls: boolean;
 	/**
 	 * A playable URL for the enclosure as it sits in the vault (`Vault.getResourcePath`), when the
 	 * episode's file has been downloaded — see src/feeds/media-downloads.ts. It takes the enclosure's
@@ -127,20 +125,19 @@ function findAlternateSource(episode: PodcastEpisode, kind: PlaybackKind): Selec
  *
  * The standard <enclosure> claims whichever slot its own mime type names — it's the canonical
  * source, the one every podcast client plays — and the alternates fill what it leaves. Video is
- * where the hierarchy applies: an HLS alternate wins unless `preferStandardVideoOverHls` inverts it,
- * with whichever lost becoming the other's fallback.
+ * where the hierarchy applies: an HLS alternate wins unless the standard video has been downloaded,
+ * with whichever lost becoming the other's fallback. There's no setting to invert it; SPEC.md says why.
  */
-export function selectPlaybackTracks(episode: PodcastEpisode, opts: SelectPlaybackSourceOptions): PlaybackTracks {
+export function selectPlaybackTracks(episode: PodcastEpisode, opts: SelectPlaybackSourceOptions = {}): PlaybackTracks {
 	const standard = findStandardSource(episode, opts.localEnclosureUrl);
 
 	const audio = standard?.kind === 'audio' ? standard : findAlternateSource(episode, 'audio');
 
 	const hls = findHlsSource(episode);
 	const standardVideo = standard?.kind === 'video' ? standard : findAlternateSource(episode, 'video');
-	// A downloaded video enclosure wins its slot whatever the HLS preference says: the stream is
-	// what plays when there's no file, and the file is what the download was for.
-	const [preferred, backup] =
-		opts.preferStandardVideoOverHls || standardVideo?.local ? [standardVideo, hls] : [hls, standardVideo];
+	// A downloaded video enclosure beats HLS: the stream is what plays when there's no file, and the
+	// file is what the download was for.
+	const [preferred, backup] = standardVideo?.local ? [standardVideo, hls] : [hls, standardVideo];
 
 	// A fallback is attached only where the player has a route to one. HLS has it when hls.js gives
 	// up; a downloaded file has it when the element reports the file unplayable — gone, most likely —

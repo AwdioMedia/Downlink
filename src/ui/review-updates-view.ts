@@ -716,9 +716,7 @@ export class ReviewUpdatesView extends ItemView {
 				disposers.push(() => stage.remove());
 				continue;
 			}
-			const tracks = selectPlaybackTracks(media.episode, {
-				preferStandardVideoOverHls: this.plugin.settings.preferStandardVideoOverHls,
-			});
+			const tracks = selectPlaybackTracks(media.episode);
 			const kind = resolveTrackKind(tracks, DEFAULT_TRACK);
 			if (!kind) continue;
 			// Preview's own player, minus what only the panel wants of it: no playhead listener (there is no
