@@ -92,8 +92,8 @@ You can review and revoke Downlink's access to your Google account at any time a
 
 There is nothing on a server to delete. Disconnecting the account in Downlink's settings removes
 the keychain entry holding the refresh token. Revoking at the link above invalidates it from
-Google's side. Deleting the notes deletes the caption text. Deleting `data.json`, or the vault,
-removes the connection record.
+Google's side. Deleting the notes deletes the caption text. Deleting `data.json` and its backup
+(see below), or the vault, removes the connection record.
 
 ---
 
@@ -249,6 +249,11 @@ plainly what is there.
 - **`data.json`** in the plugin's folder in your vault: your settings, the feeds you follow, and
   Downlink's record of the notes it created — each note's path, its episode or video ID, and the
   bookkeeping a refresh needs. It is not encrypted. Together these say what you subscribe to.
+- **`data.backup.json`**, beside it: a copy of `data.json` taken each time Downlink starts, so a
+  file damaged by a crash or a sync conflict, or removed by a sync service, can be restored
+  automatically. Same contents, same folder, not encrypted. To reset Downlink, delete both files:
+  deleting `data.json` alone brings the copy back. A damaged `data.json` is never overwritten; it is
+  kept beside them as `data.damaged-<date>.json` until you delete it.
 - **Your operating system's keychain** — API keys, the OAuth client secret, the refresh token.
   These are device-local; Obsidian's secret storage does not sync them.
 - **Downloaded media and artwork**, if you switched downloads on — in a `Downlink Media` folder at
@@ -277,7 +282,7 @@ fetched again is the back-catalogue button.
 To remove everything: delete the notes and the media folder yourself (`Downlink Media` at the root
 of your vault unless you renamed it in settings, or the downloaded files in your attachment folder if
 you chose that location), disconnect any YouTube
-account in settings, and uninstall the plugin, which removes `data.json`. Keychain entries you created yourself are yours to
+account in settings, and uninstall the plugin, which removes the plugin's folder and `data.json` and its copies with it. Keychain entries you created yourself are yours to
 delete under **Settings → Keychain**.
 
 ---

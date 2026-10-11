@@ -342,7 +342,40 @@ above gets built.
 
 Two refreshes of one feed can no longer overlap inside one plugin instance: `refreshFeed` holds a per-feed in-flight set, which is what turned a scheduler tick landing inside an add-time walk into 549 twin notes on one channel (see CLAUDE.md, YouTube ingestion). What that guard cannot see is a **second instance**. A plugin reload — or Obsidian updating the plugin — while a walk is running doesn't cancel the old instance's item loop: it keeps creating notes and registering them into its own, now-orphaned manifest object, while the new instance loads `data.json` (missing everything since the last checkpoint) and starts a startup refresh of the same never-refreshed feed. Same shape as the bug that was fixed, with a worse ending: whichever instance saves `data.json` last wins, and the loser's records are simply gone, leaving notes the next refresh finds untracked and re-creates.
 
-Candidate fix, not built. An `unloading` flag set in `onunload` and checked between items, so the old loop stops within a second and its `resumeSaves` writes what it did — which narrows the window but doesn't close it, since the new instance has read the file by then. The other half is a generation counter in `data.json`, bumped on load and checked before each save, so an instance refuses to write over a newer generation. Dev-only in practice today (a reload is something a developer does), but a plugin update reaching a vault mid-walk is the same event; worth building before that can happen. `dropDuplicateItems` under "Repair note tracking" cleans up after it either way. **Keeping Obsidian alive in the background raises the stakes here considerably** — weeks of uptime, `second-instance` events and long walks in a hidden window are this bug's ideal conditions — which is one of the reasons that is delegated rather than built in; see the entry below.
+Candidate fix, not built. An `unloading` flag set in `onunload` and checked between items, so the old loop stops within a second and its `resumeSaves` writes what it did — which narrows the window but doesn't close it, since the new instance has read the file by then. The other half is a generation counter in `data.json`, bumped on load and checked before each save, so an instance refuses to write over a newer generation. Dev-only in practice today (a reload is something a developer does), but a plugin update reaching a vault mid-walk is the same event; worth building before that can happen. `dropDuplicateItems` under "Repair note tracking" cleans up after it either way. **Keeping Obsidian alive in the background raises the stakes here considerably** — weeks of uptime, `second-instance` events and long walks in a hidden window are this bug's ideal conditions — which is one of the reasons that is delegated rather than built in; see "Running Obsidian in the background" below. Records lost this way are the same problem as a lost `data.json`; rebuilding them from the notes is the next entry.
+
+### Rebuild note tracking from the notes themselves
+
+Losing the manifest leaves every Downlink note untracked, and nothing in Downlink adopts an untracked note. Re-adding a show then makes a `Title 2.md` beside every episode still in its feed's window, and "Repair note tracking" can't see those twins: `dropDuplicateItems` only compares records, and only one of each pair has a record. The manifest can be lost in several ways:
+- a damaged `data.json`;
+- a sync conflict that keeps one device's copy over another's;
+- the second-instance race above;
+- two computers open on one synced vault (below);
+- a user who deleted the file.
+
+**What's built.** `src/data-file.ts` covers only a damaged or missing file. It keeps a last-good `data.backup.json`, retaken at each load, and restores from it when `data.json` won't parse, or is missing while the copy still lists feeds (a sync service midway through replacing it, or iCloud evicting it). Even then, notes made since that copy are untracked again, and the restore Notice says so.
+
+**The full fix.** The notes already carry everything needed to rebuild their records, because the note is the proof (`.claude/rules/titles-and-identity.md`). "Repair note tracking" would scan the vault once:
+- **Untracked notes.** Any note with a `downlink-id` the manifest doesn't know, and with a source key (`guid`, the id in `video-url`, `feed-url`, `playlist-id`; see `carriesSource` in `src/manifest.ts`), gets a record under that same id. A refresh would then find it rather than twin it.
+- **Missing feeds.** A show or channel note whose `feed-url` matches no registered feed gets its feed record back, with default settings.
+
+**What can't come back.** Per-feed settings (pause, update modes, subfolders, downloads, refresh interval) and the review hashes. With the hashes gone, each restored note enters Downlink Review once, which is acceptable.
+
+**Worth doing when:** before launch if testing on several synced devices turns up a sync conflict on `data.json`. Otherwise when someone reports a doubled archive. It closes the gap the backup leaves, and the second-instance race above then turns into a repair rather than a loss.
+
+### Two computers open on one synced vault
+
+The commonest multi-device setup is Obsidian Sync or a file sync service (Dropbox, iCloud, Proton Drive, Syncthing) with Obsidian left open on two desktops. Each runs Downlink's scheduler, and neither knows what the other has done:
+- **Both refresh the same feed.** Each creates a note for a new episode. When the other's copy arrives by sync it collides by name, so one becomes `Title 2.md` or a sync conflict copy, and each computer's record points at a different note for the same episode.
+- **Each writes its whole `data.json`.** Downlink reads the file once at startup and writes all of it on every save, so whichever computer saves last overwrites the other's record of the notes it made. Those notes are untracked from then on, and the next refresh makes twins of the ones still in their feed's window.
+- **Settings drift.** A feed paused on one computer keeps refreshing on the other until that one restarts.
+
+Obsidian has the hook for this: `Plugin.onExternalSettingsChange`, called when sync changes `data.json` under a running plugin. Downlink doesn't implement it. Candidate fix, not built:
+1. **Implement the hook,** and merge rather than replace: manifest records are keyed by `downlink-id`, so a union is well defined, and a feed record takes whichever copy was written later.
+2. **Merge on save as well:** re-read the file just before writing and keep any records it holds that this computer never saw. That covers a sync landing between the hook and the save, and file sync services that don't trigger the hook.
+3. **Look for the note before creating it.** Adopting an untracked note that names the same source (the entry above) stops the twin once the other computer's note has synced. Two creations inside the sync lag still twin, and "Repair note tracking" cleans those up once both are tracked.
+
+**Worth doing when:** before launch, unless QA section T shows it rarely bites. For a single-computer user none of it happens, but synced desktops are the second most common way to run Obsidian, and for them it is routine rather than a mistake.
 
 ### Running Obsidian in the background
 

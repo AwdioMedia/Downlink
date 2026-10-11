@@ -22,6 +22,7 @@ import {
 } from './types';
 import { DEFAULT_SETTINGS, DownlinkSettings, DownlinkSettingTab } from './settings';
 import { DownlinkManifestStore } from './manifest';
+import { loadDataFile } from './data-file';
 import { DownlinkFeedRegistry } from './feeds/feed-registry';
 import { DownlinkActivityLog } from './feeds/activity-log';
 import { DownlinkYouTubeApiHealth, YouTubeApiHealthData } from './feeds/youtube-api-health';
@@ -392,7 +393,8 @@ export default class DownlinkPlugin extends Plugin {
 	}
 
 	async loadPluginData(): Promise<DownlinkData> {
-		const stored = (await this.loadData()) as Partial<DownlinkData> | null;
+		// Not this.loadData(): that can't tell a damaged file from an absent one. See src/data-file.ts.
+		const stored = (await loadDataFile(this)) as Partial<DownlinkData> | null;
 		const settings: DownlinkSettings = Object.assign({}, DEFAULT_SETTINGS, stored?.settings);
 
 		// The YouTube key briefly lived in settings as plaintext before moving to Obsidian's

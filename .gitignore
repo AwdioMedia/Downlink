@@ -17,6 +17,9 @@ main.js
 
 # obsidian
 data.json
+# Downlink's last-good copy of data.json, and any damaged one it set aside — see src/data-file.ts.
+data.backup.json
+data.damaged-*.json
 
 # Exclude macOS Finder (System Explorer) View States
 .DS_Store
