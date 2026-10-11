@@ -35,10 +35,10 @@ const PRIVACY_POLICY_URL = 'https://github.com/AwdioMedia/Downlink/blob/main/PRI
  * hold the overrides of these Downloads and Updates tabs, and its Feed tab those of Feeds. So someone
  * who found a default on one surface knows where its override is on the other.
  */
-export type SettingsTabId = 'feeds' | 'updates' | 'playback' | 'downloads' | 'search' | 'youtube' | 'about';
+export type SettingsTabId = 'general' | 'updates' | 'playback' | 'downloads' | 'search' | 'youtube' | 'about';
 
 const SETTINGS_TABS: TabSpec<SettingsTabId>[] = [
-	{ value: 'feeds', label: 'Feeds' },
+	{ value: 'general', label: 'General' },
 	{ value: 'updates', label: 'Updates' },
 	{ value: 'playback', label: 'Playback' },
 	{ value: 'downloads', label: 'Downloads' },
@@ -400,7 +400,7 @@ export class DownlinkSettingTab extends PluginSettingTab {
 	 * at now, not a preference — the dashboard filter's rule. So it survives every redraw below and a
 	 * close-and-reopen of the Settings window, and a restart opens on Feeds again.
 	 */
-	private activeTab: SettingsTabId = 'feeds';
+	private activeTab: SettingsTabId = 'general';
 
 	constructor(app: App, plugin: DownlinkPlugin) {
 		super(app, plugin);
@@ -432,8 +432,8 @@ export class DownlinkSettingTab extends PluginSettingTab {
 
 		const paneEl = containerEl.createDiv({ cls: 'downlink-settings-pane', attr: { role: 'tabpanel' } });
 		switch (this.activeTab) {
-			case 'feeds':
-				this.renderFeedsTab(paneEl);
+			case 'general':
+				this.renderGeneralTab(paneEl);
 				break;
 			case 'updates':
 				this.addUpdateModeSettings(paneEl);
@@ -475,7 +475,7 @@ export class DownlinkSettingTab extends PluginSettingTab {
 	}
 
 	/** How often feeds are checked, where their notes are filed, and what goes into them. */
-	private renderFeedsTab(containerEl: HTMLElement): void {
+	private renderGeneralTab(containerEl: HTMLElement): void {
 		new Setting(containerEl)
 			.setName('Refresh interval')
 			.setDesc(
@@ -936,7 +936,7 @@ export class DownlinkSettingTab extends PluginSettingTab {
 					this.plugin.settings.setModifiedDateFromPublished = value;
 					await this.plugin.saveSettings();
 					// Redrawn so switching it off on a machine that doesn't need it takes the control away
-					// with it, rather than leaving a toggle that no longer applies here sitting on the Feeds tab.
+					// with it, rather than leaving a toggle that no longer applies here sitting on the General tab.
 					this.display();
 				}),
 			);
