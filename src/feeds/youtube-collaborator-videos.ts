@@ -4,8 +4,8 @@
 // collaborator channels. It is published into every collaborator's subscriber feed, but it lives only
 // on the uploader's channel — so it appears in no collaborator's Videos tab, in no collaborator's
 // uploads playlist, and in no collaborator's Atom feed. Both of Downlink's catalogue sources are
-// therefore blind to it, and completely: "In the Booth with Babish" publishes a nine-episode podcast
-// of which it uploaded three, and the other six plus the channel trailer were uploaded by Eater.
+// therefore blind to it, and completely: one channel publishes a nine-episode podcast of which it
+// uploaded three, and the other six plus the channel trailer were uploaded by a collaborating channel.
 // Nothing was missed by the walk. They were never there.
 //
 // **The videos resource names no collaborators, on any part.** Checked against the API reference: the

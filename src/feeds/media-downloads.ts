@@ -531,7 +531,7 @@ function recordFailure(record: { attempts?: number; failedAt?: string; lastError
 
 /**
  * Where a file for `note` goes, as a vault path that is free to take. Under the Downlink folder it
- * mirrors the note's own path — `Downlink Media/Relay FM/Connected/Season 3/Episode 12.mp3` — so one
+ * mirrors the note's own path — `Downlink Media/Network/Show/Season 3/Episode 12.mp3` — so one
  * folder per show falls out and two shows' "Episode 1" can't collide. Under Obsidian's attachment
  * location it is whatever Files & Links says, through the API that already dedupes and creates the
  * folder.

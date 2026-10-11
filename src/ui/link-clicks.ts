@@ -177,7 +177,7 @@ export function onExternalLinkContextMenu(el: HTMLElement, app: App, url: string
 
 /**
  * A run of `http(s)://` in plain text. Deliberately greedy to the next whitespace: a YouTube
- * description's links carry query strings ("?utm_campaign=mbd_yt&utm_medium=multimedia"), and a
+ * description's links carry query strings ("?utm_campaign=show_yt&utm_medium=multimedia"), and a
  * pattern that stopped at the first `&` or `=` would hand back a link to the wrong page.
  */
 const URL_PATTERN = /https?:\/\/\S+/g;

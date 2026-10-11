@@ -1,7 +1,7 @@
 // Joining a YouTube playlist marked as a podcast to the RSS podcast it mirrors.
 //
 // A playlist is where YouTube keeps a podcast — the Studio checkbox that puts a show in YouTube Music
-// is per-playlist, and `is-podcast` records it. A channel can hold several (see @PushkinPods/podcasts),
+// is per-playlist, and `is-podcast` records it. A channel can hold several (a network's channel often does),
 // which is why the link lives on the **playlist** note and never on the channel's.
 //
 // **The note is the record.** The link is a `podcast` wikilink in the playlist note's own frontmatter,

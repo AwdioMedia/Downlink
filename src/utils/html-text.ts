@@ -119,7 +119,7 @@ function isSpace(c: string): boolean {
  * can't see the segment boundaries and the boundaries are the point. Whitespace is held back until
  * the next visible character decides what it was, and then lands in the link only when the words on
  * both sides of it are the same link's — a space *between* a sentence and its link is the
- * sentence's, and a space inside "Dave Jones" is the link's.
+ * sentence's, and a space inside "Jane Doe" is the link's.
  */
 function normalizeProse(raw: ProseSegment[]): ProseSegment[] {
 	const out: ProseSegment[] = [];

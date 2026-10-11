@@ -71,6 +71,13 @@ ranked by language first and then by format, preferring the timed ones. In the D
 transcript is a tab that follows the playhead, scrolls itself to keep up, and seeks when you click a
 paragraph.
 
+**Searching transcripts** — Obsidian's search matches a quoted phrase as whole words only, so
+`content:"sam rob"` won't find "Sam Robertson". To search for a phrase you've only partly typed, or
+whose spelling you aren't sure of (automated transcripts misspell names all the time), use a regex:
+`content:/sam rob/`. Leaving the quotes off doesn't do the same job: `content:sam content:rob`
+finds every note with both words *anywhere* in it, including inside other words like "robot". Each
+transcript paragraph is one line, so a phrase won't match across two.
+
 ## Beyond the requirements
 Not certification criteria — just how Downlink is built:
 

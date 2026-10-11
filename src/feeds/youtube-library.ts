@@ -198,7 +198,7 @@ export async function walkChannelLibrary(
 
 	if (end === 'missing') {
 		// There is no uploads playlist, because YouTube doesn't create one for a channel that has never
-		// published — verified against @down-link, whose "UU…" answers "The playlist does not exist."
+		// published — verified against a channel with no uploads, whose "UU…" answers "The playlist does not exist."
 		// That's a **complete** answer rather than a failure: the library is empty, and there is nothing
 		// a later walk could find that this one missed. Recording it is what stops a channel with no
 		// videos re-asking on every refresh for the rest of its life, three requests at a time. Its

@@ -2,7 +2,7 @@
 // to the note" for the contract.
 //
 // The video can be a different edit from the enclosure (SPEC.md → "The video can be a different
-// edit"): Podnews Weekly Review's HLS runs minutes longer than its MP3, and `<itunes:duration>`
+// edit"): one show's HLS runs minutes longer than its MP3, and `<itunes:duration>`
 // describes the MP3. The player learns the stream's length only once hls.js has read the playlist,
 // which is after a press of play. But a VOD playlist is a text file listing every segment and how long
 // it runs, so the length is two small requests away — the master playlist, then one of its variants —

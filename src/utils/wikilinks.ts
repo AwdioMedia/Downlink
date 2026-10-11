@@ -18,7 +18,7 @@ export function wikilinkTo(plugin: DownlinkPlugin, targetPath: string, sourcePat
  * A wikilink that resolves by path but *reads* as `label`.
  *
  * Every folder note is a file called `index.md`, so the resolvable form of a link to one is
- * `Relay FM/Cortex/index` — which renders as "index" wherever Obsidian shows it, and a frontmatter
+ * `Network/Show/index` — which renders as "index" wherever Obsidian shows it, and a frontmatter
  * list of them is a column of identical words. The alias puts the real name back without giving up
  * the path that makes the link work.
  */

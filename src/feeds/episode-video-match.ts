@@ -10,8 +10,8 @@
 // The evidence, strongest first:
 //
 // - **4 — the publisher named the video.** The episode's `link`, `guid` or `alternate-enclosure-url`
-//   carries the video id — Content Piggies puts the YouTube URL in `<link>`. No window: the feed said
-//   so. But the duration check applies — Primary Technology's "CES 2026 Highlights" names the 12-minute
+//   carries the video id — a simulcasting show often puts the YouTube URL in `<link>`. No window: the feed said
+//   so. But the duration check applies — one show's trade-show highlights episode names the 12-minute
 //   LIVE special from the show floor in its `<link>`, a related video, and only the runtime says so.
 //   A video id two or more episodes carry is a show page, not evidence.
 // - **3 — the titles are equal**, inside the published window and the duration slack. Two episodes
@@ -19,10 +19,10 @@
 //   refuses rather than guesses.
 // - **2 — one side's body names the other**: the episode's show notes carry the video id, or the
 //   video's description quotes the episode's own page or enclosure URL. This *was* definitive and
-//   ranked first, and it put four Primary Technology videos on the wrong episode: a "2024 Year in
-//   Review" whose show notes link the year's best videos claimed a June video from December, a "CES
-//   2026 Highlights" linking the previous day's live stream claimed the stream, and a description's
-//   "Links from the show" quoting the Friend AI interview's page claimed the video *for* that
+//   ranked first, and it put four of one tech show's videos on the wrong episode: a year-in-review
+//   whose show notes link the year's best videos claimed a June video from December, a trade-show
+//   highlights episode linking the previous day's live stream claimed the stream, and a description's
+//   "Links from the show" quoting an interview episode's page claimed the video *for* that
 //   interview. Show notes and descriptions routinely name other episodes — so a body reference takes
 //   the window and the duration check like every inference, and ranks below a title that agrees. Ids
 //   that recur across the show's newest bodies are a footer and count for nothing.
@@ -30,7 +30,7 @@
 //   inserted anywhere, never a word replaced (below). Prose is the first sixty words of each side,
 //   agreeing two ways: as word sets, or by opening with the same run of words verbatim. A live cut
 //   is a broadcast whose episode was published within hours of the stream ending — the channel went
-//   live, then shipped the audio — which is the only evidence the "Apple Event LIVE Recap" pairs
+//   live, then shipped the audio — which is the only evidence a show's live event-recap pairs
 //   carry, their two titles sharing too few words for anything else.
 //
 // **Where a video sits between two confirmed links is the last resort.** Every strength above reads
@@ -54,24 +54,24 @@
 //   round and video edits that carry an intro card. An absent value is no opinion, never a mismatch.
 // - **The duration slack is a segment, not an intro card.** A video edit and an audio edit of one
 //   episode differ by a sponsor read placed differently, a membership break, a video-only bit —
-//   minutes, at every strength. Primary Technology's episode 9 runs 4356 s in the feed and 4587 s on
+//   minutes, at every strength. One tech show's episode 9 runs 4356 s in the feed and 4587 s on
 //   YouTube (231 s, 5.04 %); episode 8 runs 4310 s against 4598 s (288 s, 6.3 %); episode 11 runs
 //   3845 s against 4300 s (455 s, 10.6 %), all three under one title. What the check is there to
 //   refuse is a clip or a re-run wearing the episode's title, and 15 % of a full episode refuses a
 //   clip at every strength.
 // - **A live stream may run longer than its cut, and only in that direction.** A stream carries a
-//   pre-show, a countdown, a waiting room; the cut drops them. The M4 iPad Pro stream runs 3201 s
+//   pre-show, a countdown, a waiting room; the cut drops them. One product-launch stream runs 3201 s
 //   against a 2602 s episode (599 s, 18.7 %), and a cut is never *longer* than the stream it was cut
 //   from — so a live video gets LIVE_TRIM_SECONDS on that side alone, and the cut still has to be most
 //   of the stream, or a twelve-minute bonus would read as a cut of an hour-long broadcast.
 // - **A contained title includes a word inserted anywhere, never a word replaced.** The substring
-//   form reads "Foo (Full Episode)" against "Foo"; the set form reads "Prime Video Price Gouging"
-//   against "Prime Video Gouging". "Monday" against "Tuesday", or "Part 1" against "Part 2", is a
+//   form reads "Foo (Full Episode)" against "Foo"; the set form reads "Big Tech Antitrust Ruling"
+//   against "Big Tech Ruling". "Monday" against "Tuesday", or "Part 1" against "Part 2", is a
 //   different episode wearing the same boilerplate, and a subset rule refuses those on its own.
 // - **Prose agrees two ways, and the second is there because the first is diluted by boilerplate.**
 //   The word-set form asks whether the two openings are made of the same words, which is right where
-//   both ends publish a blurb and little else. It fails on a publisher who pads: In the Booth with
-//   Babish pastes one paragraph to both ends, then the feed adds a standing credits block and the
+//   both ends publish a blurb and little else. It fails on a publisher who pads: one interview
+//   show pastes one paragraph to both ends, then the feed adds a standing credits block and the
 //   video adds its chapter list — so each side spends half its sixty words on boilerplate the other
 //   hasn't got, and twenty-eight verbatim shared words score 0.39 against a threshold of 0.7. Nothing
 //   else in that show reaches any strength either, because the feed retitles most episodes, so the
@@ -261,8 +261,8 @@ export function normalizeTitle(title: string): string {
 
 /** Whether one normalized title contains the other — as whole words in sequence, the shorter being
  *  long enough to mean it ("Foo (Full Episode)" against "Foo"), or as a set, every word of the shorter
- *  in the longer and the shorter holding most of the longer's words ("Prime Video Price Gouging"
- *  against "Prime Video Gouging"). A word replaced fails both, on purpose — see the header. */
+ *  in the longer and the shorter holding most of the longer's words ("Big Tech Antitrust Ruling"
+ *  against "Big Tech Ruling"). A word replaced fails both, on purpose — see the header. */
 export function titlesOverlap(a: string, b: string): boolean {
 	const [short, long] = a.length <= b.length ? [a, b] : [b, a];
 	if (short.length < MIN_CONTAINS_LENGTH) return false;
@@ -576,10 +576,10 @@ function scoreVideos(videos: VideoCandidate[], episodes: EpisodeCandidate[], opt
  *
  * Confirmed links, and the matches scoreVideos just made, are **cut points**: they partition the videos
  * and the episodes into corresponding segments, and a segment holding as many unclaimed videos as
- * unclaimed episodes has exactly one order-preserving assignment, so that assignment is the answer. In
- * the Booth with Babish publishes nine of each on the same days, and "The RELENTLESS Comedy of Josh
- * Scherer" is the only video left between two linked pairs — which is what makes it "Tony Hale's
- * Characters", a title it shares not one word with.
+ * unclaimed episodes has exactly one order-preserving assignment, so that assignment is the answer. One
+ * interview show publishes nine of each on the same days, and its YouTube title for one guest is the
+ * only video left between two linked pairs — which is what makes it the feed's episode for that guest,
+ * under a title it shares not one word with.
  *
  * **It exists mostly so a link the user made by hand does some work.** Downlink has never learned
  * anything from one; two of them are a correspondence, and everything consistent with it follows.

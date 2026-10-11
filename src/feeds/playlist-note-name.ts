@@ -51,7 +51,7 @@ export function takesQualifier(name: PlaylistNoteName): boolean {
  * What to call each of a channel's playlist notes, keyed by playlist id.
  *
  * A channel routinely publishes its podcast and a playlist of clips from it under one title, holding
- * fundamentally different things — and `Thanks Dad with Ego Nwodim 2` is the worst of the available
+ * fundamentally different things — and `My Show 2` is the worst of the available
  * names for the second of them: it records which one Downlink happened to create first and nothing
  * else. Where YouTube has designated one of the two a podcast, that one is named for it, the same
  * answer `qualifiedFileName` already gives a feed folder colliding with its simulcast twin.
@@ -98,7 +98,7 @@ export function playlistNoteNames(playlists: readonly PlaylistNaming[]): Map<str
  * writer produced, so the two drifting apart means renaming a note the user named themselves.
  *
  * Asked only of a note against its own playlist's names, which is what makes it safe for a playlist
- * genuinely titled "Thanks Dad 2": that note's own `base` is "Thanks Dad 2", matched whole, and no
+ * genuinely titled "Highlights 2": that note's own `base` is "Highlights 2", matched whole, and no
  * other playlist's names are ever tried against it.
  */
 export function namesPlaylist(basename: string, name: PlaylistNoteName): boolean {

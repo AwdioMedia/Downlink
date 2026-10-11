@@ -94,7 +94,7 @@ export interface FeedSearchResult {
 	 * 48px row has no room for.
 	 *
 	 * It exists because enlarging a cover was answering a question it didn't ask. A search for
-	 * "morning brew daily" returns the show's own feed and a re-upload of it back to back, with the
+	 * a daily news show's name returns the show's own feed and a re-upload of it back to back, with the
 	 * same title, the same publisher-ish name and the same artwork; at full size they are still
 	 * identical. The fields that separate them — when each last published, where the feed is hosted —
 	 * were already in the payload and shown nowhere.

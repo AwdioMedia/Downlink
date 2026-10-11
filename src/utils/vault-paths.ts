@@ -114,7 +114,7 @@ export function sanitizeFileName(name: string, maxBytes = MAX_NAME_BYTES): strin
 
 /**
  * `Title (qualifier)` — a feed folder's name when the bare title is already taken, e.g.
- * `Everybody Knows But Me (@everybodyknowspodcast)` beside the podcast of the same name. See
+ * `My Show (@myshowchannel)` beside the podcast of the same name. See
  * createUniqueFolder for where it's tried and src/feeds/add-feed.ts for how the qualifier is chosen.
  *
  * The suffix's bytes are reserved out of the *title's* budget rather than sanitizing the composed

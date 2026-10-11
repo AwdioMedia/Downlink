@@ -140,7 +140,7 @@ interface ApiChannelItem {
 	snippet?: {
 		title?: string;
 		description?: string;
-		/** The channel's handle, e.g. "@YouTubeCreators" (lowercased by the API). */
+		/** The channel's handle, e.g. "@channelname" (lowercased by the API). */
 		customUrl?: string;
 		publishedAt?: string;
 		country?: string;

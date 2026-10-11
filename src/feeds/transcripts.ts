@@ -350,7 +350,7 @@ function sniffFormat(text: string, declaredType?: string): TranscriptFormat {
  * WebVTT. Blocks separated by blank lines; the one carrying `-->` is a cue, and any line above that
  * arrow inside the same block is the optional cue identifier, which nothing here needs.
  *
- * Speakers come from the spec's voice span (`<v Sarah>`, `<v.loud Sarah>`) where a publisher wrote
+ * Speakers come from the spec's voice span (`<v Host>`, `<v.loud Host>`) where a publisher wrote
  * one. The closing `</v>` is optional per spec, so nothing depends on it. Failing that, the
  * `Speaker:` text convention is picked up by attributeSpeakers below.
  *
@@ -773,7 +773,7 @@ export function transcriptSection(cues: TranscriptCue[]): string {
  * One paragraph is one line:
  *
  * ```
- * `0:00` **Sarah:** In today's episode, you'll learn whether or not you should start a podcast.
+ * `0:00` **Host:** Welcome back to the show. Today we're talking about how to start a podcast.
  * ```
  *
  * Prose rather than a table, which is what chapters use: a table is right for twelve rows of facts
@@ -885,7 +885,7 @@ const UNTIMED_LINE = /^(?:\*\*([^*]+):\*\*\s*)?(.+)$/;
  * untimed pass unconditionally would instead swallow a user's own prose as transcript paragraphs.
  *
  * **The speaker capture is `[^*]+` and that is not incidental.** A greedy `(.+)` on speech containing
- * bold would capture "Sarah:** he said **note" as a speaker; `[^*]+` can't cross the closing `**`.
+ * bold would capture "Host:** he said **note" as a speaker; `[^*]+` can't cross the closing `**`.
  * It's safe because cleanSpeaker strips asterisks from a name on the way in, so a written speaker
  * never contains one.
  *

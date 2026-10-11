@@ -69,7 +69,7 @@ export function downlinkDiskUsage(plugin: DownlinkPlugin): DownlinkDiskUsage {
  *   measuring the user's entire vault and reporting it as Downlink's, so it's tested for anyway.
  * - **A root inside another root is dropped**, or its files are counted twice. The trailing slash is
  *   load-bearing, the same care `DownlinkManifestStore.handleFolderRename` documents: without it
- *   `Relay FM` also matches `Relay FM Archive`.
+ *   `My Network` also matches `My Network Archive`.
  */
 function diskUsageRoots(plugin: DownlinkPlugin): string[] {
 	const networks = new Set(podcastNetworks(plugin));

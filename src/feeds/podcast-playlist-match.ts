@@ -4,8 +4,8 @@
 // and a producer tracking both wants the two ends joined. The join itself is the user's to confirm —
 // this only proposes one, off evidence already sitting in the vault.
 //
-// The evidence is that a simulcasting publisher puts the YouTube URL in the episode's own feed. Content
-// Piggies, for instance, puts it in `<link>`, which Downlink writes to `link` frontmatter. So the match
+// The evidence is that a simulcasting publisher puts the YouTube URL in the episode's own feed. A typical
+// one puts it in `<link>`, which Downlink writes to `link` frontmatter. So the match
 // is: which show's episodes name the videos this playlist contains?
 //
 // Nothing here fetches anything. Tier one reads the metadata cache, which is already in memory; tier

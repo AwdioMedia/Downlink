@@ -105,7 +105,7 @@ const FILLER_GENRE = 'Podcasts';
 /**
  * `country` is deliberately not read. It reports the **storefront**, not the show: no `country`
  * param is sent, so Apple answers from the US storefront and every result comes back "USA" — a
- * search for the British "The Rest Is History" included. A field that's constant and also wrong is
+ * search for a British show included. A field that's constant and also wrong is
  * worse than an absent one.
  */
 

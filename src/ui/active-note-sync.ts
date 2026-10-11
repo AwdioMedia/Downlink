@@ -234,7 +234,7 @@ export function syncNoteToPreview(plugin: DownlinkPlugin, file: TFile): void {
 				artwork: [
 					// Two levels, read the way YouTube's own playlist page reads: the playlist's cover is
 					// the image, and the avatar of the channel that owns it sits beside the details as the
-					// "by CyanVoxel" line does there.
+					// "by <channel>" line does there.
 					{
 						url: feed ? getChannelFrontmatterField(plugin, feed, 'image-url') : undefined,
 						label: 'Channel',
@@ -589,7 +589,7 @@ async function readTranscript(plugin: DownlinkPlugin, file: TFile): Promise<Tran
 }
 
 /**
- * Reads a wikilink frontmatter value — `[[Content Piggies]]`, or `[[Shows/Content Piggies|The
+ * Reads a wikilink frontmatter value — `[[Show]]`, or `[[Shows/Show|The
  * Show]]` if a user rewrote it with an alias — into a linked row. The alias is preferred as the
  * label when present, matching how Obsidian renders the same link in a note.
  *
@@ -611,7 +611,7 @@ function wikilinkRow(label: string, value: unknown, sourcePath: string): Preview
 	};
 }
 
-/** Splits `[[Fart FM/Content Piggies/index|Content Piggies]]` into the part that resolves and the part
+/** Splits `[[Network/Show/index|Show]]` into the part that resolves and the part
  *  that reads. Undefined for anything that isn't a wikilink at all. */
 function parseWikilink(raw: string): { target: string; alias?: string } | undefined {
 	const linktext = /^\[\[(.+)\]\]$/.exec(raw)?.[1];

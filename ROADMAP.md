@@ -34,17 +34,17 @@ hand; and the show is **non-serial** (episodes in any order, listed newest first
 consistent story or topic, a consistent look, high-quality video and sound — and Shows appear in no
 tier of YouTube's feature-access table; nothing published says the Partner Program is required. See
 [Create shows from your videos](https://support.google.com/youtube/answer/16590581). Verified
-against Morning Brew's *Out There with Macy Gilliam*, which resolves to
-`youtube.com/playlist?list=PLflRwNbXC3ZchTO_f6yF9lJXnudZjvM4d` — a plain `PL…` playlist id.
+against one news publisher's show, which resolves to
+`youtube.com/playlist?list=PLxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx` — a plain `PL…` playlist id.
 
 **A show has an address of its own:** `youtube.com/show/VL` + that playlist id, `VL` being
 YouTube's long-standing browse-id prefix. It is a *second surface on one playlist* rather than a
 second playlist — the way a channel answers to both `/channel/UC…` and `/@handle`. The flat
 `playlist?list=` page lists the videos; the `show/` page is the one carrying the season selector
-and the `S1:E12` badges. Verified 2026-09-13 against The Verge's *Version History*:
-`youtube.com/show/VLPLYm_OMbx2o5o`, whose playlist note in a tracked vault holds
-`playlist-id: PLYm_OMbx2o5o`. **Id shape is not a designation test, and the two verified shows
-rule it out between them** — this one's id is `PL` plus 11 characters where Morning Brew's is
+and the `S1:E12` badges. Verified 2026-09-13 against a tech publisher's show:
+`youtube.com/show/VLPLxxxxxxxxxxx`, whose playlist note in a tracked vault holds
+`playlist-id: PLxxxxxxxxxxx`. **Id shape is not a designation test, and the two verified shows
+rule it out between them** — this one's id is `PL` plus 11 characters where the first show's is
 `PL` plus 32, so a show's id is neither a fixed length nor distinguishable from any other
 playlist's.
 
@@ -54,9 +54,9 @@ Studio path ([Create a podcast in YouTube
 Studio](https://support.google.com/youtube/answer/12751636)) and its own feature tier — and the
 older "Set as official series for this playlist" flag (series playlists) is a third. Neither help
 article mentions the other, and whether one playlist can carry both isn't published; don't assume
-either way. What one channel does is at least visible: The Verge's *Version History* publishes
-both, as **two separate playlists sharing one title** — the show `PLYm_OMbx2o5o` (4 seasons)
-beside the podcast `PLh7wKVQwYVgjiwxcWL7ZyaqlruMVodfsI` (30 episodes). A creator who wanted both
+either way. What one channel does is at least visible: the tech publisher's show publishes
+both, as **two separate playlists sharing one title** — the show `PLxxxxxxxxxxx` (4 seasons)
+beside the podcast `PLyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy` (30 episodes). A creator who wanted both
 making two is evidence, not proof, that one playlist can't carry both; the instruction above
 stands.
 
@@ -82,7 +82,7 @@ for the reason the `timedtext` scrape is: it violates YouTube's ToS, breaks when
 moves, and is a catalog-review risk.
 
 **Probing the `show/` URL to detect one does not work, and fails in the worst direction.** An
-unauthenticated request for `youtube.com/show/VLPLYm_OMbx2o5o` answered **404** on 2026-09-13 for
+unauthenticated request for `youtube.com/show/VLPLxxxxxxxxxxx` answered **404** on 2026-09-13 for
 a show that renders fine in a signed-in browser — so the probe reports "not a show" for a real
 show. That is a wrong answer rather than an absent one, which is the line `fetchShortVideoIds` is
 built along: it returns `undefined` for "didn't find out" precisely so a lookup that broke can
@@ -95,7 +95,7 @@ fields appearing on that resource would cost **no additional quota**, since quot
 call rather than per part. Also a new part or a separate `shows` resource, `playlistItems.snippet`
 gaining season or episode fields, and the revision history. And the one probe a docs check can't
 make: a live
-`playlists.list?id=PLflRwNbXC3ZchTO_f6yF9lJXnudZjvM4d&part=snippet,status,contentDetails` (1 unit),
+`playlists.list?id=<a show's playlist id>&part=snippet,status,contentDetails` (1 unit),
 to see whether an undocumented field rides along.
 
 **Where it lands:** the playlist note gains the show designation beside `is-podcast`, written by the
@@ -131,8 +131,8 @@ exception.
 and a podcast published under one title collide on the playlist-note name, which is the case
 `playlistNoteNames` settles by naming the podcast `Title (Podcast)` and leaving its twin bare — so
 today the *show* is the note named for nothing (see "Filenames must survive all three platforms"
-in `CLAUDE.md`). The Verge's *Version History* is already in that state, `Version History` sitting
-beside `Version History (Podcast)`. Qualifying a show the same way is that rule with a second fact
+in `CLAUDE.md`). The tech publisher's show above is already in that state, `Title` sitting
+beside `Title (Podcast)`. Qualifying a show the same way is that rule with a second fact
 to name it by, and it would be decided from the fetched set rather than on collision for the
 reason the podcast qualifier is.
 
@@ -340,7 +340,7 @@ above gets built.
 
 ### A plugin reload mid-walk can still double a channel
 
-Two refreshes of one feed can no longer overlap inside one plugin instance: `refreshFeed` holds a per-feed in-flight set, which is what turned a scheduler tick landing inside an add-time walk into 549 twin notes on Primary Technology (see CLAUDE.md, YouTube ingestion). What that guard cannot see is a **second instance**. A plugin reload — or Obsidian updating the plugin — while a walk is running doesn't cancel the old instance's item loop: it keeps creating notes and registering them into its own, now-orphaned manifest object, while the new instance loads `data.json` (missing everything since the last checkpoint) and starts a startup refresh of the same never-refreshed feed. Same shape as the bug that was fixed, with a worse ending: whichever instance saves `data.json` last wins, and the loser's records are simply gone, leaving notes the next refresh finds untracked and re-creates.
+Two refreshes of one feed can no longer overlap inside one plugin instance: `refreshFeed` holds a per-feed in-flight set, which is what turned a scheduler tick landing inside an add-time walk into 549 twin notes on one channel (see CLAUDE.md, YouTube ingestion). What that guard cannot see is a **second instance**. A plugin reload — or Obsidian updating the plugin — while a walk is running doesn't cancel the old instance's item loop: it keeps creating notes and registering them into its own, now-orphaned manifest object, while the new instance loads `data.json` (missing everything since the last checkpoint) and starts a startup refresh of the same never-refreshed feed. Same shape as the bug that was fixed, with a worse ending: whichever instance saves `data.json` last wins, and the loser's records are simply gone, leaving notes the next refresh finds untracked and re-creates.
 
 Candidate fix, not built. An `unloading` flag set in `onunload` and checked between items, so the old loop stops within a second and its `resumeSaves` writes what it did — which narrows the window but doesn't close it, since the new instance has read the file by then. The other half is a generation counter in `data.json`, bumped on load and checked before each save, so an instance refuses to write over a newer generation. Dev-only in practice today (a reload is something a developer does), but a plugin update reaching a vault mid-walk is the same event; worth building before that can happen. `dropDuplicateItems` under "Repair note tracking" cleans up after it either way. **Keeping Obsidian alive in the background raises the stakes here considerably** — weeks of uptime, `second-instance` events and long walks in a hidden window are this bug's ideal conditions — which is one of the reasons that is delegated rather than built in; see the entry below.
 
@@ -491,7 +491,7 @@ what Downlink has always done.
 
 **Why:** most channels publish few enough playlists that the notes are not the problem, and a picker's
 real cost is what it does to a playlist created *afterwards*. An allowlist silently ignores a new
-podcast — the Pushkin case, where a channel launches a new show as a new playlist — and tells nobody.
+podcast — the network-channel case, where a channel launches a new show as a new playlist — and tells nobody.
 A denylist keeps re-adding whatever the user said no to as soon as the channel makes another one. The
 third option, an allowlist plus a "3 new playlists not being ingested" count on the dashboard, is the
 only one that's both exact and visible, and it is a lot of surface for a problem nobody has reported.
@@ -504,7 +504,7 @@ are recorded as members, so another creator's video in a curated playlist still 
 
 **What that re-opens, scoped to podcast playlists only.** A creator who marks a curation playlist as a
 podcast pulls other channels' videos in wholesale. No cap was added, and a cap is the wrong first reach:
-"In the Booth with Babish" is *majority* collaborator-uploaded — seven of its nine episodes — so any cap
+The podcast that motivated it is *majority* collaborator-uploaded — seven of its nine episodes — so any cap
 tuned to catch abuse breaks the motivating case. If this ever bites, the signal to reach for is the
 podcast designation being the publisher's own claim about their own show, not a count.
 
@@ -907,7 +907,7 @@ the playhead and play state across. The switch is continuous to the listener, bu
 A master playlist usually carries an audio-only rendition beside its A/V variants (Buzzsprout's
 does: `audio/index.m3u8`, AAC at 192 kbps, listed as an `EXT-X-MEDIA` group and as a variant of its
 own). Playing it is easy — hls.js drives an `<audio>` element from a media playlist as readily as a
-`<video>` from a master. **Decided against on 2026-10-08**, when Podnews Weekly Review showed what
+`<video>` from a master. **Decided against on 2026-10-08**, when the reference case in SPEC.md showed what
 that rendition is: the HLS package is built from the video upload, so its audio is the *video's
 soundtrack* — 1:56:38, like every video rendition, against the MP3's 1:52:06 — and the transcript
 and chapters are timed to the MP3 (`SPEC.md` → "The video can be a different edit"). An HLS-audio
@@ -950,7 +950,7 @@ enough that the notice would fire on feeds with nothing wrong. But dynamic ad in
 enclosure itself — a pre-roll stitched into the MP3 a listener is served, after the transcript was
 made from the clean master — shifts every timecode by the ad's length, and nothing in Downlink can
 see it. What it would take is a reference that's trustworthy: a transcript's own last cue is one
-candidate (Podnews's ends at 1:52:00 against a 1:52:06 file), a chapters file's last start another,
+candidate (the reference case's ends at 1:52:00 against a 1:52:06 file), a chapters file's last start another,
 both only lower bounds. Until one is good enough to act on, the enclosure is taken as the thing the
 transcript describes.
 

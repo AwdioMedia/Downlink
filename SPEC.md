@@ -98,7 +98,7 @@ compare the two.
   lowest-`BANDWIDTH` variant carrying a picture (`RESOLUTION`, or a video codec in `CODECS`), or the
   first variant if none says it does. Every rendition of one package runs the same length to within
   a frame, so the smallest playlist is as good as any. A URL that points straight at a media playlist
-  is summed directly. For Podnews ep. 41 that is ~1 KB and ~27 KB, and 442 segments of 8 s.
+  is summed directly. For one hour-long episode tested that is ~1 KB and ~27 KB, and 442 segments of 8 s.
 - **Only a finished playlist is summed.** No `#EXT-X-ENDLIST` means a live stream or one still being
   written, and its segments so far are not the episode's length. The answer is `unmeasurable`.
 - **Node, not `requestUrl`.** Variants are named by relative path, and Buzzsprout's master answers
@@ -485,8 +485,8 @@ It does rebuffer. It is continuous, not gapless.
 ### The video can be a different edit
 
 The two tracks are two files a host produced separately, and nothing in the feed promises they are
-the same cut. Podnews Weekly Review's "In full: Dave Jones from Podcast Index" (Buzzsprout 19903509,
-October 2026) is the reference case: the MP3 `<enclosure>` runs 1:52:06 and matches `<itunes:duration>`
+the same cut. A two-hour interview episode of one Buzzsprout-hosted weekly show (October 2026) is
+the reference case: the MP3 `<enclosure>` runs 1:52:06 and matches `<itunes:duration>`
 and the VTT transcript to the second; the HLS `<podcast:alternateEnclosure>` runs 1:56:38 — about 84
 seconds of extra material before the half-hour mark and three minutes more after it. Its audio-only
 rendition is 1:56:38 too: an HLS package is built from the video upload, so its audio is the video's
@@ -691,12 +691,12 @@ Against the reference feed, after adding it and letting the refresh land:
    again: the panel catches up to the active note immediately, without needing another navigation.
 13. Toggle **Prefer standard video over HLS** on. This feed has no standard video, so nothing should
     change — the setting picks between video sources, it doesn't turn video off.
-14. Against a different feed — Podnews Weekly Review (`https://feeds.buzzsprout.com/1538779.rss`),
-    the episode "In full: Dave Jones from Podcast Index" — open the note on video and the Transcript
+14. Against a different feed — one whose HLS video is a longer edit than its MP3, like the reference
+    case under "The video can be a different edit" — open an episode's note on video and the Transcript
     tab. Before play: no notice. Press play: within a second or two a line appears under the
-    transport reading "Video is 4:33 longer than the audio. Chapter and transcript tracking
-    disabled.", the pane says tracking is disabled, no row is lit, and scrolling the pane raises no
-    pill. Click a row: it seeks, nothing lights. Throw the switch to audio: the pane's line goes, the
+    transport reading "Video is M:SS longer than the audio. Chapter and transcript tracking
+    disabled." (M:SS being the gap between the two edits), the pane says tracking is disabled, no
+    row is lit, and scrolling the pane raises no pill. Click a row: it seeks, nothing lights. Throw the switch to audio: the pane's line goes, the
     row at the playhead lights, the pill behaves as usual, and the line under the transport stays —
     now its first sentence alone. Back to video: off again.
     Navigate to another episode: the line is gone. The reference feed above shows none of this.

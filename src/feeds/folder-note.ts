@@ -3,7 +3,7 @@
 // the file explorer opens the note (see src/ui/file-explorer.ts), and the note is hidden from that
 // folder's own listing so it doesn't read as one more item alongside its contents.
 //
-//   CyanVoxel/
+//   Channel/
 //     index.md                     <- the channel
 //     Playlists/
 //       index.md                   <- the channel's playlists, as a set

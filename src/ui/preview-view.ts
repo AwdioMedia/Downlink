@@ -83,7 +83,7 @@ type ResolvedArtwork = ArtworkCandidate & { url: string };
  * What the panel is showing — "Podcast network", "Episode" — as a glyph and a word above the title.
  *
  * Every mode takes one, because the panel is a single surface that renders seven different kinds of
- * note and the title alone doesn't say which: "Fart FM®" reads identically whether it's a network, a
+ * note and the title alone doesn't say which: a brand name reads identically whether it's a network, a
  * show, or a channel. See CONTENT_KINDS in content-kind.ts for the shared vocabulary.
  */
 export interface PreviewKind {
@@ -1764,7 +1764,7 @@ export class PreviewView extends ItemView {
 					cls: 'downlink-preview-meta-subtitle',
 					text: info.subtitle,
 					href: info.subtitleUrl,
-					// The URL as tooltip, for the same reason the action buttons carry one: "@cyanvoxel"
+					// The URL as tooltip, for the same reason the action buttons carry one: "@channelname"
 					// is a name, not a destination, and nothing else on the card says this leaves the app.
 					attr: { target: '_blank', rel: 'noopener', title: info.subtitleUrl },
 				});

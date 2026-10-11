@@ -239,7 +239,7 @@ export interface YouTubeChannelMetadata {
 	 * id, and why it has to degrade to an absent answer.)
 	 */
 	uploadsPlaylistId?: string;
-	/** The channel's handle including the leading "@", e.g. "@YouTubeCreators". */
+	/** The channel's handle including the leading "@", e.g. "@channelname". */
 	handle?: string;
 	description?: string;
 	/** ISO 3166-1 alpha-2 country code the channel is registered in, e.g. "US". */

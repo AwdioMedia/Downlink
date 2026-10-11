@@ -75,7 +75,7 @@ deploy this somewhere else, that constant is what to change.
 ```sh
 curl -X POST https://search.downlink.io \
   -H 'Content-Type: application/json' \
-  -d '{"term":"content piggies"}'
+  -d '{"term":"history"}'
 ```
 
 Then confirm the privacy posture actually holds:

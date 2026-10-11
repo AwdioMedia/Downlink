@@ -1,5 +1,5 @@
-// Podcast networks: a folder holding the show folders that belong to one publisher — "Relay FM"
-// over Cortex, "Vox Media Podcast Network" over Waveform. Chosen by the user when a feed is added,
+// Podcast networks: a folder holding the show folders that belong to one publisher — a network's
+// folder over each of its shows' folders. Chosen by the user when a feed is added,
 // because there's nothing in the feed to read it from (see the note on <podcast:publisher> below).
 //
 // A network is **not stored anywhere**. It's derived from where the show's folder sits: the parent
@@ -183,8 +183,8 @@ function parentPath(path: string): string {
 /**
  * Turns whatever the user typed or picked into a usable folder path, or '' for independent.
  *
- * Sanitized per segment so an existing nested network ("Networks/Relay FM") survives being passed
- * back in, while a name typed with a slash in it ("Relay FM / Incomparable") becomes one folder
+ * Sanitized per segment so an existing nested network ("Networks/My Network") survives being passed
+ * back in, while a name typed with a slash in it ("My Network / Archive") becomes one folder
  * rather than silently nesting a level the user didn't ask for.
  */
 export function resolveNetworkFolder(network: string | undefined, typedByUser: boolean): string {
