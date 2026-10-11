@@ -28,6 +28,7 @@ import { needsLibraryWalk } from '../feeds/youtube-library';
 import { CAPTIONS_PER_REFRESH, CaptionsGate, captionStatusLine, captionsGate } from '../feeds/caption-sync';
 import { accountLabel, youtubeReconnectDue } from '../feeds/youtube-oauth';
 import { promptPlaylistLinks, promptPodcastLinks } from './link-podcast-modal';
+import { renderTabs, stickToScrollerTop } from './tabs';
 import { confirmEnableDownloads, DownloadKind } from './enable-downloads-modal';
 import { UPDATE_KINDS, storedUpdateMode, updateModeChoices, updateModeFor } from '../feeds/update-mode';
 import {
@@ -63,11 +64,28 @@ function captionsRefusal(gate: CaptionsGate): string {
 	}
 }
 
+/**
+ * The tabs a feed's settings are split into. Named after the vault-wide tab each one overrides where
+ * there is one — Downloads and Updates here hold the overrides of Downloads and Updates there, and Feed
+ * those of Feeds — so a default found on one surface says where its override is on the other.
+ *
+ * YouTube and Podcasts are the same tab seen from either end: a show's links to the playlists that
+ * carry its video version, and a channel's links from its podcast playlists to the shows they are.
+ */
+type FeedSettingsTabId = 'feed' | 'downloads' | 'youtube' | 'podcasts' | 'updates';
+
+interface FeedSettingsPane {
+	value: FeedSettingsTabId;
+	label: string;
+	el: HTMLElement;
+}
+
 export class FeedSettingsModal extends Modal {
 	/**
-	 * `scrollTo: 'pause'` opens the modal scrolled to the Pause feed toggle at its foot — what the
-	 * dashboard's "Feed paused" button does, so the control that explains the row's state is the one
-	 * on screen when it opens.
+	 * `scrollTo: 'pause'` opens the modal scrolled to the Pause feed toggle at the foot of its Feed tab
+	 * — what the dashboard's "Feed paused" button does, so the control that explains the row's state is
+	 * the one on screen when it opens. The Feed tab is the one the modal opens on, so there's no tab to
+	 * switch to first.
 	 */
 	constructor(
 		app: App,
@@ -112,7 +130,25 @@ export class FeedSettingsModal extends Modal {
 			status.createSpan({ cls: 'downlink-feed-row-error', text: ` · Error: ${feed.lastRefreshError}` });
 		}
 
-		new Setting(contentEl)
+		// The title and the status line stay above the tabs: they're about the feed whichever tab is open.
+		const tabsEl = contentEl.createDiv({ cls: 'downlink-settings-tabs' });
+		stickToScrollerTop(tabsEl);
+		// Every pane is drawn now and a tab switch only shows one, the way Preview's section tabs work:
+		// the rows here already keep themselves current in place (Reorganize, the back-catalogue button),
+		// and there's no redraw path to reuse. The panes share one grid cell, so the dialog is as tall as
+		// its tallest tab whichever is showing — Obsidian centres a modal, and one that changed height on
+		// every switch would move the tab bar out from under the pointer.
+		const panesEl = contentEl.createDiv({ cls: 'downlink-modal-panes' });
+		const panes: FeedSettingsPane[] = [];
+		const addPane = (value: FeedSettingsTabId, label: string): HTMLElement => {
+			const el = panesEl.createDiv({ cls: 'downlink-modal-pane', attr: { role: 'tabpanel' } });
+			panes.push({ value, label, el });
+			return el;
+		};
+
+		const feedPane = addPane('feed', 'Feed');
+
+		new Setting(feedPane)
 			.setName('Feed URL')
 			.setDesc(feed.feedUrl)
 			.addExtraButton((button) =>
@@ -126,7 +162,7 @@ export class FeedSettingsModal extends Modal {
 			);
 
 		const defaultInterval = this.plugin.settings.refreshIntervalMinutes;
-		new Setting(contentEl)
+		new Setting(feedPane)
 			.setName('Refresh interval')
 			.setDesc('How often Downlink automatically checks this feed for new items. Overrides the global default.')
 			.addDropdown((dropdown) => {
@@ -143,35 +179,54 @@ export class FeedSettingsModal extends Modal {
 					});
 			});
 
-		// Podcasts only, so a YouTube feed doesn't get a control that can't do anything: a video note
-		// is built from the Data API rather than from feed XML, and pendingXmlUpdates refuses YouTube
-		// feeds outright. The podcast link is one of two rows both branches draw, each from its own end,
-		// and it takes the same slot in both so the gesture is found in the same place.
+		// Both mediums draw this row: a channel has a Year structure of its own now, so "where do this
+		// feed's item notes go" is a question both answer. What differs is inside the control — see
+		// addSubfolderStructureSetting.
+		this.addSubfolderStructureSetting(feedPane, feed);
+
+		// What goes into the notes. A show's XML and transcript switches are podcasts only, so a YouTube
+		// feed doesn't get controls that can't do anything: a video note is built from the Data API rather
+		// than from feed XML, and pendingXmlUpdates refuses YouTube feeds outright. A channel's captions
+		// are the counterpart of a show's transcripts, which is why they take the same place.
 		if (feed.type === 'podcast') {
-			this.addPlaylistLinkSetting(contentEl, feed);
-			this.addRelinkSetting(contentEl, feed);
+			this.addEmbedSourceXmlSetting(feedPane, feed);
+			this.addEmbedTranscriptsSetting(feedPane, feed);
 		} else {
-			this.addPodcastLinkSetting(contentEl, feed);
-			this.addRereadLibrarySetting(contentEl, feed);
-			this.addCaptionsSetting(contentEl, feed);
+			this.addRereadLibrarySetting(feedPane, feed);
+			this.addCaptionsSetting(feedPane, feed);
 		}
 
-		// The other row both branches draw, and the same slot on each for the same reason: a channel has
-		// a Year structure of its own now, so "where do this feed's item notes go" is a question both
-		// mediums answer. What differs is inside the control — see addSubfolderStructureSetting.
-		this.addSubfolderStructureSetting(contentEl, feed);
+		// Last on the Feed tab, always: it's the one control here about whether the feed runs at all, and
+		// the one the dashboard's "Feed paused" button scrolls to.
+		const pauseSetting = this.addPauseSetting(feedPane, feed);
 
 		if (feed.type === 'podcast') {
-			this.addEmbedSourceXmlSetting(contentEl, feed);
-			this.addEmbedTranscriptsSetting(contentEl, feed);
-			this.addDownloadSettings(contentEl, feed);
+			this.addDownloadSettings(addPane('downloads', 'Downloads'), feed);
+
+			const youtubePane = addPane('youtube', 'YouTube');
+			this.addPlaylistLinkSetting(youtubePane, feed);
+			this.addRelinkSetting(youtubePane, feed);
+		} else {
+			this.addPodcastLinkSetting(addPane('podcasts', 'Podcasts'), feed);
 		}
 
-		this.addUpdateModeSettings(contentEl, feed);
+		this.addUpdateModeSettings(addPane('updates', 'Updates'), feed);
 
-		// Last, always: it's the one control here about whether the feed runs at all, and the one the
-		// dashboard's "Feed paused" button scrolls to.
-		const pauseSetting = this.addPauseSetting(contentEl, feed);
+		const select = (active: FeedSettingsTabId, focus: boolean): void => {
+			tabsEl.empty();
+			renderTabs(
+				tabsEl,
+				panes.map(({ value, label }) => ({ value, label })),
+				active,
+				(value) => select(value, true),
+			);
+			for (const pane of panes) pane.el.toggleClass('is-active', pane.value === active);
+			// The redraw took the clicked button with it; give focus to its replacement so a keyboard user
+			// isn't dropped back to the start of the dialog.
+			if (focus) tabsEl.querySelector<HTMLElement>('.downlink-tab.is-active')?.focus();
+		};
+		select('feed', false);
+
 		if (this.options.scrollTo === 'pause') {
 			// After layout, or the modal hasn't a scroll height to scroll yet.
 			window.requestAnimationFrame(() => pauseSetting.settingEl.scrollIntoView({ block: 'end' }));
@@ -438,14 +493,14 @@ export class FeedSettingsModal extends Modal {
 	 * default. See src/feeds/update-mode.ts.
 	 *
 	 * Built from UPDATE_KINDS rather than written out four times, so this and the settings tab can't
-	 * offer different things. Three of the five are podcast-only for the reason the controls above are;
-	 * the description one isn't, because a YouTube video's description is body copy tracked the same way.
+	 * offer different things. Four of the six are podcast-only for the reason the embed switches are;
+	 * the description and Bases ones aren't, because a YouTube video's description is body copy tracked
+	 * the same way and a channel's folder notes carry a Bases block too.
 	 *
 	 * The XML and transcript rows are skipped for a feed that isn't embedding those at all: there is no
 	 * section for a mode to be about, and a control that can't do anything is worse than an absent one.
 	 * Each reappears the next time this modal is opened after switching its embedding back on — the
-	 * dropdown above it doesn't redraw the modal, and a row that materialized under the pointer would be
-	 * its own surprise.
+	 * dropdowns on the Feed tab don't redraw this one.
 	 */
 	private addUpdateModeSettings(contentEl: HTMLElement, feed: DownlinkFeed): void {
 		const embedsXml = embedsSourceXml(feed, this.plugin.settings.embedSourceXml);

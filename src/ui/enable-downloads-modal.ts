@@ -1,4 +1,4 @@
-// The confirmation shown when either download switch is turned **on** in Settings → Advanced —
+// The confirmation shown when either download switch is turned **on** in Settings → Downloads —
 // the stop-monitoring modal's shape: a sentence or four, an "I understand" toggle, and a warning
 // button that stays dead until the toggle is on.
 //

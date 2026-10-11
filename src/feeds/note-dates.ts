@@ -71,7 +71,7 @@ export async function syncNoteDates(plugin: DownlinkPlugin): Promise<void> {
 		// notice names it instead of leaving them at a dead end.
 		new Notice(
 			NEEDS_MODIFIED_DATE_FALLBACK
-				? 'Downlink: this platform cannot set creation dates. Turn on "Set modified dates from publication dates" in Settings → Downlink → Advanced.'
+				? 'Downlink: this platform cannot set creation dates. Turn on "Set modified dates from publication dates" in Settings → Downlink → Feeds.'
 				: 'Downlink: creation dates can only be set on Windows and macOS.',
 		);
 		return;

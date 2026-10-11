@@ -51,6 +51,8 @@ export default class DownlinkPlugin extends Plugin {
 	feedRegistry!: DownlinkFeedRegistry;
 	activityLog!: DownlinkActivityLog;
 	youtubeApiHealth!: DownlinkYouTubeApiHealth;
+	/** Kept so Settings can be opened on a given tab — see openPluginSettings. */
+	settingTab!: DownlinkSettingTab;
 	/**
 	 * Whether the metadata cache has finished its initial indexing — the gate the episode↔video pass
 	 * waits on before it reads anything (see episode-video-link.ts). True from the start when the
@@ -226,7 +228,7 @@ export default class DownlinkPlugin extends Plugin {
 		this.addCommand({
 			id: 'open-settings',
 			name: 'Open settings',
-			callback: () => openPluginSettings(this.app, this.manifest.id),
+			callback: () => openPluginSettings(this),
 		});
 
 		this.addCommand({
@@ -259,7 +261,8 @@ export default class DownlinkPlugin extends Plugin {
 			callback: () => new AddNetworkModal(this.app, this).open(),
 		});
 
-		this.addSettingTab(new DownlinkSettingTab(this.app, this));
+		this.settingTab = new DownlinkSettingTab(this.app, this);
+		this.addSettingTab(this.settingTab);
 	}
 
 	// Deliberately does not detach our leaves here. Obsidian backfills a sidebar tab group with

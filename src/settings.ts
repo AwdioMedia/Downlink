@@ -15,6 +15,7 @@ import { SUBFOLDER_STRUCTURE_OPTIONS, YOUTUBE_SUBFOLDER_STRUCTURE_OPTIONS } from
 import { UPDATE_KINDS, UPDATE_MODE_OPTIONS } from './feeds/update-mode';
 import { DEFAULT_MEDIA_FOLDER, DownlinkMediaLocation } from './feeds/media-downloads';
 import { confirmEnableDownloads, DownloadKind } from './ui/enable-downloads-modal';
+import { renderTabs, stickToScrollerTop, TabSpec } from './ui/tabs';
 import {
 	DownlinkFeedSort,
 	DownlinkSubfolderStructure,
@@ -25,6 +26,95 @@ import {
 
 /** The privacy policy, at the one address that is checkable against the code beside it. */
 const PRIVACY_POLICY_URL = 'https://github.com/AwdioMedia/Downlink/blob/main/PRIVACY.md';
+
+/**
+ * The tabs this pane is split into, in the order they're drawn.
+ *
+ * Grouped by what a setting is about rather than by medium, and the names are shared with the feed
+ * settings modal wherever a feed overrides a default here: a show's own Downloads and Updates tabs
+ * hold the overrides of these Downloads and Updates tabs, and its Feed tab those of Feeds. So someone
+ * who found a default on one surface knows where its override is on the other.
+ */
+export type SettingsTabId = 'feeds' | 'updates' | 'playback' | 'downloads' | 'search' | 'youtube' | 'about';
+
+const SETTINGS_TABS: TabSpec<SettingsTabId>[] = [
+	{ value: 'feeds', label: 'Feeds' },
+	{ value: 'updates', label: 'Updates' },
+	{ value: 'playback', label: 'Playback' },
+	{ value: 'downloads', label: 'Downloads' },
+	{ value: 'search', label: 'Search' },
+	{ value: 'youtube', label: 'YouTube' },
+	{ value: 'about', label: 'About' },
+];
+
+/** One row of the About tab: somewhere Downlink can be found, read about, reached or supported. */
+interface AboutLink {
+	name: string;
+	desc: string;
+	href: string;
+	/** What the link reads: the destination, so a reader knows where a click lands before making it. */
+	text: string;
+	/** Copied by a button beside the row, for a link that can fail to open — a mailto with no mail client set up. */
+	copy?: string;
+}
+
+/**
+ * Everywhere the About tab points, in the order it lists them.
+ *
+ * "Support", never "Donate": Awdio LLC is not a charity, and what the money buys is an optional
+ * license. Calling it a donation would suggest otherwise.
+ */
+const ABOUT_LINKS: AboutLink[] = [
+	{
+		name: 'Docs',
+		desc: 'Setup guides, and what every setting does.',
+		href: 'https://docs.downlink.io',
+		text: 'docs.downlink.io',
+	},
+	{
+		name: 'Contact',
+		desc: 'Questions, bug reports and licensing.',
+		href: 'mailto:inbox@downlink.io',
+		text: 'inbox@downlink.io',
+		copy: 'inbox@downlink.io',
+	},
+	{
+		name: 'YouTube',
+		desc: 'Video tutorials, published as they’re made.',
+		href: 'https://youtube.com/@down-link',
+		text: 'youtube.com/@down-link',
+	},
+	{
+		name: 'Reddit',
+		desc: 'News, and the odd post on r/ObsidianMD and r/podcasting.',
+		href: 'https://www.reddit.com/user/down-link/',
+		text: 'reddit.com/user/down-link',
+	},
+	{
+		name: 'Support Downlink',
+		desc: 'Downlink is free to use. An optional license — pay what you want, or a commercial license for an organization — supports its development.',
+		href: 'https://downlink.io',
+		text: 'downlink.io',
+	},
+	{
+		name: 'Merch',
+		desc: 'Shirts and stickers.',
+		href: 'https://merch.downlink.io',
+		text: 'merch.downlink.io',
+	},
+	{
+		name: 'Source code',
+		desc: 'Downlink is open source under GPL-3.0, and so is the server behind the Podcast Index search.',
+		href: 'https://github.com/AwdioMedia/Downlink',
+		text: 'github.com/AwdioMedia/Downlink',
+	},
+	{
+		name: 'Privacy policy',
+		desc: 'What Downlink connects to, what each connection sends, and what it stores.',
+		href: PRIVACY_POLICY_URL,
+		text: 'PRIVACY.md, on GitHub',
+	},
+];
 
 export interface DownlinkSettings {
 	preferStandardVideoOverHls: boolean;
@@ -305,18 +395,87 @@ function missingSecretWarning(secretId: string): string {
 export class DownlinkSettingTab extends PluginSettingTab {
 	plugin: DownlinkPlugin;
 
+	/**
+	 * The tab on screen. Kept on the instance rather than in data.json: it's what the user is looking
+	 * at now, not a preference — the dashboard filter's rule. So it survives every redraw below and a
+	 * close-and-reopen of the Settings window, and a restart opens on Feeds again.
+	 */
+	private activeTab: SettingsTabId = 'feeds';
+
 	constructor(app: App, plugin: DownlinkPlugin) {
 		super(app, plugin);
 		this.plugin = plugin;
 	}
 
+	/** Which tab the next `display()` draws — how a caller opens Settings on the tab that fixes something. */
+	showTab(tab: SettingsTabId): void {
+		this.activeTab = tab;
+	}
+
+	/**
+	 * Draws the tab bar and the active tab's rows, and nothing else.
+	 *
+	 * Only the active tab is drawn, and switching redraws the lot, unlike the feed settings modal,
+	 * which draws every pane up front. Several rows here already redraw the whole tab when they
+	 * change (the keychain links, the account, the modified-date toggle), so a redraw is the one path
+	 * every row is already built for, and each row reads the settings fresh when it's drawn.
+	 */
 	display(): void {
 		const { containerEl } = this;
 
 		containerEl.empty();
 
-		new Setting(containerEl).setName('Feeds').setHeading();
+		// Sticky, so a long tab like Updates can be left without scrolling back to the top.
+		const tabsEl = containerEl.createDiv({ cls: 'downlink-settings-tabs' });
+		renderTabs(tabsEl, SETTINGS_TABS, this.activeTab, (tab) => this.switchTab(tab));
+		stickToScrollerTop(tabsEl);
 
+		const paneEl = containerEl.createDiv({ cls: 'downlink-settings-pane', attr: { role: 'tabpanel' } });
+		switch (this.activeTab) {
+			case 'feeds':
+				this.renderFeedsTab(paneEl);
+				break;
+			case 'updates':
+				this.addUpdateModeSettings(paneEl);
+				break;
+			case 'playback':
+				this.renderPlaybackTab(paneEl);
+				break;
+			case 'downloads':
+				this.addDownloadSettings(paneEl);
+				break;
+			case 'search':
+				this.renderSearchTab(paneEl);
+				break;
+			case 'youtube':
+				this.renderYouTubeTab(paneEl);
+				break;
+			case 'about':
+				this.renderAboutTab(paneEl);
+				break;
+		}
+	}
+
+	/**
+	 * A click on the tab bar. The redraw takes the clicked button with it, so focus goes back to its
+	 * replacement — otherwise a keyboard user lands on the body and starts again from the top of the
+	 * Settings window. The new tab opens at its top rather than wherever the old one was scrolled to.
+	 */
+	private switchTab(tab: SettingsTabId): void {
+		this.activeTab = tab;
+		this.display();
+
+		// Whichever of these scrolls — the tab's own element or the container Obsidian puts it in —
+		// goes back to the top. scrollTop on an element that doesn't scroll is a no-op, so there's no
+		// need to know which one it is. Stops at the modal, which is the Settings window itself.
+		for (let el: HTMLElement | null = this.containerEl; el && !el.hasClass('modal'); el = el.parentElement) {
+			el.scrollTop = 0;
+		}
+		this.containerEl.querySelector<HTMLElement>('.downlink-settings-tabs .downlink-tab.is-active')?.focus();
+	}
+
+	/** How often feeds are checked, where their notes are filed, and what goes into them. */
+	private renderFeedsTab(containerEl: HTMLElement): void {
 		new Setting(containerEl)
 			.setName('Refresh interval')
 			.setDesc(
@@ -374,10 +533,45 @@ export class DownlinkSettingTab extends PluginSettingTab {
 				});
 			});
 
-		this.addUpdateModeSettings(containerEl);
+		// Beside the subfolders, because both are about how a feed reads in the file explorer.
+		this.addModifiedDateSetting(containerEl);
 
-		new Setting(containerEl).setName('Playback').setHeading();
+		new Setting(containerEl)
+			.setName('Embed source XML in podcast notes')
+			.setDesc(
+				'Keep a copy of the publisher’s own RSS markup in every podcast note, in a collapsible ' +
+					'“XML” section at the bottom — the show’s note holds the feed header, each episode holds ' +
+					'its own entry. This is what lets a vault outlive the feed it came from, but it roughly ' +
+					'doubles the size of an episode note. Turning it off leaves sections already written in ' +
+					'place; it only stops new ones. Individual feeds can override this from their own settings.',
+			)
+			.addToggle((toggle) =>
+				toggle.setValue(this.plugin.settings.embedSourceXml).onChange(async (value) => {
+					this.plugin.settings.embedSourceXml = value;
+					await this.plugin.saveSettings();
+				}),
+			);
 
+		new Setting(containerEl)
+			.setName('Embed transcripts in episode notes')
+			.setDesc(
+				'Keep the publisher’s transcript in every episode note, in a “Transcript” section that the ' +
+					'Preview panel follows along with playback. This is what makes an episode searchable in ' +
+					'your vault. It is also the only thing Downlink fetches a separate file for, so it costs a ' +
+					'request per episode and adds an hour of dialogue to a note. Turning it off leaves ' +
+					'sections already written in place; it only stops new ones, and stops the requests. ' +
+					'Individual feeds can override this from their own settings.',
+			)
+			.addToggle((toggle) =>
+				toggle.setValue(this.plugin.settings.embedTranscripts).onChange(async (value) => {
+					this.plugin.settings.embedTranscripts = value;
+					await this.plugin.saveSettings();
+				}),
+			);
+	}
+
+	/** The player's jump distances, and which video source it prefers. */
+	private renderPlaybackTab(containerEl: HTMLElement): void {
 		this.addSkipIntervalSetting(containerEl, {
 			name: 'Skip back',
 			desc: "How far the player's jump-back button rewinds.",
@@ -396,54 +590,32 @@ export class DownlinkSettingTab extends PluginSettingTab {
 			},
 		});
 
-		new Setting(containerEl).setName('YouTube').setHeading();
-
-		this.addKeychainLinkSetting(containerEl, {
-			name: 'Data API key',
-			desc:
-				'Required to add or refresh YouTube channels. Downlink uses it to read channel ' +
-				'metadata (avatar, handle, description, subscriber and video counts) that ' +
-				"YouTube's public RSS feed doesn't carry. Create a key in the Google Cloud " +
-				'console with the YouTube Data API v3 enabled, then store it under ' +
-				'Settings → Keychain and link it here.',
-			emptyWarning:
-				'No API keys found in your keychain. Add your key under Settings → Keychain, then return here to link it.',
-			secretId: this.plugin.settings.youtubeApiKeySecretId,
-			apply: (secretId) => {
-				this.plugin.settings.youtubeApiKeySecretId = secretId;
-			},
-		});
-
 		new Setting(containerEl)
-			.setName('Daily quota')
+			.setName('Prefer standard video over HLS')
 			.setDesc(
-				'How many units of YouTube Data API quota your key is allowed per day. Google grants ' +
-					'10,000 by default; change this only if you have an approved increase. Downlink shows ' +
-					"the day's spend against this number on the dashboard — it can't read your project's " +
-					'real limit, since the API never reports it.',
+				'Play standard MP4 video even when an HLS stream is available from the feed. ' +
+					'By default, Downlink prefers HLS for smoother streaming.',
 			)
-			.addText((text) =>
-				text
-					.setPlaceholder(String(DEFAULT_SETTINGS.youtubeDailyQuota))
-					.setValue(String(this.plugin.settings.youtubeDailyQuota))
+			.addToggle((toggle) =>
+				toggle
+					.setValue(this.plugin.settings.preferStandardVideoOverHls)
 					.onChange(async (value) => {
-						// A half-typed or nonsense number falls back to Google's default rather than
-						// leaving the tile dividing by zero or by NaN.
-						const parsed = Number.parseInt(value.replace(/[\s,]/g, ''), 10);
-						this.plugin.settings.youtubeDailyQuota =
-							Number.isFinite(parsed) && parsed > 0 ? parsed : DEFAULT_SETTINGS.youtubeDailyQuota;
+						this.plugin.settings.preferStandardVideoOverHls = value;
 						await this.plugin.saveSettings();
 					}),
 			);
+	}
 
-		this.addYouTubeAccountSettings(containerEl);
-
-		new Setting(containerEl).setName('Advanced').setHeading();
-
+	/**
+	 * The three searches behind the add-feed field, under the privacy policy. Searching is the one part
+	 * of adding a feed that sends anything to a third party, so the three switches and the document that
+	 * says what each sends sit together.
+	 */
+	private renderSearchTab(containerEl: HTMLElement): void {
 		// Where the privacy policy is, from inside the app: the three searches below each send a term
 		// somewhere, and the policy is the one document that says exactly what leaves this machine and
 		// what Downlink writes about other people into your notes. CalOPPA wants it findable, and so
-		// does anyone who just toggled the Podcast Index on.
+		// does anyone who just toggled the Podcast Index on. The About tab links it too.
 		new Setting(containerEl)
 			.setName('Privacy')
 			.setDesc(
@@ -476,7 +648,7 @@ export class DownlinkSettingTab extends PluginSettingTab {
 		new Setting(containerEl)
 			.setName('Search YouTube')
 			.setDesc(
-				'Find channels by name when adding a YouTube feed, using the API key linked above. ' +
+				'Find channels by name when adding a YouTube feed, using the API key linked on the YouTube tab. ' +
 					'Searches never run as you type: each one spends 100 units of the day’s quota, where ' +
 					'every other call Downlink makes spends 1 — so a search happens when you press Enter ' +
 					'and not before. A channel ID, channel URL or @handle is added directly either way, ' +
@@ -515,58 +687,102 @@ export class DownlinkSettingTab extends PluginSettingTab {
 					await this.plugin.saveSettings();
 				}),
 			);
+	}
+
+	/**
+	 * Everything YouTube asks for: the API key every channel needs, and the OAuth client and account
+	 * that only caption ingestion does — under a heading of their own, since a user who doesn't manage
+	 * a channel never needs any of it.
+	 */
+	private renderYouTubeTab(containerEl: HTMLElement): void {
+		this.addKeychainLinkSetting(containerEl, {
+			name: 'Data API key',
+			desc:
+				'Required to add or refresh YouTube channels. Downlink uses it to read channel ' +
+				'metadata (avatar, handle, description, subscriber and video counts) that ' +
+				"YouTube's public RSS feed doesn't carry. Create a key in the Google Cloud " +
+				'console with the YouTube Data API v3 enabled, then store it under ' +
+				'Settings → Keychain and link it here.',
+			emptyWarning:
+				'No API keys found in your keychain. Add your key under Settings → Keychain, then return here to link it.',
+			secretId: this.plugin.settings.youtubeApiKeySecretId,
+			apply: (secretId) => {
+				this.plugin.settings.youtubeApiKeySecretId = secretId;
+			},
+		});
 
 		new Setting(containerEl)
-			.setName('Prefer standard video over HLS')
+			.setName('Daily quota')
 			.setDesc(
-				'Play standard MP4 video even when an HLS stream is available from the feed. ' +
-					'By default, Downlink prefers HLS for smoother streaming.',
+				'How many units of YouTube Data API quota your key is allowed per day. Google grants ' +
+					'10,000 by default; change this only if you have an approved increase. Downlink shows ' +
+					"the day's spend against this number on the dashboard — it can't read your project's " +
+					'real limit, since the API never reports it.',
 			)
-			.addToggle((toggle) =>
-				toggle
-					.setValue(this.plugin.settings.preferStandardVideoOverHls)
+			.addText((text) =>
+				text
+					.setPlaceholder(String(DEFAULT_SETTINGS.youtubeDailyQuota))
+					.setValue(String(this.plugin.settings.youtubeDailyQuota))
 					.onChange(async (value) => {
-						this.plugin.settings.preferStandardVideoOverHls = value;
+						// A half-typed or nonsense number falls back to Google's default rather than
+						// leaving the tile dividing by zero or by NaN.
+						const parsed = Number.parseInt(value.replace(/[\s,]/g, ''), 10);
+						this.plugin.settings.youtubeDailyQuota =
+							Number.isFinite(parsed) && parsed > 0 ? parsed : DEFAULT_SETTINGS.youtubeDailyQuota;
 						await this.plugin.saveSettings();
 					}),
 			);
 
-		new Setting(containerEl)
-			.setName('Embed source XML in podcast notes')
-			.setDesc(
-				'Keep a copy of the publisher’s own RSS markup in every podcast note, in a collapsible ' +
-					'“XML” section at the bottom — the show’s note holds the feed header, each episode holds ' +
-					'its own entry. This is what lets a vault outlive the feed it came from, but it roughly ' +
-					'doubles the size of an episode note. Turning it off leaves sections already written in ' +
-					'place; it only stops new ones. Individual feeds can override this from their own settings.',
-			)
-			.addToggle((toggle) =>
-				toggle.setValue(this.plugin.settings.embedSourceXml).onChange(async (value) => {
-					this.plugin.settings.embedSourceXml = value;
-					await this.plugin.saveSettings();
+		new Setting(containerEl).setName('Captions').setHeading();
+
+		this.addYouTubeAccountSettings(containerEl);
+	}
+
+	/**
+	 * What Downlink is, who makes it, and where to find, reach or support them.
+	 *
+	 * The name, the version, the author and the author's site are all read off the manifest, so the
+	 * manifest stays the one place they're written. Every link shows its destination as its text.
+	 */
+	private renderAboutTab(containerEl: HTMLElement): void {
+		const { manifest } = this.plugin;
+
+		const header = containerEl.createDiv({ cls: 'downlink-about' });
+		const title = header.createDiv({ cls: 'downlink-about-title' });
+		title.createSpan({ cls: 'downlink-about-name', text: manifest.name });
+		title.createSpan({ cls: 'downlink-about-version', text: `Version ${manifest.version}` });
+		header.createEl('p', {
+			text:
+				'Downlink turns feeds — podcasts, YouTube channels, blogs — into notes in your vault, with ' +
+				'structured properties that Bases can query, so your archive stays on your own disk.',
+		});
+		const byline = header.createEl('p', { cls: 'downlink-about-byline' });
+		byline.appendText('Made by ');
+		if (manifest.authorUrl) byline.createEl('a', { text: manifest.author, href: manifest.authorUrl });
+		else byline.appendText(manifest.author);
+		byline.appendText('.');
+
+		for (const link of ABOUT_LINKS) {
+			const setting = new Setting(containerEl).setName(link.name).setDesc(
+				createFragment((desc) => {
+					desc.appendText(link.desc);
+					desc.createEl('br');
+					desc.createEl('a', { text: link.text, href: link.href });
 				}),
 			);
-
-		new Setting(containerEl)
-			.setName('Embed transcripts in episode notes')
-			.setDesc(
-				'Keep the publisher’s transcript in every episode note, in a “Transcript” section that the ' +
-					'Preview panel follows along with playback. This is what makes an episode searchable in ' +
-					'your vault. It is also the only thing Downlink fetches a separate file for, so it costs a ' +
-					'request per episode and adds an hour of dialogue to a note. Turning it off leaves ' +
-					'sections already written in place; it only stops new ones, and stops the requests. ' +
-					'Individual feeds can override this from their own settings.',
-			)
-			.addToggle((toggle) =>
-				toggle.setValue(this.plugin.settings.embedTranscripts).onChange(async (value) => {
-					this.plugin.settings.embedTranscripts = value;
-					await this.plugin.saveSettings();
-				}),
-			);
-
-		this.addModifiedDateSetting(containerEl);
-
-		this.addDownloadSettings(containerEl);
+			const { copy } = link;
+			if (copy) {
+				setting.addExtraButton((button) =>
+					button
+						.setIcon('copy')
+						.setTooltip(`Copy ${copy}`)
+						.onClick(async () => {
+							await navigator.clipboard.writeText(copy);
+							new Notice(`Downlink: ${copy} copied to clipboard.`);
+						}),
+				);
+			}
+		}
 	}
 
 	/**
@@ -658,17 +874,18 @@ export class DownlinkSettingTab extends PluginSettingTab {
 	/**
 	 * One dropdown per tracked section, deciding what a refresh does when a publisher rewrites it.
 	 *
-	 * A section of its own rather than a line in Advanced, where `embedSourceXml` sits: this isn't a
-	 * size or performance trade to be found by someone going looking, it's what a refresh does to notes
-	 * every day, and it's the setting behind the three update buttons on the dashboard.
+	 * A tab of its own rather than rows on Feeds, where `embedSourceXml` sits: this isn't a size or
+	 * performance trade to be found by someone going looking, it's what a refresh does to notes every
+	 * day, and it's the setting behind the three update buttons on the dashboard.
 	 *
-	 * The heading carries the warning rather than each row repeating it. "Accept" is the one thing in
-	 * Downlink that replaces body text without asking, so it's said once, plainly, above all of them.
+	 * The intro carries the warning rather than each row repeating it. "Accept" is the one thing in
+	 * Downlink that replaces body text without asking, so it's said once, plainly, above all of them —
+	 * as a paragraph rather than a heading row, since the tab already says "Updates".
 	 */
 	private addUpdateModeSettings(containerEl: HTMLElement): void {
-		new Setting(containerEl)
-			.setName('Updates')
-			.setDesc(
+		containerEl.createEl('p', {
+			cls: 'downlink-settings-intro setting-item-description',
+			text:
 				'Publishers edit what they’ve already published — a corrected chapter, a rewritten ' +
 					'description, a feed that changes on every build. Downlink notices, and these decide what ' +
 					'it does about it. “Review” shows you the change and writes nothing until you accept it, ' +
@@ -676,8 +893,7 @@ export class DownlinkSettingTab extends PluginSettingTab {
 					'its own, without asking and with no way to undo it — including anything you had written ' +
 					'there yourself, and including anything currently waiting for review. Individual feeds can ' +
 					'override any of these from their own settings.',
-			)
-			.setHeading();
+		});
 
 		for (const { key, name, desc } of UPDATE_KINDS) {
 			new Setting(containerEl)
@@ -720,7 +936,7 @@ export class DownlinkSettingTab extends PluginSettingTab {
 					this.plugin.settings.setModifiedDateFromPublished = value;
 					await this.plugin.saveSettings();
 					// Redrawn so switching it off on a machine that doesn't need it takes the control away
-					// with it, rather than leaving a toggle that no longer applies here sitting in Advanced.
+					// with it, rather than leaving a toggle that no longer applies here sitting on the Feeds tab.
 					this.display();
 				}),
 			);

@@ -1,8 +1,9 @@
 // The tab bar Downlink draws over a list of things it could be showing: the dashboard's feeds
-// filter, and the source tabs over both add-feed fields.
+// filter, the source tabs over both add-feed fields, and the tabs Downlink's settings and a feed's
+// settings modal are split into.
 //
 // One builder rather than one per surface, for the reason renderSwitch is one builder: they are the
-// same gesture in three places, and two tab bars in one plugin that don't look alike read as two
+// same gesture in five places, and two tab bars in one plugin that don't look alike read as two
 // different plugins. It's deliberately *not* the Preview panel's section tabs — those carry sticky
 // positioning and the rule dividing that panel's fixed half from its scrolling prose, which are
 // facts about that panel rather than about tabs. They share the look and nothing else.
@@ -58,4 +59,31 @@ export function renderTabs<T>(
 			onSelect(tab.value);
 		});
 	}
+}
+
+/**
+ * Lets a sticky bar stick to the top edge of whatever it scrolls in, not to a line below it.
+ *
+ * Sticky `top: 0` holds an element at its scroll container's edge *inset by that container's own
+ * padding*, so a scroller with top padding leaves a strip above the stuck bar that rows scroll up
+ * through and show in — Obsidian pads the Settings content area by about 32px. The bar is told the
+ * padding (`--downlink-scroller-padding-top`) and its `top` is that much negative, so it rides up
+ * through the strip and sticks flush with the edge. Measured rather than written into the
+ * stylesheet, because which element scrolls and how much padding it has are Obsidian's and a
+ * theme's to change.
+ */
+export function stickToScrollerTop(el: HTMLElement): void {
+	const measure = (): void => {
+		if (!el.isConnected) return;
+		for (let node = el.parentElement; node; node = node.parentElement) {
+			const style = window.getComputedStyle(node);
+			// What sticky itself counts as the container: the nearest overflow but visible or clip.
+			if (style.overflowY === 'visible' || style.overflowY === 'clip') continue;
+			el.style.setProperty('--downlink-scroller-padding-top', style.paddingTop);
+			return;
+		}
+	};
+	// A tab can be drawn before Obsidian has put it on screen, and nothing has a computed style yet.
+	if (el.isConnected) measure();
+	else window.requestAnimationFrame(measure);
 }

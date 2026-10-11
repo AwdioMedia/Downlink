@@ -2831,6 +2831,82 @@ button.downlink-tab {
 	border-bottom-color: var(--text-accent);
 }
 
+/* The bar's host at the top of Downlink's Settings tab and of a feed's settings modal. Sticky for
+ * Preview's reason, and in the same way: a long tab (Updates, a channel's Feed) can be left without
+ * scrolling back up to the bar, and the divider rides on the bar so it stays put too. The background is
+ * what makes it a bar rather than an overlay — rows scrolling underneath disappear cleanly — so it has
+ * to be the surface it sits on: the Settings window's content area, or a modal's own background.
+ *
+ * `top` is the scroller's own top padding, negated. At `top: 0` the bar stuck that far below the
+ * scroller's edge, and rows scrolled up through the strip above it and showed there, over the bar.
+ * stickToScrollerTop measures the padding, since Obsidian and themes own it. */
+.downlink-settings-tabs {
+	position: sticky;
+	top: calc(-1 * var(--downlink-scroller-padding-top, 0px));
+	z-index: 1;
+	background-color: var(--background-primary);
+	border-bottom: 1px solid var(--background-modifier-border);
+	padding: var(--size-4-2) 0;
+	margin-bottom: var(--size-4-2);
+}
+
+/* A feed's settings modal. Not `.modal` alone: the Settings window is a `.modal` too, and its tab
+ * content sits on --background-primary rather than on the modal's own background. */
+.modal-content > .downlink-settings-tabs {
+	background-color: var(--modal-background);
+}
+
+/* The Updates tab's warning, standing in for the heading row that carried it before there were tabs:
+ * the tab already names the section, so only the paragraph is left. */
+.downlink-settings-intro {
+	margin: 0 0 var(--size-4-3);
+}
+
+/* A feed's settings panes, stacked in one grid cell so the cell — and the dialog — is as tall as the
+ * tallest of them whichever is showing. Obsidian centres a modal, so one that changed height on every
+ * switch would move the tab bar out from under the pointer. `visibility` rather than `hidden` or
+ * `display`: a hidden pane has to keep its height, and `visibility: hidden` also takes it out of the
+ * tab order and away from screen readers. */
+.downlink-modal-panes {
+	display: grid;
+}
+
+.downlink-modal-pane {
+	grid-area: 1 / 1;
+	min-width: 0;
+	visibility: hidden;
+}
+
+.downlink-modal-pane.is-active {
+	visibility: visible;
+}
+
+/* The top of the About tab: the plugin's name with its version beside it, what it is, and who makes it. */
+.downlink-about {
+	padding-bottom: var(--size-4-3);
+}
+
+.downlink-about-title {
+	display: flex;
+	align-items: baseline;
+	flex-wrap: wrap;
+	gap: var(--size-4-2);
+}
+
+.downlink-about-name {
+	font-size: var(--font-ui-large);
+	font-weight: var(--font-semibold);
+}
+
+.downlink-about-version {
+	color: var(--text-muted);
+	font-size: var(--font-ui-small);
+}
+
+.downlink-about-byline {
+	color: var(--text-muted);
+}
+
 .downlink-modal-header {
 	display: flex;
 	align-items: center;

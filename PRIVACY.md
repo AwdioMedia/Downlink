@@ -147,7 +147,7 @@ passes through theirs) may see it counted there, and under Downlink's name rathe
 
 ### Downloads
 
-Switching on **Download episode files** or **Download artwork** (Settings → Advanced, or a show's
+Switching on **Download episode files** or **Download artwork** (Settings → Downloads, or a show's
 own settings — you confirm first either way) is the one way Downlink fetches a media file without
 you pressing play. It then downloads each *new* episode's file as the episode is ingested, a few per
 refresh, and the back catalogue only when you press the button for it — never on its own, though a

@@ -457,7 +457,8 @@ export class DownlinkDashboardView extends ItemView {
 			tile.addClass('downlink-stat-tile-actionable');
 			tile.setAttr('role', 'button');
 			tile.tabIndex = 0;
-			const open = () => openPluginSettings(this.app, this.plugin.manifest.id);
+			// Every state that makes this tile clickable is fixed on the YouTube tab, so that's where it opens.
+			const open = () => openPluginSettings(this.plugin, 'youtube');
 			tile.addEventListener('click', open);
 			tile.addEventListener('keydown', (event) => {
 				if (event.key === 'Enter' || event.key === ' ') {
@@ -780,7 +781,7 @@ export class DownlinkDashboardView extends ItemView {
 				syncButton.addClass('downlink-syncing');
 			}
 		}
-		this.renderIconButton(actions, 'settings', 'Downlink settings', () => openPluginSettings(this.app, this.plugin.manifest.id));
+		this.renderIconButton(actions, 'settings', 'Downlink settings', () => openPluginSettings(this.plugin));
 
 		if (feeds.length === 0) {
 			section.createDiv({ cls: 'downlink-empty-state', text: 'No feeds yet — add one above.' });

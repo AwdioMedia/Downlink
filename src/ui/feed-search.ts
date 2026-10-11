@@ -8,7 +8,7 @@
 // channel URL or an @handle skips the search entirely and adds it directly, which is both the escape
 // hatch for a feed the directory doesn't list (private feeds, a client's unlisted show) and what
 // every existing habit expects to work. Users who'd rather not query an outside service at all turn
-// searching off in Settings → Downlink → Advanced, and the field goes back to being a URL box.
+// searching off in Settings → Downlink → Search, and the field goes back to being a URL box.
 //
 // It is shared across *sources* as well as surfaces: a FeedSearchSource says where results come from
 // and how the field behaves, and everything else here — the debounce, the stale-response guard, the
