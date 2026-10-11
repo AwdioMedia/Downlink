@@ -12,7 +12,8 @@ import type { SettingsTabId } from '../settings';
 type AppWithSettings = App & {
 	setting?: {
 		open?: () => void;
-		openTabById?: (id: string) => void;
+		/** The tab it switched to, or null when there's no tab by that id. */
+		openTabById?: (id: string) => { revealPlugin?: (id: string) => void } | null;
 	};
 };
 
@@ -32,4 +33,20 @@ export function openPluginSettings(plugin: DownlinkPlugin, tab?: SettingsTabId):
 	if (tab) plugin.settingTab.showTab(tab);
 	settingModal.open();
 	settingModal.openTabById(plugin.manifest.id);
+}
+
+/**
+ * Opens the Settings window on Core plugins, scrolled to one plugin's row: what core's own "Reveal
+ * plugin in list" does, `openTabById('plugins')?.revealPlugin(id)` (verified against
+ * obsidian-1.14.4.asar). `open()` does nothing on a window that's already open, so this is safe to
+ * call from a dialog sitting on top of Settings.
+ */
+export function openCorePluginSettings(app: App, id: string): void {
+	const settingModal = (app as AppWithSettings).setting;
+	if (!settingModal?.open || !settingModal.openTabById) {
+		new Notice('Downlink: open Settings → Core plugins.');
+		return;
+	}
+	settingModal.open();
+	settingModal.openTabById('plugins')?.revealPlugin?.(id);
 }

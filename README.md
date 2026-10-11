@@ -139,7 +139,7 @@ We also have [merch](https://merch.downlink.io)
 - [Stickers](https://merch.downlink.io/products/downlink-sticker)
 
 # 4 Dependencies
-Downlink requires one Obsidian core plugin: Bases. Nothing else — no other community plugin is ever needed.
+Downlink requires one Obsidian core plugin: Bases. Nothing else — no other community plugin is ever needed. If Bases is turned off, Downlink tells you, when you turn it off and each time Obsidian starts, and asks you to turn it back on and restart Obsidian.
 
 ## 4.1 Templates
 Downlink includes numerous templates with highly structured YAML frontmatter.
@@ -153,7 +153,7 @@ Channel-level
 ### 4.1.4 YouTube Videos
 Video-level
 ## 4.2 Bases
-Every folder note Downlink writes — a network's, a show's, a channel's, its `Playlists` and `Shorts` folders' — carries a `base` code block under its own heading, and each playlist note carries one listing its videos. They're cards views over the notes in that folder: a show's episodes and a channel's videos each grouped by the season or year folder they sit in, with a channel's shorts left to their own folder. The block is plain text in the note, so it syncs and publishes with it and needs no `.base` file. With Bases switched off it shows as a code block; switch it on and every folder note renders. Those notes run full width whatever your "Readable line length" setting says (they carry `downlink-base` in `cssclasses`, which your own CSS snippet can also hook), and when a Downlink release changes the block, notes still holding what Downlink wrote show up under "Update Bases blocks" in Review — a block you have changed in the Bases view is left alone.
+Every folder note Downlink writes — a network's, a show's, a channel's, its `Playlists` and `Shorts` folders' — carries a `base` code block under its own heading, and each playlist note carries one listing its videos. They're cards views over the notes in that folder: a show's episodes and a channel's videos each grouped by the season or year folder they sit in, with a channel's shorts left to their own folder. The block is plain text in the note, so it syncs and publishes with it and needs no `.base` file. With Bases switched off it shows as a code block. Switch it back on, quit Obsidian and open it again, and every folder note renders. Those notes run full width whatever your "Readable line length" setting says (they carry `downlink-base` in `cssclasses`, which your own CSS snippet can also hook), and when a Downlink release changes the block, notes still holding what Downlink wrote show up under "Update Bases blocks" in Review — a block you have changed in the Bases view is left alone.
 
 # FAQ
 **Is this an RSS reader?**

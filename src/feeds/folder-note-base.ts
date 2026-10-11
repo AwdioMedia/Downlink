@@ -7,7 +7,8 @@
 // rename and Publish; a sidecar file would be a second thing to keep pointed at the first. Written
 // whether or not the Bases core plugin is enabled, and without touching `app.internalPlugins`: with
 // the plugin off the fence is inert YAML, and turning it on lights up every folder note with no refresh
-// in between. That is the Dependencies rule in its strongest form.
+// in between (after a restart, if it was switched off mid-session; see src/ui/bases-required.ts).
+// That is the Dependencies rule in its strongest form.
 //
 // Three facts about Bases decide the shape of every block here, all verified against the installed
 // `obsidian.asar`:

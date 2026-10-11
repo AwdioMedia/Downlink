@@ -13,6 +13,7 @@ import { registerGraphNoteTitles } from './ui/graph-note-titles';
 import { registerActiveNoteSync, syncNoteToPreview } from './ui/active-note-sync';
 import { promptStopMonitoring, registerChannelNoteDeleteGuard } from './ui/channel-note-delete-guard';
 import { registerViewPlacement } from './ui/view-placement';
+import { registerBasesWatch } from './ui/bases-required';
 import { DownlinkActivityLogData, DownlinkFeedRegistryData, DownlinkManifest } from './types';
 import { DEFAULT_SETTINGS, DownlinkSettings, DownlinkSettingTab } from './settings';
 import { DownlinkManifestStore } from './manifest';
@@ -138,6 +139,7 @@ export default class DownlinkPlugin extends Plugin {
 		registerGraphNoteTitles(this);
 		registerActiveNoteSync(this);
 		registerChannelNoteDeleteGuard(this);
+		registerBasesWatch(this);
 
 		// MUST come before the onLayoutReady() block below. When the workspace layout is already
 		// ready — i.e. the plugin is enabled or reloaded mid-session, rather than loaded at app
