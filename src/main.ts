@@ -31,6 +31,7 @@ import { migrateChannelNotesIntoFeedFolders } from './feeds/migrate-folder-notes
 import { backfillFeedAddedDates } from './feeds/backfill-added-dates';
 import { claimChaptersCssClasses } from './feeds/claim-chapters-css-class';
 import { syncNoteDates } from './feeds/note-dates';
+import { recoverFeedNote } from './feeds/recover-notes';
 import { MediaDownloadQueue, sweepPartials } from './feeds/media-downloads';
 
 interface DownlinkData {
@@ -61,6 +62,9 @@ export default class DownlinkPlugin extends Plugin {
 	 * at app start); at a cold start it waits for the cache's first `resolved`.
 	 */
 	metadataCacheResolved = false;
+	/** Set once this instance has been turned off, which stops nothing it already had running. A refresh
+	 *  asks before it makes a note — see assertLoaded in refresh-feed.ts. */
+	unloaded = false;
 	/**
 	 * Fires 'data-changed' after any manifest/feed/activity mutation is persisted; the dashboard view
 	 * listens for this. The one thing that triggers it without a save is the Podcast Index health
@@ -278,6 +282,7 @@ export default class DownlinkPlugin extends Plugin {
 	// plugins — so leaving the leaf in place and reusing it via ensureSideLeaf next load is the
 	// correct behavior, not a leak.
 	onunload() {
+		this.unloaded = true;
 		// The reporter closes over this plugin instance, so a reload would otherwise leave the API
 		// client feeding quota into the outgoing one. Flush first: successful calls save on a
 		// debounce, and there's no later write left to carry a pending one.
@@ -380,6 +385,8 @@ export default class DownlinkPlugin extends Plugin {
 		let orphanedFeedCount = 0;
 		for (const feed of Object.values(this.feedRegistry.toJSON())) {
 			if (this.manifestStore.get(feed.channelNoteDownlinkId)) continue;
+			// Unless the note is in its folder after all, under an id another computer gave it.
+			if (await recoverFeedNote(this, feed)) continue;
 			promptStopMonitoring(this, feed, undefined);
 			orphanedFeedCount++;
 		}

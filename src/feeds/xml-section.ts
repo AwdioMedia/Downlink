@@ -17,7 +17,7 @@ import { TFile } from 'obsidian';
 import DownlinkPlugin from '../main';
 import { DownlinkFeed, DownlinkManifestEntry } from '../types';
 import { hashText } from '../utils/hash';
-import { hasHeading, readSection, replaceSection } from './note-sections';
+import { readSection, replaceSection, sectionSettled } from './note-sections';
 import { fetchFeedXml } from './fetch-feed';
 import { finishCollection, noUpdates, updateTitle, type UpdateCollection } from './pending-updates';
 import { parsePodcastFeed } from './podcast-rss-parser';
@@ -141,7 +141,7 @@ export async function syncXml(
 		// the same judgement trackDescriptionDrift makes on first sighting: nothing can be inferred
 		// about edits from before now, so the note is assumed to match and only later changes are
 		// reported. Claiming the hash either way is what stops this being reconsidered forever.
-		if (!xml || hasHeading(plugin, file, XML_HEADING)) {
+		if (!xml || sectionSettled(plugin, file, entry, XML_HEADING)) {
 			entry.xmlHash = incoming;
 			return false;
 		}

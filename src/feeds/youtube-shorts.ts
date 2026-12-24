@@ -34,6 +34,7 @@ import {
 } from './folder-note';
 import { noteIsShort, SHORTS_FOLDER_NAME } from './subfolders';
 import { ensureBaseCssClass, syncBaseSection } from './folder-note-base';
+import { recoverHubNote } from './recover-notes';
 
 /** Matches the item loop's, and for the same reason — see DownlinkManifestStore.suspendSaves. */
 const MANIFEST_CHECKPOINT = 250;
@@ -144,7 +145,10 @@ async function syncShortsFolderNote(
 	// claimLive rather than a bare find: a record whose note is gone is dropped before one is made
 	// again — see DownlinkManifestStore.claimLive.
 	const existing = await plugin.manifestStore.claimLive(feed.feedUrl, (entry) => entry.contentType === 'youtube-shorts');
-	const tracked = existing ? plugin.manifestStore.fileOf(existing) : undefined;
+	const source = { sourceId: `${feed.feedUrl}#shorts`, feedUrl: feed.feedUrl };
+	const tracked = existing
+		? plugin.manifestStore.fileOf(existing)
+		: await recoverHubNote(plugin, notePath, 'youtube-shorts', source);
 
 	let file: TFile;
 	if (tracked) {
@@ -157,11 +161,7 @@ async function syncShortsFolderNote(
 
 		await ensureFolder(vault, folderPath);
 		file = await vault.create(notePath, '');
-		await assignDownlinkId(plugin.app, plugin.manifestStore, file, {
-			contentType: 'youtube-shorts',
-			sourceId: `${feed.feedUrl}#shorts`,
-			feedUrl: feed.feedUrl,
-		});
+		await assignDownlinkId(plugin.app, plugin.manifestStore, file, { contentType: 'youtube-shorts', ...source });
 	}
 
 	// The Base this folder note exists to anchor — see folder-note-base.ts and the doc comment above.

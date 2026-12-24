@@ -29,7 +29,7 @@ import {
 	selectTranscript,
 	transcriptBody,
 } from './transcripts';
-import { hasHeading, insertSectionBefore, readSection, replaceSection } from './note-sections';
+import { insertSectionBefore, readSection, replaceSection, sectionSettled } from './note-sections';
 import { XML_HEADING } from './xml-section';
 import { fetchFeedXml } from './fetch-feed';
 import { finishCollection, noUpdates, updateTitle, type UpdateCollection } from './pending-updates';
@@ -162,7 +162,7 @@ export async function syncTranscript(
 		// Nothing to write, or a section the note already carries — the second case is the same
 		// judgement trackDescriptionDrift makes on first sighting: nothing can be inferred about edits
 		// from before now, so the note is assumed to match and only later changes are reported.
-		if (cues.length === 0 || hasHeading(plugin, file, TRANSCRIPT_HEADING)) {
+		if (cues.length === 0 || sectionSettled(plugin, file, entry, TRANSCRIPT_HEADING)) {
 			claim(entry, cues);
 			return false;
 		}

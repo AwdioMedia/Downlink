@@ -18,6 +18,7 @@ import { assignDownlinkId } from '../manifest';
 import { DownlinkFeed } from '../types';
 import { ensureAlias, ensureFolderNoteCssClass, FOLDER_NOTE_BASENAME, getFolderNote } from './folder-note';
 import { ensureBaseCssClass, syncBaseSection } from './folder-note-base';
+import { recoverHubNote } from './recover-notes';
 import { aliasedWikilink } from '../utils/wikilinks';
 import { ensureFolder, sanitizeFileName } from '../utils/vault-paths';
 
@@ -59,14 +60,23 @@ export function podcastNetworks(plugin: DownlinkPlugin): string[] {
 }
 
 /**
- * The network note Downlink made at `notePath`, or undefined — including when the file there is an
+ * The network note Downlink made in `networkPath`, or undefined — including when the file there is an
  * `index.md` of the user's. A network's record is found by path rather than by feed (it belongs to
  * none), so this is the by-path form of the lookup every other container note makes: the record
- * names the path, and `fileOf` asks the file to prove it's the record's.
+ * names the path, and `fileOf` asks the file to prove it's the record's. One that has lost its record
+ * is tracked again on the way.
  */
-function trackedNetworkNote(plugin: DownlinkPlugin, notePath: string): TFile | undefined {
+async function networkNote(plugin: DownlinkPlugin, networkPath: string): Promise<TFile | undefined> {
+	const notePath = `${networkPath}/${FOLDER_NOTE_BASENAME}.md`;
 	const entry = plugin.manifestStore.getByPath(notePath);
-	return entry?.contentType === 'podcast-network' ? plugin.manifestStore.fileOf(entry) : undefined;
+	const tracked = entry?.contentType === 'podcast-network' ? plugin.manifestStore.fileOf(entry) : undefined;
+	return tracked ?? (await recoverHubNote(plugin, notePath, 'podcast-network', networkSource(networkPath)));
+}
+
+/** No feedUrl: a network belongs to no single feed, and it's found by path (as every folder note is)
+ *  rather than through the by-feed lookups that key on one. */
+function networkSource(networkPath: string): { sourceId: string; feedUrl: string } {
+	return { sourceId: networkPath, feedUrl: '' };
 }
 
 /**
@@ -84,7 +94,7 @@ export async function createPodcastNetwork(plugin: DownlinkPlugin, name: string)
 	const notePath = `${folderPath}/${FOLDER_NOTE_BASENAME}.md`;
 	const existing = vault.getAbstractFileByPath(notePath);
 
-	if (existing && !trackedNetworkNote(plugin, notePath)) {
+	if (existing && !(await networkNote(plugin, folderPath))) {
 		throw new Error(`"${folderPath}" already holds a note called ${FOLDER_NOTE_BASENAME}.`);
 	}
 
@@ -119,7 +129,7 @@ export async function syncPodcastNetworkNote(
 	const { vault } = plugin.app;
 	const notePath = `${networkPath}/${FOLDER_NOTE_BASENAME}.md`;
 
-	const tracked = trackedNetworkNote(plugin, notePath);
+	const tracked = await networkNote(plugin, networkPath);
 
 	let file: TFile;
 	if (tracked) {
@@ -134,12 +144,9 @@ export async function syncPodcastNetworkNote(
 		if (vault.getAbstractFileByPath(notePath)) return undefined;
 
 		file = await vault.create(notePath, '');
-		// No feedUrl: a network belongs to no single feed, and it's found by path (as every folder
-		// note is) rather than through the by-feed lookups that key on one.
 		await assignDownlinkId(plugin.app, plugin.manifestStore, file, {
 			contentType: 'podcast-network',
-			sourceId: networkPath,
-			feedUrl: '',
+			...networkSource(networkPath),
 		});
 	}
 

@@ -28,7 +28,7 @@ import {
 	hashChapters,
 } from './chapters';
 import { hasListEntry } from '../utils/frontmatter';
-import { hasHeading, readSection, replaceSection } from './note-sections';
+import { readSection, replaceSection, sectionSettled } from './note-sections';
 import { fetchFeedXml } from './fetch-feed';
 import { finishCollection, noUpdates, updateTitle, type UpdateCollection } from './pending-updates';
 import { parsePodcastFeed } from './podcast-rss-parser';
@@ -81,7 +81,7 @@ export async function syncChapters(
 		// same judgement trackDescriptionDrift makes on first sighting: nothing can be inferred about
 		// edits that happened before now, so the note is assumed to match and only later changes are
 		// reported. Claiming the hash either way is what stops this being reconsidered forever.
-		if (chapters.length === 0 || hasHeading(plugin, file, CHAPTERS_HEADING)) {
+		if (chapters.length === 0 || sectionSettled(plugin, file, entry, CHAPTERS_HEADING)) {
 			entry.chaptersHash = incoming;
 			return false;
 		}

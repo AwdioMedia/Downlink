@@ -24,7 +24,7 @@ import {
 } from '../types';
 import { hashText } from '../utils/hash';
 import { fetchFeedXml } from './fetch-feed';
-import { hasHeading, readSection, replaceSection } from './note-sections';
+import { readSection, replaceSection, sectionSettled } from './note-sections';
 import { finishCollection, noUpdates, updateTitle, type UpdateCollection } from './pending-updates';
 import { parsePodcastFeed } from './podcast-rss-parser';
 import { youtubeHashtagUrl } from './resolve-youtube-feed-url';
@@ -365,7 +365,7 @@ export async function syncDescription(
 	// Before trackDescriptionDrift, not after: its first-sighting rule claims `descriptionHash` for the
 	// note as it stands, which is the right answer for a note that already carries the section and the
 	// wrong one for a note that never got it.
-	if (backfill && canWriteBody && entry.descriptionHash === undefined && !hasHeading(plugin, file, heading)) {
+	if (backfill && canWriteBody && entry.descriptionHash === undefined && !sectionSettled(plugin, file, entry, heading)) {
 		await appendDescription(plugin, file, heading, body);
 		entry.descriptionHash = incoming;
 		claimRenderVersion(entry);

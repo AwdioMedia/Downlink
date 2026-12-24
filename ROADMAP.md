@@ -338,44 +338,33 @@ further work: fixing the marking fixes the filing for free.
 **Worth doing when:** someone reports a channel whose shorts aren't being filed, or the shorts filter
 above gets built.
 
-### A plugin reload mid-walk can still double a channel
+### Rebuild the list of feeds from the notes
 
-Two refreshes of one feed can no longer overlap inside one plugin instance: `refreshFeed` holds a per-feed in-flight set, which is what turned a scheduler tick landing inside an add-time walk into 549 twin notes on one channel (see CLAUDE.md, YouTube ingestion). What that guard cannot see is a **second instance**. A plugin reload — or Obsidian updating the plugin — while a walk is running doesn't cancel the old instance's item loop: it keeps creating notes and registering them into its own, now-orphaned manifest object, while the new instance loads `data.json` (missing everything since the last checkpoint) and starts a startup refresh of the same never-refreshed feed. Same shape as the bug that was fixed, with a worse ending: whichever instance saves `data.json` last wins, and the loser's records are simply gone, leaving notes the next refresh finds untracked and re-creates.
+Downlink picks its own notes back up when it has no record of them (`src/feeds/recover-notes.ts`), so losing `data.json` no longer doubles an archive. What it doesn't do is work out which feeds the vault was following. After a reinstall the dashboard is empty, and each show and channel has to be added again by hand before its notes are carried on with.
 
-Candidate fix, not built. An `unloading` flag set in `onunload` and checked between items, so the old loop stops within a second and its `resumeSaves` writes what it did — which narrows the window but doesn't close it, since the new instance has read the file by then. The other half is a generation counter in `data.json`, bumped on load and checked before each save, so an instance refuses to write over a newer generation. Dev-only in practice today (a reload is something a developer does), but a plugin update reaching a vault mid-walk is the same event; worth building before that can happen. `dropDuplicateItems` under "Repair note tracking" cleans up after it either way. **Keeping Obsidian alive in the background raises the stakes here considerably** — weeks of uptime, `second-instance` events and long walks in a hidden window are this bug's ideal conditions — which is one of the reasons that is delegated rather than built in; see "Running Obsidian in the background" below. Records lost this way are the same problem as a lost `data.json`; rebuilding them from the notes is the next entry.
+The notes hold what's needed: a show or channel note whose `feed-url` matches no registered feed could have its feed put back, with default settings. It should be offered, by "Repair note tracking" or an empty dashboard, rather than done unasked, because following a feed is the user's call.
 
-### Rebuild note tracking from the notes themselves
+**What can't come back.** Per-feed settings (pause, update modes, subfolders, downloads, refresh interval), and what only a record held: updates waiting in Review, an episode link the user had declined.
 
-Losing the manifest leaves every Downlink note untracked, and nothing in Downlink adopts an untracked note. Re-adding a show then makes a `Title 2.md` beside every episode still in its feed's window, and "Repair note tracking" can't see those twins: `dropDuplicateItems` only compares records, and only one of each pair has a record. The manifest can be lost in several ways:
-- a damaged `data.json`;
-- a sync conflict that keeps one device's copy over another's;
-- the second-instance race above;
-- two computers open on one synced vault (below);
-- a user who deleted the file.
+**What's built.** `src/data-file.ts` covers the ordinary way to get here, a damaged or missing file. It keeps a last-good `data.backup.json`, retaken at each load, and restores from it when `data.json` won't parse, or is missing while the copy still lists feeds (a sync service midway through replacing it, or iCloud evicting it).
 
-**What's built.** `src/data-file.ts` covers only a damaged or missing file. It keeps a last-good `data.backup.json`, retaken at each load, and restores from it when `data.json` won't parse, or is missing while the copy still lists feeds (a sync service midway through replacing it, or iCloud evicting it). Even then, notes made since that copy are untracked again, and the restore Notice says so.
-
-**The full fix.** The notes already carry everything needed to rebuild their records, because the note is the proof (`.claude/rules/titles-and-identity.md`). "Repair note tracking" would scan the vault once:
-- **Untracked notes.** Any note with a `downlink-id` the manifest doesn't know, and with a source key (`guid`, the id in `video-url`, `feed-url`, `playlist-id`; see `carriesSource` in `src/manifest.ts`), gets a record under that same id. A refresh would then find it rather than twin it.
-- **Missing feeds.** A show or channel note whose `feed-url` matches no registered feed gets its feed record back, with default settings.
-
-**What can't come back.** Per-feed settings (pause, update modes, subfolders, downloads, refresh interval) and the review hashes. With the hashes gone, each restored note enters Downlink Review once, which is acceptable.
-
-**Worth doing when:** before launch if testing on several synced devices turns up a sync conflict on `data.json`. Otherwise when someone reports a doubled archive. It closes the gap the backup leaves, and the second-instance race above then turns into a repair rather than a loss.
+**Worth doing when:** someone with a long list of feeds loses it. Adding them back one at a time is slow, but it loses nothing.
 
 ### Two computers open on one synced vault
 
-The commonest multi-device setup is Obsidian Sync or a file sync service (Dropbox, iCloud, Proton Drive, Syncthing) with Obsidian left open on two desktops. Each runs Downlink's scheduler, and neither knows what the other has done:
-- **Both refresh the same feed.** Each creates a note for a new episode. When the other's copy arrives by sync it collides by name, so one becomes `Title 2.md` or a sync conflict copy, and each computer's record points at a different note for the same episode.
-- **Each writes its whole `data.json`.** Downlink reads the file once at startup and writes all of it on every save, so whichever computer saves last overwrites the other's record of the notes it made. Those notes are untracked from then on, and the next refresh makes twins of the ones still in their feed's window.
+The README's answer is to run Downlink on one computer per vault. This is what happens where two run it anyway, with Obsidian open on both and a sync service between them. Each has its own scheduler, and neither knows what the other has done:
+- **Both refresh one feed at about the same time.** Each looks for the other's note before making its own, so it takes two refreshes inside the time sync needs to deliver a note. When it happens, one becomes `Title 2.md` or a sync conflict copy, and each computer's record points at a different note for the same episode.
+- **Each writes its whole `data.json`.** Downlink reads the file once at startup and writes all of it on every save, so whichever computer saves last overwrites the other. The notes are picked back up by the next refresh, but a feed added or a setting changed on one computer can be lost. A computer without the YouTube key does this constantly: every channel's refresh fails there, stays due, and is tried and saved again on each scheduler tick.
 - **Settings drift.** A feed paused on one computer keeps refreshing on the other until that one restarts.
 
-Obsidian has the hook for this: `Plugin.onExternalSettingsChange`, called when sync changes `data.json` under a running plugin. Downlink doesn't implement it. Candidate fix, not built:
-1. **Implement the hook,** and merge rather than replace: manifest records are keyed by `downlink-id`, so a union is well defined, and a feed record takes whichever copy was written later.
-2. **Merge on save as well:** re-read the file just before writing and keep any records it holds that this computer never saw. That covers a sync landing between the hook and the save, and file sync services that don't trigger the hook.
-3. **Look for the note before creating it.** Adopting an untracked note that names the same source (the entry above) stops the twin once the other computer's note has synced. Two creations inside the sync lag still twin, and "Repair note tracking" cleans those up once both are tracked.
+Candidate fixes, not built:
+1. **Merge rather than overwrite.** Obsidian has a hook for a `data.json` that sync has changed under a running plugin, `Plugin.onExternalSettingsChange`, which Downlink doesn't implement. Manifest records are keyed by `downlink-id`, so a union is well defined, and a feed record takes whichever copy was written later. It needs the same merge just before each save, for a sync that lands in between and for services that don't trigger the hook. A mistake here damages the very file it's protecting, so it wants testing against a real sync service first.
+2. **A switch for which computer refreshes,** kept outside `data.json` because that file syncs. Nothing is merged, and the other computers only read.
+3. **Hold the first scheduled refresh for a few minutes** after Obsidian opens, so sync can deliver the other computer's notes first.
 
-**Worth doing when:** before launch, unless QA section T shows it rarely bites. For a single-computer user none of it happens, but synced desktops are the second most common way to run Obsidian, and for them it is routine rather than a mistake.
+`scripts/sync-test.py` plays the sync service between test vaults on one computer, and "Repair note tracking" cleans up twins that are both on record.
+
+**Worth doing when:** people report losing feeds or settings this way despite the README.
 
 ### Running Obsidian in the background
 
@@ -399,25 +388,22 @@ in the background *because something else turned throttling off*. Downlink can n
 rely on it — which is an independent reason the floor test has to exist regardless of how often a
 refresh actually runs.
 
-**Not built into Downlink, and not vendored.** Licensing isn't the obstacle (MIT into GPL-3.0 is fine
-with the notice retained) and neither is difficulty. The five reasons: it **amplifies the
-reload-mid-walk bug above** — an app alive for weeks, handling `second-instance`, with multi-minute
-walks running in a hidden window is precisely that bug's habitat, and shipping the amplifier before
-the generation counter is the wrong order; `electron.remote` via `window.require` is a far larger
-undocumented surface than anything in CLAUDE.md's gotchas list, and Electron upstream recommends
-disabling remote; the failure modes aren't Downlink's kind ("Obsidian won't quit", "logout is blocked",
-"two instances of one vault", against "a note didn't get a table"); two plugins intercepting window
-close is an unattributable conflict, and the catalogue carries seven candidates a user may already
-have; and intercepting quit, setting login items, spawning detached child processes and writing
-`~/.config/autostart` entries is a bigger catalog-review surface than the `timedtext` scrape already
-refused, for a plugin whose remit doesn't touch window management.
+**Not built into Downlink, and not vendored.** Licensing isn't the obstacle (MIT into GPL-3.0 is
+fine with the notice retained) and neither is difficulty. The four reasons: `electron.remote` via
+`window.require` is a far larger undocumented surface than anything in CLAUDE.md's gotchas list, and
+Electron upstream recommends disabling remote; the failure modes aren't Downlink's kind ("Obsidian
+won't quit", "logout is blocked", "two instances of one vault", against "a note didn't get a
+table"); two plugins intercepting window close is an unattributable conflict, and the catalogue
+carries seven candidates a user may already have; and intercepting quit, setting login items,
+spawning detached child processes and writing `~/.config/autostart` entries is a bigger
+catalog-review surface than the `timedtext` scrape already refused, for a plugin whose remit doesn't
+touch window management.
 
 **What to do instead:** point users at `tray`, the manually-reviewed one. Downlink's scheduler then
-benefits with no code at all. **Revisit only once the generation counter above exists** — and note
-that background running would make a 24/7 scheduler real, so a YouTube feed at 15-minute intervals
-becomes ~192 units a day where an app open a few hours a day costs a fraction of that. That is a
-pre-existing property of the scheduler rather than something background running introduces, but it is
-what makes it reachable.
+benefits with no code at all. **If this is revisited**, note that background running would make a
+24/7 scheduler real, so a YouTube feed at 15-minute intervals becomes ~192 units a day where an app
+open a few hours a day costs a fraction of that. That is a pre-existing property of the scheduler
+rather than something background running introduces, but it is what makes it reachable.
 
 **None of this removes any part of the catch-up**, and that is the point: machines reboot, sleep and
 update; laptops stay shut for a week; the plugin is opt-in, `isDesktopOnly`, and has no mobile

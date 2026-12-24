@@ -1,5 +1,5 @@
 import { App, FileManager, MetadataCache, TFile, Vault } from 'obsidian';
-import { DownlinkManifest, DownlinkManifestEntry } from './types';
+import { DownlinkContentType, DownlinkManifest, DownlinkManifestEntry } from './types';
 
 export const DOWNLINK_ID_FRONTMATTER_KEY = 'downlink-id';
 
@@ -271,11 +271,11 @@ export class DownlinkManifestStore {
 	/**
 	 * Writes now without ending the suspension, so a long pass isn't one all-or-nothing write.
 	 *
-	 * What a crash mid-pass costs is worse than a lost record: a note that was created but never
-	 * recorded isn't found by `sourceId` on the next refresh, so it gets created a *second* time as
-	 * `Title 2.md` — the same duplication `handleFolderRename` exists to prevent. Probing the vault for
-	 * the path instead is deliberately not the answer; a refresh decides a note exists by `sourceId`
-	 * off the manifest and never by re-deriving its path, and this is not the place to break that.
+	 * Notes created but never recorded are picked back up by the next refresh, which reads them out of
+	 * the feed's folder by `downlink-id` and source (see src/feeds/recover-notes.ts) — but what the record
+	 * alone held about them is gone, so a crash should cost as few of them as this can manage. Probing
+	 * the vault for the *path* is deliberately not the answer: a refresh decides a note exists by its
+	 * source and never by re-deriving its path, and this is not the place to break that.
 	 */
 	async checkpoint(): Promise<void> {
 		if (this.suspendDepth === 0 || !this.dirtyWhileSuspended) return;
@@ -300,9 +300,19 @@ export class DownlinkManifestStore {
 	}
 
 	async register(entry: DownlinkManifestEntry): Promise<void> {
+		this.assignedThisSession.add(entry.downlinkId);
+		await this.track(entry);
+	}
+
+	/**
+	 * Records a note under a `downlink-id` it already carries — see src/feeds/recover-notes.ts.
+	 *
+	 * Not `register`, because this instance read the id rather than stamping it: the note goes on having
+	 * to prove itself through the cache, where a freshly stamped one is trusted for the session.
+	 */
+	async track(entry: DownlinkManifestEntry): Promise<void> {
 		this.manifest[entry.downlinkId] = entry;
 		this.pathIndex.set(entry.path, entry.downlinkId);
-		this.assignedThisSession.add(entry.downlinkId);
 		await this.touch();
 	}
 
@@ -544,22 +554,42 @@ export class DownlinkManifestStore {
  * skip an existing file, so the cost is only that Downlink stops maintaining the note.
  */
 function carriesSource(entry: DownlinkManifestEntry, frontmatter: Record<string, unknown>): boolean {
-	switch (entry.contentType) {
+	return sourceIdIn(entry.contentType, frontmatter) === entry.sourceId;
+}
+
+/** The `v=` or path-segment form of a YouTube video id, which is always eleven characters. */
+const VIDEO_ID_IN_URL = /(?:[?&]v=|\/)([\w-]{11})(?:[?&#/]|$)/;
+
+/**
+ * The source a note of this kind says it was made from, or undefined when it names none.
+ *
+ * One function for both directions: `carriesSource` asks whether a note names a known source, and
+ * src/feeds/recover-notes.ts asks a note nothing is known about which source it names.
+ */
+export function sourceIdIn(contentType: DownlinkContentType, frontmatter: Record<string, unknown>): string | undefined {
+	switch (contentType) {
 		case 'podcast-episode':
-			return frontmatter.guid === entry.sourceId;
-		case 'youtube-video': {
+			return nonEmptyString(frontmatter.guid);
+		case 'youtube-video':
 			// A video note has no `video-id` key; the id rides in `video-url` (watch or /shorts/ form).
-			const url = frontmatter['video-url'];
-			return typeof url === 'string' && url.includes(entry.sourceId);
-		}
+			return VIDEO_ID_IN_URL.exec(nonEmptyString(frontmatter['video-url']) ?? '')?.[1];
 		case 'podcast-show':
 		case 'youtube-channel':
-			return frontmatter['feed-url'] === entry.sourceId;
+			return nonEmptyString(frontmatter['feed-url']);
 		case 'youtube-playlist':
-			return frontmatter['playlist-id'] === entry.sourceId;
+			return nonEmptyString(frontmatter['playlist-id']);
 		default:
-			return false;
+			return undefined;
 	}
+}
+
+/** The `downlink-id` a note carries, or undefined when it has none — the line between Downlink's notes and the user's. */
+export function downlinkIdIn(frontmatter: Record<string, unknown>): string | undefined {
+	return nonEmptyString(frontmatter[DOWNLINK_ID_FRONTMATTER_KEY]);
+}
+
+function nonEmptyString(value: unknown): string | undefined {
+	return typeof value === 'string' && value !== '' ? value : undefined;
 }
 
 /**

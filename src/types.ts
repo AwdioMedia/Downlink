@@ -365,6 +365,15 @@ export interface DownlinkManifestEntry {
 	sourceId: string;
 	feedUrl: string;
 	/**
+	 * Set on a note picked back up with no record of its own (see src/feeds/recover-notes.ts), until a
+	 * refresh has read its source.
+	 *
+	 * While it's set, a section the note hasn't got is left out rather than backfilled. The hashes below
+	 * are what tell a section the user deleted from one that was never written, and they went with the
+	 * old record, so picking a note up changes none of its text. See `sectionSettled`.
+	 */
+	recovered?: true;
+	/**
 	 * Which generation of the Data API field set this note's frontmatter was written from — see
 	 * VIDEO_DETAILS_VERSION. Bumping that constant re-enriches every tracked video once, which is how
 	 * fields added (or corrected) after a note was ingested reach it. Kept off the note because it's

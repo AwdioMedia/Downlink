@@ -4,18 +4,18 @@ import { DataAdapter, Notice, Plugin, moment } from 'obsidian';
  * Reads `data.json` in place of `Plugin.loadData`, keeping a last-good copy beside it, putting that
  * copy back when the file is damaged or missing, and never letting a damaged one be written over.
  *
- * Losing this file costs Downlink more than settings. Nearly all of it is the manifest, and with the
- * manifest gone every note in the vault is untracked: nothing adopts an untracked note, so re-adding
- * a show makes a `Title 2.md` beside every episode, and "Repair note tracking" can't see those
- * twins because only one of each pair is in the record. A crash mid-save, or a sync client
+ * Losing this file costs Downlink every feed it follows, every setting, and the record of every note.
+ * The notes can be picked up again (src/feeds/recover-notes.ts), but only once each feed has been added
+ * back by hand, and without what the record alone knew: which sections the user had deleted or made
+ * their own, and which updates were waiting for review. A crash mid-save, or a sync client
  * delivering a truncated copy, is all it takes, and `loadData` doesn't tell an unreadable file from
  * an absent one — Downlink would start empty and its first save would overwrite the only copy anyone
  * could have repaired by hand.
  *
  * So the copy is taken here, at load, from text that has just parsed — not on unload, which can't
  * await a write and never runs after a crash. There's no setting for it: nobody would choose to
- * leave the record unprotected. Rebuilding the record from the notes themselves, which would cover a
- * lost file from any cause, is on ROADMAP.md.
+ * leave the record unprotected. Rebuilding the list of feeds from the notes as well, which would cover
+ * a lost file from any cause, is on ROADMAP.md.
  *
  * Returns the parsed object, or null for "start empty" — the same contract as `loadData`.
  */
@@ -59,7 +59,11 @@ export async function loadDataFile(plugin: Plugin): Promise<unknown> {
 
 	const backup = await readBackup(adapter, backupPath);
 	if (!backup) {
-		new Notice(`Downlink: its data file was damaged and there was no copy to restore, so it is starting empty. ${kept}`, 0);
+		new Notice(
+			'Downlink: its data file was damaged and there was no copy to restore, so it is starting empty. Add ' +
+				`your feeds again and it will use the notes already in your vault. ${kept}`,
+			0,
+		);
 		return null;
 	}
 	return restoreFromBackup(adapter, dataPath, backupPath, backup, 'was damaged', kept);
@@ -91,13 +95,12 @@ async function restoreFromBackup(
 ): Promise<Record<string, unknown>> {
 	await adapter.write(dataPath, backup.raw);
 	const taken = (await adapter.stat(backupPath))?.mtime;
-	// Notes made since the copy are untracked again, and the next refresh will make twins of the ones
-	// still in their feed's window — a gap only rebuilding the record from the notes closes (ROADMAP.md).
-	// Saying so is the honest version; the copy is retaken every load, so the window is one session.
+	// Notes made since the copy are picked up by their feed's next refresh, so what's lost is the user's own
+	// doing: a feed added or a setting changed. The copy is retaken every load, so that's one session's.
 	new Notice(
 		`Downlink: its data file ${what} and has been restored from the copy taken ` +
-			`${taken ? moment(taken).format('LLL') : 'when Obsidian last started'}. Notes Downlink made ` +
-			`after that may be created a second time by the next refresh. ${coda}`,
+			`${taken ? moment(taken).format('LLL') : 'when Obsidian last started'}. If you added a feed or ` +
+			`changed a setting after that, do it again: Downlink will use the notes already in your vault. ${coda}`,
 		0,
 	);
 	return backup.parsed;

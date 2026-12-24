@@ -186,7 +186,8 @@ Every folder note Downlink writes — a network's, a show's, a channel's, its `P
 > Downlink never deletes notes and never offers to; your archive is yours to keep or clear in Obsidian. Deleting a show's or channel's own note (or its folder) also stops the feed — Downlink asks you to confirm, then drops it from the list and leaves every other note alone.
 
 **How does Downlink handle duplicate entries?**
-> Every episode and video is tracked by its source ID — the episode's GUID, the video's ID — so a refresh never creates a second note for something already in your vault, even if the feed lists it twice or you've moved the note somewhere else.
+> Every episode and video is tracked by its source ID — the episode's GUID, the video's ID — so a refresh doesn't create a second note for something already in your vault, even if the feed lists it twice or you've moved the note somewhere else. If you ever reinstall Downlink, add your shows and channels again: it finds the folders it made before and carries on with the notes in them.
+> The exception is two computers both running Downlink on one vault. If they refresh at the same time, each can make its own note for the same episode. See "Can I use Downlink on more than one computer?" below.
 
 **Will Downlink ever write to a note I made myself?**
 > No. Every note Downlink creates carries a `downlink-id` property, and Downlink only ever updates, moves or trashes a note that carries the id it's looking for. A note of your own that happens to sit where a Downlink note used to be is left exactly as it is. The property is hidden from the Properties panel so it stays out of your way; if you delete it anyway, Downlink puts it back on the next refresh, as long as the note still carries its episode or video ID.

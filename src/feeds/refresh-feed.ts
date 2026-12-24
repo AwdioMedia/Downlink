@@ -92,6 +92,7 @@ import {
 	syncMediaDownloads,
 } from './media-downloads';
 import { syncHlsDurations } from './hls-duration';
+import { recoverFeedNote, recoverHubNote, recoverItemNotes } from './recover-notes';
 import {
 	BASE_SECTION_VERSION,
 	baseSection,
@@ -116,8 +117,8 @@ import {
 /**
  * How many newly created notes between manifest checkpoints while saves are suspended.
  *
- * Bounds what a crash mid-pass costs, and that cost is worse than a lost record: a note created but
- * never recorded isn't found by `sourceId` next time, so it's created again as `Title 2.md`.
+ * Bounds what a crash mid-pass costs: a note created but never recorded is picked back up by the next
+ * refresh, but without what its record held. See src/feeds/recover-notes.ts.
  */
 const MANIFEST_CHECKPOINT = 250;
 
@@ -167,13 +168,26 @@ export function isFeedRefreshing(feedId: string): boolean {
 	return inFlight.has(feedId);
 }
 
+/** Thrown to abandon a refresh whose plugin has been turned off, or reloaded, under it. */
+class PluginUnloadedError extends Error {}
+
+/**
+ * Asked before each note is made. Unloading doesn't stop a loop that is already running, and `inFlight`
+ * is one instance's own, so a plugin turned off and on again part-way through a channel's library had
+ * two of them making the rest of it: a twin of every video left. The one that takes over finds the notes
+ * this one made (see src/feeds/recover-notes.ts) and carries on from there.
+ */
+function assertLoaded(plugin: DownlinkPlugin): void {
+	if (plugin.unloaded) throw new PluginUnloadedError('Downlink was turned off during this refresh.');
+}
+
 export async function refreshFeed(
 	plugin: DownlinkPlugin,
 	feedId: string,
 	options: RefreshFeedOptions = {},
 ): Promise<void> {
 	const feed = plugin.feedRegistry.get(feedId);
-	if (!feed) return;
+	if (!feed || plugin.unloaded) return;
 	// Only ever reached by a direct gesture — the scheduler skips in-flight feeds before calling — so a
 	// Notice is the right answer: the user pressed something and should hear why nothing happened.
 	if (inFlight.has(feedId)) {
@@ -194,8 +208,9 @@ export async function refreshFeed(
 		// answered on, or one that predates the guard. Refreshing it anyway would rebuild its folder
 		// without the note — and a folder later restored from trash would collide with that. So it
 		// refuses, as the feed's own error, which is what the stop-monitoring prompt already says will
-		// happen; "Repair note tracking" finds exactly these feeds.
-		if (!getFolderNote(plugin, feed)) {
+		// happen; "Repair note tracking" finds exactly these feeds. Unless the note is there after all,
+		// under an id another computer gave it: see recoverFeedNote.
+		if (!getFolderNote(plugin, feed) && !(await recoverFeedNote(plugin, feed))) {
 			throw new Error('Channel note is missing — restore it, or stop monitoring this feed.');
 		}
 
@@ -235,14 +250,23 @@ export async function refreshFeed(
 			await plugin.manifestStore.unregister(downlinkId);
 		}
 
-		// Through the store rather than the array: reconcile dropped the disowned records itself.
+		// The same question from the other side: notes Downlink made that are in the vault and not on
+		// record, after a reinstall, a lost data file, or another computer's arriving by sync. Before the
+		// map below, because everything past it takes "not in the map" to mean "not in the vault". See
+		// src/feeds/recover-notes.ts.
+		let recoveredCount = (await recoverItemNotes(plugin, feed)).length;
+
+		// Read back from the store: reconcile dropped records of its own, and the pass above added some.
 		const entryBySourceId = new Map(
-			trackedEntries
-				.filter((entry) => plugin.manifestStore.get(entry.downlinkId) !== undefined)
+			plugin.manifestStore
+				.getByFeedUrl(feed.feedUrl)
+				.filter((entry) => entry.contentType === 'podcast-episode' || entry.contentType === 'youtube-video')
 				.map((entry) => [entry.sourceId, entry]),
 		);
 
 		const isEpisode = feed.type === 'podcast';
+		const sourceIdOf = (item: PodcastEpisode | YouTubeVideo) =>
+			isEpisode ? (item as PodcastEpisode).guid : (item as YouTubeVideo).videoId;
 		let items: (PodcastEpisode | YouTubeVideo)[];
 		/** Set by the YouTube branch, run after the item loop — see the assignment for why. */
 		let playlistSync: (() => Promise<void>) | undefined;
@@ -411,6 +435,10 @@ export async function refreshFeed(
 		// twice from any source mergeUploads didn't see.
 		const processed = new Set<string>();
 		let repeated = 0;
+		// One that arrived while the feed was being read is left for the next refresh to sync, since a row
+		// meant for a new note isn't always fit to write onto an existing one — see fetchRecentUploads.
+		const arrived = new Set((await recoverArrivals(plugin, feed, items.map(sourceIdOf))).map((entry) => entry.sourceId));
+		recoveredCount += arrived.size;
 		/** The notes this refresh created, by id — what the download pass is told to want. */
 		const createdIds: string[] = [];
 		// Every note created here costs two full data.json writes on its own — one registering it, one
@@ -421,7 +449,9 @@ export async function refreshFeed(
 		plugin.manifestStore.suspendSaves();
 		try {
 			for (const item of items) {
-				const sourceId = isEpisode ? (item as PodcastEpisode).guid : (item as YouTubeVideo).videoId;
+				assertLoaded(plugin);
+				const sourceId = sourceIdOf(item);
+				if (arrived.has(sourceId)) continue;
 				if (processed.has(sourceId)) {
 					if (repeated++ === 0) {
 						console.warn(`[Downlink] "${feed.title}" lists ${sourceId} more than once; keeping the first.`);
@@ -446,8 +476,7 @@ export async function refreshFeed(
 		} finally {
 			// One write for everything the loop recorded — the notes it registered, and every
 			// description-drift change it made to an existing entry's manifest record. In a `finally` so a
-			// throw mid-loop still persists what was created, rather than leaving those notes untracked
-			// and duplicated on the next refresh.
+			// throw mid-loop still persists what was created, rather than leaving those notes untracked.
 			await plugin.manifestStore.resumeSaves();
 		}
 
@@ -628,10 +657,14 @@ export async function refreshFeed(
 			(downloadsEpisodes(feed, plugin.settings.downloadEpisodes) || downloadsArtwork(feed, plugin.settings.downloadArtwork))
 				? " Downloads: this show's episodes wait for the Download button in its settings."
 				: '';
+		const pickedUp =
+			recoveredCount > 0 ? ` Picked up ${recoveredCount} note${recoveredCount === 1 ? '' : 's'} already in this vault.` : '';
 		new Notice(
-			`Downlink: "${feed.title}" refreshed — added ${newItemCount} new item(s).${caughtUp}${incomplete}${viaApi}${captionsSentence(captions)}${downloadsSentence(downloads)}${catalogueWaits}`,
+			`Downlink: "${feed.title}" refreshed — added ${newItemCount} new item(s).${pickedUp}${caughtUp}${incomplete}${viaApi}${captionsSentence(captions)}${downloadsSentence(downloads)}${catalogueWaits}`,
 		);
 	} catch (error) {
+		// Nothing failed, so nothing is recorded: the feed is as due as it was, for whichever copy loads next.
+		if (error instanceof PluginUnloadedError) return;
 		feed.lastRefreshError = error instanceof Error ? error.message : String(error);
 		await plugin.feedRegistry.update(feed);
 		await plugin.activityLog.record({
@@ -646,6 +679,20 @@ export async function refreshFeed(
 		// A progress notice has no duration of its own, so nothing else will ever take it down.
 		progress.done();
 	}
+}
+
+/**
+ * Notes for these sources that have turned up since the refresh began, asked for by each pass that is
+ * about to make some. Reading a feed takes seconds and a channel's library minutes, which is time enough
+ * for another computer's notes to sync, or for a copy of Downlink being turned off to finish its last one.
+ */
+async function recoverArrivals(
+	plugin: DownlinkPlugin,
+	feed: DownlinkFeed,
+	sourceIds: string[],
+): Promise<DownlinkManifestEntry[]> {
+	const tracked = new Set(plugin.manifestStore.getByFeedUrl(feed.feedUrl).map((entry) => entry.sourceId));
+	return sourceIds.every((sourceId) => tracked.has(sourceId)) ? [] : recoverItemNotes(plugin, feed);
 }
 
 /** Re-synced on every refresh (not just at creation) since fields like `complete`, `block`, and
@@ -701,6 +748,8 @@ async function updateChannelNote(
 		});
 		canWriteBody &&= !wroteBase;
 		await syncXml(plugin, feed, channelFile, channelEntry, podcast.sourceXml, canWriteBody);
+		// Every section has been measured against the source now, so the record can speak for itself.
+		delete channelEntry.recovered;
 	}
 
 	// Read off the cache alone: this refresh wrote nothing to any playlist note, so there is nothing
@@ -954,6 +1003,7 @@ async function syncPlaylists(
 		// Made once per refresh: the collaborator pass needs the same list, and gets here first.
 		const playlists = prefetched?.walked === true ? prefetched.playlists : await fetchChannelPlaylists(apiKey, channelId);
 		if (playlists.length === 0) return;
+		await recoverArrivals(plugin, feed, playlists.map((playlist) => playlist.playlistId));
 
 		const { vault } = plugin.app;
 		const folderPath = `${feed.episodeFolderPath}/Playlists`;
@@ -1030,6 +1080,7 @@ async function syncPlaylists(
 						{ legacyBody: legacyYouTubeDescriptionBody(playlist.description) },
 					);
 					descriptionChanges = changes;
+					delete existing.recovered;
 					// A note from before playlists carried a Base gets its block appended once — see
 					// folder-note-base.ts.
 					await syncBaseSection(plugin, file, existing, 'youtube-playlist', { feed, canWriteBody: !wrote });
@@ -1045,6 +1096,7 @@ async function syncPlaylists(
 					`${folderPath}/${base}`,
 					name?.qualified ? `${folderPath}/${name.qualified}` : undefined,
 				);
+				assertLoaded(plugin);
 				// Description under its own H1, matching video notes, then the Base listing the videos in
 				// the note's own `videos` list. Written once, at creation.
 				file = await vault.create(
@@ -1233,6 +1285,8 @@ async function syncPlaylists(
 			console.error('[Downlink] Failed to link videos to episodes:', error);
 		}
 	} catch (error) {
+		// Not this pass's to swallow, or the refresh it belongs to would be recorded as finished.
+		if (error instanceof PluginUnloadedError) throw error;
 		console.error('[Downlink] Failed to sync playlists:', error);
 	}
 }
@@ -1347,22 +1401,21 @@ async function syncPlaylistsFolderNote(
 
 	// claimLive for the reason syncPlaylists uses it: a stale record is dropped before a note is made.
 	const existing = await plugin.manifestStore.claimLive(feed.feedUrl, (entry) => entry.contentType === 'youtube-playlists');
-	const tracked = existing ? plugin.manifestStore.fileOf(existing) : undefined;
+	const source = { sourceId: `${feed.feedUrl}#playlists`, feedUrl: feed.feedUrl };
+	const tracked = existing
+		? plugin.manifestStore.fileOf(existing)
+		: await recoverHubNote(plugin, notePath, 'youtube-playlists', source);
 
 	let file: TFile;
 	if (tracked) {
 		file = tracked;
 	} else {
-		// Something already at that path which Downlink isn't tracking is the user's — an `index.md`
-		// they wrote themselves. Leave it be rather than stamping an id into it or throwing on create.
+		// Something already at that path which isn't Downlink's is the user's — an `index.md` they
+		// wrote themselves. Leave it be rather than stamping an id into it or throwing on create.
 		if (vault.getAbstractFileByPath(notePath)) return;
 
 		file = await vault.create(notePath, '');
-		await assignDownlinkId(plugin.app, plugin.manifestStore, file, {
-			contentType: 'youtube-playlists',
-			sourceId: `${feed.feedUrl}#playlists`,
-			feedUrl: feed.feedUrl,
-		});
+		await assignDownlinkId(plugin.app, plugin.manifestStore, file, { contentType: 'youtube-playlists', ...source });
 	}
 
 	// The Base listing the playlists as cards — see folder-note-base.ts. Body before frontmatter, the
@@ -1613,6 +1666,8 @@ async function createItemNote(
 	// src/feeds/xml-section.ts.
 	const sourceXml =
 		isEpisode && embedsSourceXml(feed, plugin.settings.embedSourceXml) ? (item as PodcastEpisode).sourceXml : undefined;
+	// Again, because the two files above can take seconds to arrive.
+	assertLoaded(plugin);
 	const file = await vault.create(
 		notePath,
 		joinSections(
@@ -1754,6 +1809,13 @@ async function updateItemNoteFrontmatter(
 
 		await syncXml(plugin, feed, file, entry, episode.sourceXml, canWrite);
 	}
+
+	// Every section has been measured against the source now, so the record can speak for itself. Not
+	// while a chapters or transcript file couldn't be read: that section is still to measure.
+	const unread =
+		(isEpisode && (item as PodcastEpisode).chapters !== undefined && entry.sourceChaptersHash === undefined) ||
+		(transcript !== undefined && entry.sourceTranscriptHash === undefined);
+	if (!unread) delete entry.recovered;
 
 	// Re-stamped after the pass above, because a refresh that did rewrite this note's frontmatter
 	// just moved its modified time to now. A refresh that changed nothing wrote nothing, so the time

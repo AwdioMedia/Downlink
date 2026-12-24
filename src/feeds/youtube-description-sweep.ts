@@ -111,6 +111,8 @@ export async function sweepYouTubeDescriptions(
 				DESCRIPTION_HEADING,
 				{ legacyBody: legacyYouTubeDescriptionBody(description) },
 			);
+			// A video's description is its only section with a source to measure, and this was that.
+			if (description !== undefined) delete entry.recovered;
 
 			if (changes.length > 0) {
 				// The same two keys the item loop surfaces, for a Bases view over reworked videos. A no-op

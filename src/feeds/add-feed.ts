@@ -1,7 +1,8 @@
 // Registers a new feed: creates its folder (vault root) with the channel-level note inside it as
 // `index.md`, registers it in the feed registry, then pulls in the initial batch of items via
-// refreshFeed.
+// refreshFeed. A feed this vault already holds the folder of is registered on that folder instead.
 
+import { Notice } from 'obsidian';
 import DownlinkPlugin from '../main';
 import { assignDownlinkId } from '../manifest';
 import { DownlinkFeed, DownlinkFeedType, DownlinkSubfolderStructure, ParsedPodcastFeed, PodcastEpisode } from '../types';
@@ -16,6 +17,7 @@ import { suggestPodcastForVideos } from './podcast-playlist-match';
 import { ensureAlias, ensureFolderNoteCssClass, FOLDER_NOTE_BASENAME } from './folder-note';
 import { ensureBaseCssClass } from './folder-note-base';
 import { resolveNetworkFolder } from './podcast-network';
+import { FeedNote, feedNoteType, findFeedNotes, trackFeedNote } from './recover-notes';
 import { feedPublishesSeasons } from './subfolders';
 import { createUniqueFolder, ensureFolder, qualifiedFileName, sanitizeFileName } from '../utils/vault-paths';
 
@@ -103,6 +105,11 @@ export async function addFeed(
 		title = parsed.podcast.title;
 	}
 
+	// The folder Downlink made for this feed before, if it's here: from a Downlink that has since been
+	// reinstalled or lost its data file, or from another computer the vault syncs with. Carried on with,
+	// or every episode in it would be made again in a `Title (RSS)` beside it.
+	const [held] = await findFeedNotes(plugin, feedUrl, type);
+
 	// Settled here, before anything is created, for the reason the YouTube key is checked at the top:
 	// this can end in the user cancelling, and cancelling has to leave no folder, note or registry
 	// entry behind for them to clean up.
@@ -119,10 +126,63 @@ export async function addFeed(
 	// behind. Ahead of the refresh rather than after it, too — that refresh reads the channel's whole
 	// library and can run for minutes, and a question that surfaced at the end of it is one the user has
 	// walked away from.
-	const podcastLinks = youtubeApiKey
-		? await resolvePodcastLinks(plugin, options, youtubeApiKey, channelId, title)
-		: undefined;
+	//
+	// Not asked of a channel whose notes are already here: its playlist notes hold the answers, and "Not
+	// linked" would clear them.
+	const podcastLinks =
+		youtubeApiKey && !held
+			? await resolvePodcastLinks(plugin, options, youtubeApiKey, channelId, title)
+			: undefined;
 
+	if (held) await trackFeedNote(plugin, held, feedUrl, type);
+	const note = held ?? (await createFeedNote(plugin, feedUrl, type, title, handle, options));
+
+	const feed: DownlinkFeed = {
+		feedId: crypto.randomUUID(),
+		feedUrl,
+		type,
+		title,
+		channelNoteDownlinkId: note.downlinkId,
+		episodeFolderPath: note.folderPath,
+		// The moment the user subscribed, which nothing else in the vault records — see the field's
+		// own note in types.ts.
+		addedAt: new Date().toISOString(),
+		// Left off entirely when the user took the vault default, which is what keeps this feed
+		// following it later. Present only where they chose for this show specifically — including the
+		// re-choice a seasonless feed forces.
+		...(subfolderStructure ? { subfolderStructure } : {}),
+	};
+
+	await plugin.feedRegistry.register(feed);
+	await plugin.activityLog.record({
+		feedId: feed.feedId,
+		feedTitle: feed.title,
+		type: 'feed-added',
+		message: `Added feed "${feed.title}"${held ? ', using the folder already in the vault' : ''}`,
+	});
+	// Said out loud, because the folder is wherever it was, whatever network the form asked for.
+	if (held) {
+		new Notice(
+			`Downlink: "${title}" already has a folder in this vault ("${held.folderPath}"), so Downlink is using it rather than making a second one.`,
+		);
+	}
+
+	// The choices travel into the refresh because it's the pass that writes the playlist notes — they
+	// don't exist yet, so there is nothing here to write them to.
+	await refreshFeed(plugin, feed.feedId, { podcastLinks });
+
+	return feed;
+}
+
+/** Makes a new feed's folder and the note that stands for it. The refresh that follows fills it in. */
+async function createFeedNote(
+	plugin: DownlinkPlugin,
+	feedUrl: string,
+	type: DownlinkFeedType,
+	title: string,
+	handle: string | undefined,
+	options: AddFeedOptions,
+): Promise<FeedNote> {
 	const { vault } = plugin.app;
 
 	// A podcast can belong to a network, which is nothing more than the folder its show folder sits
@@ -143,21 +203,21 @@ export async function addFeed(
 	// a channel that later changes it keeps its folder, the same rule a renamed title follows.
 	const qualifier = type === 'youtube' ? (handle?.trim() || 'YouTube') : 'RSS';
 	const parent = networkFolder ? `${networkFolder}/` : '';
-	const episodeFolderPath = await createUniqueFolder(
+	const folderPath = await createUniqueFolder(
 		vault,
 		`${parent}${sanitizeFileName(title)}`,
 		`${parent}${qualifiedFileName(title, qualifier)}`,
 	);
 
-	const channelNoteFile = await vault.create(`${episodeFolderPath}/${FOLDER_NOTE_BASENAME}.md`, '');
+	const file = await vault.create(`${folderPath}/${FOLDER_NOTE_BASENAME}.md`, '');
 
-	const channelNoteDownlinkId = await assignDownlinkId(plugin.app, plugin.manifestStore, channelNoteFile, {
-		contentType: type === 'podcast' ? 'podcast-show' : 'youtube-channel',
+	const downlinkId = await assignDownlinkId(plugin.app, plugin.manifestStore, file, {
+		contentType: feedNoteType(type),
 		sourceId: feedUrl,
 		feedUrl,
 	});
 
-	await plugin.app.fileManager.processFrontMatter(channelNoteFile, (fm: Record<string, unknown>) => {
+	await plugin.app.fileManager.processFrontMatter(file, (fm: Record<string, unknown>) => {
 		fm.title = title;
 		fm['feed-url'] = feedUrl;
 		// `network` is deliberately not written here: it's a link to the network's own note, which the
@@ -167,35 +227,7 @@ export async function addFeed(
 		ensureAlias(fm, title);
 	});
 
-	const feed: DownlinkFeed = {
-		feedId: crypto.randomUUID(),
-		feedUrl,
-		type,
-		title,
-		channelNoteDownlinkId,
-		episodeFolderPath,
-		// The moment the user subscribed, which nothing else in the vault records — see the field's
-		// own note in types.ts.
-		addedAt: new Date().toISOString(),
-		// Left off entirely when the user took the vault default, which is what keeps this feed
-		// following it later. Present only where they chose for this show specifically — including the
-		// re-choice a seasonless feed forces.
-		...(subfolderStructure ? { subfolderStructure } : {}),
-	};
-
-	await plugin.feedRegistry.register(feed);
-	await plugin.activityLog.record({
-		feedId: feed.feedId,
-		feedTitle: feed.title,
-		type: 'feed-added',
-		message: `Added feed "${feed.title}"`,
-	});
-
-	// The choices travel into the refresh because it's the pass that writes the playlist notes — they
-	// don't exist yet, so there is nothing here to write them to.
-	await refreshFeed(plugin, feed.feedId, { podcastLinks });
-
-	return feed;
+	return { file, downlinkId, folderPath };
 }
 
 /**

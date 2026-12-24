@@ -39,9 +39,32 @@ export function aliasedWikilink(plugin: DownlinkPlugin, target: TFile, sourcePat
  * back — the round trip the playlist and episode links both depend on.
  */
 export function resolveLink(plugin: DownlinkPlugin, wikilink: string, sourcePath: string): TFile | undefined {
-	const inner = /^\[\[([^\]]+)\]\]$/.exec(wikilink.trim())?.[1];
-	if (!inner) return undefined;
-	const linktext = inner.split('|')[0];
+	const linktext = linktextOf(wikilink);
 	if (!linktext) return undefined;
 	return plugin.app.metadataCache.getFirstLinkpathDest(linktext, sourcePath) ?? undefined;
+}
+
+/**
+ * resolveLink for a link that is being taken as proof: undefined where it gives only a name, and more
+ * than one file has it.
+ *
+ * `fileToLinktext` shortens a link to the file's name while no other file shares it, so a vault's first
+ * show is linked as `[[index|Show]]`. Once a second folder has an `index.md`, that leads to whichever
+ * one Obsidian prefers. A link Obsidian would still write the same way leads where it was meant to.
+ */
+export function resolveUnambiguousLink(
+	plugin: DownlinkPlugin,
+	wikilink: string,
+	sourcePath: string,
+): TFile | undefined {
+	const target = resolveLink(plugin, wikilink, sourcePath);
+	const linktext = linktextOf(wikilink);
+	if (!target || !linktext) return undefined;
+	if (linktext.includes('/')) return target;
+	return plugin.app.metadataCache.fileToLinktext(target, sourcePath, true) === linktext ? target : undefined;
+}
+
+/** What a [[…|alias]] wikilink links to, as written: the part before the pipe. */
+function linktextOf(wikilink: string): string | undefined {
+	return /^\[\[([^\]]+)\]\]$/.exec(wikilink.trim())?.[1]?.split('|')[0] || undefined;
 }

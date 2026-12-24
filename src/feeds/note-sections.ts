@@ -13,6 +13,7 @@
 
 import { HeadingCache, TFile } from 'obsidian';
 import DownlinkPlugin from '../main';
+import { DownlinkManifestEntry } from '../types';
 
 /**
  * Replaces the body of a note's `# Heading` section, leaving every other section intact.
@@ -136,6 +137,24 @@ export function hasHeading(plugin: DownlinkPlugin, file: TFile, heading: string)
 	return headings.some(
 		(candidate) => candidate.level === 1 && candidate.heading.trim().toLowerCase() === heading.toLowerCase(),
 	);
+}
+
+/**
+ * Whether a note with no record of this section is to be left as it stands — claimed as matching its
+ * source — rather than given one.
+ *
+ * Either it carries the heading, or it was picked back up without its record (`recovered`), which can't
+ * tell a section the user deleted from one that was never written. The second half is also what keeps a
+ * note Obsidian hasn't indexed yet from gaining a second copy of a section it already has: a note that
+ * has just arrived by sync has no headings in the cache, and `hasHeading` alone would answer no.
+ */
+export function sectionSettled(
+	plugin: DownlinkPlugin,
+	file: TFile,
+	entry: DownlinkManifestEntry,
+	heading: string,
+): boolean {
+	return entry.recovered === true || hasHeading(plugin, file, heading);
 }
 
 /**

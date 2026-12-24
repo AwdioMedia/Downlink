@@ -307,6 +307,18 @@ export function seedBaseSection(entry: DownlinkManifestEntry, type: BaseContaine
 	claim(entry, type);
 }
 
+/**
+ * Claims whatever block a note picked back up without its record is holding — see recover-notes.ts.
+ *
+ * The current block word for word is Downlink's own text, and is recorded as that, so a later generation
+ * can still be offered. Anything else — changed, an older generation, deleted — is claimed the way an H1
+ * the user wrote is, and left alone. The caller persists.
+ */
+export function recoverBaseSection(entry: DownlinkManifestEntry, type: BaseContainerType, body: string): void {
+	if (body.includes(baseBlock(type))) claim(entry, type);
+	else claimVersion(entry);
+}
+
 /** Both records onto the block just written: which generation, and the text it was. */
 function claim(entry: DownlinkManifestEntry, type: BaseContainerType): void {
 	entry.baseSectionVersion = BASE_SECTION_VERSION;
