@@ -79,6 +79,10 @@ npm run build
 
 ## Testing
 
+- Run `npm test` after changing how feeds are added or refreshed, or how notes are found, made or tracked. It runs Downlink over test vaults in a temporary folder, with `test/obsidian.cjs` standing in for Obsidian and made-up feeds and YouTube replies, and takes about ten seconds. It needs a current Node.js 22, 24 or 26, and Python 3.
+- `npm test -- <name>` runs one scenario and prints everything it did. The scenarios are in `test/scenarios/`; a new one needs only a new function there.
+- A pass says that Downlink's own logic holds. It says nothing about the interface, Bases or the Properties panel, which need Obsidian.
+- To try several synced computers in Obsidian itself without a sync service, run `npm run build`, then `python3 scripts/sync-test.py`, and follow the steps at the top of that file.
 - Manual install for testing: copy `main.js`, `manifest.json`, `styles.css` (if any) to:
     ```
     <Vault>/.obsidian/plugins/<plugin-id>/
