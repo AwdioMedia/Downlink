@@ -212,7 +212,7 @@ Every folder note Downlink writes — a network's, a show's, a channel's, its `P
 > Two things to know. While your Google consent screen is in "Testing", Google expires the connection every 7 days and Downlink asks you to reconnect; publishing the consent screen stops that and needs no verification for your own use. And a caption is downloaded once and never re-checked, so a track you edit on YouTube afterwards stays as it was ingested — the note is the record.
 
 **Does Downlink put anything in my keychain?**
-> One entry, and only if you connect a YouTube account for captions. Everything else Downlink asks for — your YouTube Data API key, your OAuth client secret — it only *links* to. You create those entries yourself under **Settings → Keychain**, and all Downlink keeps is the name you filed them under. That name is the one thing that travels with the vault, so on every desktop that opens it, file the key and the client secret under the **same names** — a second machine looks up the name the first one linked, and an entry filed as anything else reads as missing there until the next refresh on a machine that has it.
+> One entry, and only if you connect a YouTube account for captions. Everything else Downlink asks for — your YouTube Data API key, your OAuth client secret — it only *links* to. You create those entries yourself under **Settings → Keychain**, and all Downlink keeps is the name you filed them under. That name is the one thing that travels with the vault, so if you move Downlink to a different computer, file the key and the client secret there under the **same names** — it looks up the names you linked on the first one, and an entry filed as anything else reads as missing.
 > Connecting an account is the exception, because that credential doesn't exist until Google issues it. When you press **Connect** and finish signing in, Downlink writes the refresh token Google hands back to a **new** keychain entry, named `downlink-youtube-` followed by your channel's ID — so a row you didn't create appears in the Keychain tab. That is the whole of it: one entry, holding one token, written at that moment and at no other. Nothing else in Downlink ever writes to your keychain.
 > It goes to the keychain rather than into Downlink's own settings file because that file is plain text and syncs with your vault; a Google refresh token has no business in either. The token stays on the machine you signed in on, which is also why connecting is per device — a second machine reads "This device's keychain has no entry…" and needs its own **Connect**.
 > **Disconnect**, in the same settings row, is the way to remove it: it revokes the connection at Google first, then deletes the entry. Deleting the row by hand in the Keychain tab works too, but it only takes the token off this device — the connection stays live at Google until something revokes it, so prefer Disconnect.
@@ -229,6 +229,13 @@ Every folder note Downlink writes — a network's, a show's, a channel's, its `P
 
 **Mobile support?**
 > We are desktop only for now.
+
+**Can I use Downlink on more than one computer?**
+> Run Downlink on one computer per vault. You can still sync the vault to other computers and people, because everything Downlink writes is an ordinary note that opens without the plugin. If two computers both run Downlink, they can create duplicate notes and undo each other's settings.
+> - **Obsidian Sync:** leave the two community plugin options off (the default), and don't install Downlink on the other computers.
+> - **iCloud, Dropbox, Syncthing and similar:** the plugin travels with the vault. On the other computers, turn on Restricted mode under **Settings → Community plugins**. This turns off every community plugin there.
+>
+> **Teams:** pick one person to manage the vault. Only they need the YouTube key.
 
 **How does Downlink handle podcast show notes?**
 > Show notes live in the body of a note as markdown.
