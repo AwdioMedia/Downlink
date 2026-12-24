@@ -155,12 +155,11 @@ export function getFolderNote(plugin: DownlinkPlugin, feed: { channelNoteDownlin
  * so it lives in the item's own frontmatter, where Obsidian also keeps it correct across renames
  * of the channel note.
  *
- * `fileToLinktext` picks the shortest form that still resolves: the bare basename when it's unique
- * in the vault, the full path when another note shares that name. Returns undefined when the
- * channel note can't be resolved (deleted, or its manifest entry is gone), so a refresh leaves any
- * existing link alone rather than replacing it with a broken one.
+ * Returns undefined when the channel note can't be resolved (deleted, or its manifest entry is gone),
+ * so a refresh leaves any existing link alone rather than replacing it with a broken one.
  *
- * Aliased to the feed's title — see aliasedWikilink for why every link to a folder note has to be.
+ * Written with its path and aliased to the feed's title — see aliasedWikilink for why every link to a
+ * folder note has to be both.
  *
  * Here rather than in refresh-feed.ts, which is where it was written and where all but one of its
  * callers still live: youtube-shorts.ts needs it too, and importing it from there would have made a

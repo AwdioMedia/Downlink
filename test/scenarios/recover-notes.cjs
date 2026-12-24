@@ -110,15 +110,17 @@ module.exports = {
 		expect(note === 'Show A/Show A.md', "and is the one tracked as the show's", note);
 	},
 
-	/** A vault's first show is linked as a bare [[index|Show]], which could be any show's once there's another. */
+	/** Links up that are a bare [[index|Show]], as they once were, which could be any show's once there's another. */
 	async firstShowLinks() {
 		const root = vault();
 		const first = show('/a.xml', { title: 'The very first show here', episodes: full(range(4), { season: 2 }) });
 		const second = show('/b.xml', { title: 'B', episodes: withGuids('b', full(range(2))) });
 		let v = await openVault(root);
 		await add(v, first);
-		const link = props(root, 'The very first show here/Season 2/Episode 1.md').podcast;
-		expect(link === '[[index|The very first show here]]', 'the first show has bare links', link);
+		for (const n of range(4)) {
+			const bare = 'podcast: "[[index|The very first show here]]"';
+			edit(root, `The very first show here/Season 2/Episode ${n}.md`, /podcast: .*/, bare);
+		}
 		await add(v, second);
 		const before = bodies(root);
 
@@ -431,13 +433,14 @@ module.exports = {
 		}
 	},
 
-	/** One show in the vault, so its links are all a bare [[index|Show]], and an episode filed elsewhere. */
+	/** One show in the vault, and an episode filed elsewhere whose link up is a bare [[index|Show]]. */
 	async oneShowMoved() {
 		const root = vault();
 		const url = show('/a.xml', { title: 'Show A', episodes: full(range(3)) });
 		let v = await openVault(root);
 		await add(v, url);
 		await moveNote(v, 'Show A/Episode 2.md', 'Favourites/Episode 2.md');
+		edit(root, 'Favourites/Episode 2.md', /podcast: .*/, 'podcast: "[[index|Show A]]"');
 		const before = bodies(root);
 
 		reinstall(root);

@@ -21,9 +21,16 @@ export function wikilinkTo(plugin: DownlinkPlugin, targetPath: string, sourcePat
  * `Network/Show/index` — which renders as "index" wherever Obsidian shows it, and a frontmatter
  * list of them is a column of identical words. The alias puts the real name back without giving up
  * the path that makes the link work.
+ *
+ * And it always has the path. `fileToLinktext` leaves it out while no other file in the vault has the
+ * name, which for a vault's first show or channel is true only until the next `index.md` arrives:
+ * another feed's, the channel's own Shorts folder's, one the user made. From then on `[[index|Show]]`
+ * opens whichever of them Obsidian prefers, until a refresh writes it again, and none ever does for an
+ * item too old to be in its feed.
  */
 export function aliasedWikilink(plugin: DownlinkPlugin, target: TFile, sourcePath: string, label: string): string {
-	const linktext = plugin.app.metadataCache.fileToLinktext(target, sourcePath, true);
+	const shortest = plugin.app.metadataCache.fileToLinktext(target, sourcePath, true);
+	const linktext = shortest.includes('/') ? shortest : target.path.replace(/\.md$/, '');
 	const alias = label.trim();
 	// Aliased only when it would read differently — `[[Foo|Foo]]` is noise. Pipes and brackets can't
 	// appear in an alias and would break the link, so a name carrying one falls back to the bare form.
@@ -48,9 +55,10 @@ export function resolveLink(plugin: DownlinkPlugin, wikilink: string, sourcePath
  * resolveLink for a link that is being taken as proof: undefined where it gives only a name, and more
  * than one file has it.
  *
- * `fileToLinktext` shortens a link to the file's name while no other file shares it, so a vault's first
- * show is linked as `[[index|Show]]`. Once a second folder has an `index.md`, that leads to whichever
- * one Obsidian prefers. A link Obsidian would still write the same way leads where it was meant to.
+ * Downlink no longer writes such a link to a folder note (see aliasedWikilink), but a vault can still
+ * hold `[[index|Show]]`, from a version that did or an edit since. Once a second folder has an
+ * `index.md`, that leads to whichever one Obsidian prefers. A link Obsidian would still write the same
+ * way leads where it was meant to.
  */
 export function resolveUnambiguousLink(
 	plugin: DownlinkPlugin,
