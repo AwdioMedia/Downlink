@@ -92,6 +92,7 @@ import {
 	syncMediaDownloads,
 } from './media-downloads';
 import { syncHlsDurations } from './hls-duration';
+import { restoreLinkFolders } from './link-folders';
 import { recoverFeedNote, recoverHubNote, recoverItemNotes } from './recover-notes';
 import {
 	BASE_SECTION_VERSION,
@@ -543,6 +544,15 @@ export async function refreshFeed(
 		// After the loop: playlist notes link to video notes, and the ones created this cycle only
 		// exist as of now.
 		if (playlistSync) await playlistSync();
+
+		// After everything that replaces a section or moves a note: this lengthens frontmatter, which would
+		// put the offsets those slice at out, and a move is what shortens the links it looks for. Its own
+		// catch, so a note that won't open can't report a refresh that ingested everything as failed.
+		try {
+			await restoreLinkFolders(plugin, plugin.manifestStore.getByFeedUrl(feed.feedUrl));
+		} catch (error) {
+			console.error('[Downlink] Failed to put the folders back into links:', error);
+		}
 
 		// Last, because it is the slow one: a bounded batch of episode files and artwork for a show that
 		// has asked for them, writing frontmatter only. Its own catch, so a host that won't answer can't

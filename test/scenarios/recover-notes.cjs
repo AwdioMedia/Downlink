@@ -418,9 +418,6 @@ module.exports = {
 			await add(v, short);
 			await refresh(v, long);
 			await moveNote(v, 'B/Episode 2.md', 'Favourites/Episode 2.md');
-			// Obsidian rewrites a relative link when it moves the note it's in.
-			const moved = 'Favourites/Episode 2.md';
-			if (newLinkFormat === 'relative') edit(root, moved, /podcast: .*/, 'podcast: "[[../B/index|B]]"');
 			const before = bodies(root);
 
 			reinstall(root);

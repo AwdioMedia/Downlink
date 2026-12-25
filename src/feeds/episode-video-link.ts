@@ -1,8 +1,8 @@
 // Linking a video note to the episode note it is — the item-level half of joining a podcast to its
 // YouTube playlist, written once the playlist-level link exists.
 //
-// **The video note holds the record, the episode note a mirror.** `episode` on the video is a plain
-// wikilink to the episode note (an episode note is named for its episode, so the bare link reads);
+// **The video note holds the record, the episode note a mirror.** `episode` on the video is a wikilink
+// to the episode note, with its folder, because another show can have an episode of the same name;
 // `youtube-videos` on the episode is a list derived from every tracked video note whose `episode`
 // resolves to it, sorted with a bare `.sort()` and set-or-delete — the arrangement `podcast` and
 // `youtube-playlists` have one level up, for the same reasons. Either wikilink puts the pair on one

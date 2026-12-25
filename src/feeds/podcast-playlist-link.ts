@@ -364,8 +364,8 @@ export function linkedPlaylistPaths(states: PlaylistLinkState[], showFeedUrl: st
 /**
  * Writes (or clears) a show note's mirror, in place on a frontmatter object.
  *
- * Plain wikilinks rather than aliased ones — the call the hub's `playlists` list makes — because a
- * playlist note is named for its playlist, so the bare link already reads. A target that no longer exists
+ * `wikilinkTo` rather than a label of its own — the call the hub's `playlists` list makes — because a
+ * playlist note is named for its playlist, so its name already reads. A target that no longer exists
  * is dropped rather than written as a dead link, and an empty list deletes the key rather than writing
  * `[]`: set-or-delete, as `network` is.
  */

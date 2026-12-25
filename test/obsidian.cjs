@@ -379,9 +379,13 @@ class MetadataCache extends Events {
 	}
 }
 
+/** `[[target|alias]]`, taken apart. */
+const partsOf = (link) => /^\[\[([^\]|]+)(?:\|([^\]]*))?\]\]$/.exec(typeof link === 'string' ? link : '')?.slice(1);
+
 class FileManager {
-	constructor(vault) {
+	constructor(vault, metadataCache) {
 		this.vault = vault;
+		this.metadataCache = metadataCache;
 		/** Paths of everything sent to the trash. */
 		this.trashed = [];
 	}
@@ -400,12 +404,41 @@ class FileManager {
 		fs.rmSync(this.vault.onDisk(file.path));
 		this.vault.trigger('delete', file);
 	}
+	/**
+	 * Moves a note or folder, then rewrites the links in properties that now mean something else, as Obsidian does
+	 * with "Automatically update internal links" on: in the user's link format, so the shortest one loses its
+	 * folder again. An alias that was the note's name becomes its new name, but only on a link with a folder.
+	 */
 	async renameFile(file, to) {
 		const from = file.path;
+		const movedTo = (at) => (at === from || at.startsWith(`${from}/`) ? to + at.slice(from.length) : at);
+		const meantBy = (link, source) => this.metadataCache.getLinkpathDest(partsOf(link)[0], source).map((each) => each.path);
+		const links = [];
+		for (const note of this.vault.getMarkdownFiles()) {
+			for (const [key, value] of Object.entries(this.metadataCache.getFileCache(note)?.frontmatter ?? {})) {
+				for (const link of [value].flat().filter(partsOf)) links.push({ at: note.path, key, link, meant: meantBy(link, note.path) });
+			}
+		}
+
 		fs.renameSync(this.vault.onDisk(from), this.vault.onDisk(to));
 		this.vault.known.delete(from);
-		file.path = to;
+		this.vault.known.set(to, file);
 		this.vault.trigger('rename', this.vault.lookup(to), from);
+
+		for (const { at, key, link, meant } of links) {
+			const note = this.vault.lookup(movedTo(at));
+			if (meant.length === 0 || String(meantBy(link, note.path)) === String(meant)) continue;
+			const target = this.vault.lookup(movedTo(meant[0]));
+			const linktext = this.metadataCache.fileToLinktext(target, note.path);
+			const [before, alias] = partsOf(link);
+			if (linktext === before) continue;
+			const shown = before.includes('/') && alias === path.posix.basename(before) ? target.basename : alias;
+			const now = `[[${linktext}${shown === undefined ? '' : `|${shown}`}]]`;
+			await this.processFrontMatter(note, (properties) => {
+				const value = properties[key];
+				properties[key] = Array.isArray(value) ? value.map((each) => (each === link ? now : each)) : now;
+			});
+		}
 	}
 	async getAvailablePathForAttachment(name) {
 		return name;

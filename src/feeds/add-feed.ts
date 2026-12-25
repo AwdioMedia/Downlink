@@ -9,9 +9,10 @@ import { DownlinkFeed, DownlinkFeedType, DownlinkSubfolderStructure, ParsedPodca
 import { fetchFeedXml } from './fetch-feed';
 import { parsePodcastFeed } from './podcast-rss-parser';
 import { parseYouTubeFeed } from './youtube-feed-parser';
-import { refreshFeed } from './refresh-feed';
+import { isFeedRefreshing, refreshFeed } from './refresh-feed';
 import { channelIdFromFeedUrl, resolveYouTubeFeedUrl, youtubeChannelRecord } from './resolve-youtube-feed-url';
 import { fetchChannelPlaylists, fetchPlaylistVideoIds, fetchYouTubeChannelMetadata, requireYouTubeApiKey } from './youtube-api';
+import { restoreLinkFolders } from './link-folders';
 import { PodcastLinkChoices, PodcastPlaylistRow } from './podcast-playlist-link';
 import { suggestPodcastForVideos } from './podcast-playlist-match';
 import { ensureAlias, ensureFolderNoteCssClass, FOLDER_NOTE_BASENAME } from './folder-note';
@@ -133,6 +134,21 @@ export async function addFeed(
 		youtubeApiKey && !held
 			? await resolvePodcastLinks(plugin, options, youtubeApiKey, channelId, title)
 			: undefined;
+
+	// The last moment a link that gives only a note's name is sure to mean one note: this feed brings an
+	// `index.md`, and may bring episodes named like another show's. A feed being refreshed right now is left
+	// to that refresh, which may be part-way through replacing a section.
+	const refreshing = new Set(
+		Object.values(plugin.feedRegistry.toJSON())
+			.filter((each) => isFeedRefreshing(each.feedId))
+			.map((each) => each.feedUrl),
+	);
+	const settled = Object.values(plugin.manifestStore.toJSON()).filter((entry) => !refreshing.has(entry.feedUrl));
+	try {
+		await restoreLinkFolders(plugin, settled);
+	} catch (error) {
+		console.error('[Downlink] Failed to put the folders back into links:', error);
+	}
 
 	if (held) await trackFeedNote(plugin, held, feedUrl, type);
 	const note = held ?? (await createFeedNote(plugin, feedUrl, type, title, handle, options));

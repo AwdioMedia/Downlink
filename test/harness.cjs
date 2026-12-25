@@ -86,12 +86,13 @@ function newApp(root, { secrets = {}, unindexed, config }) {
 		containerEl: document.createElement('div'),
 	};
 	const local = {};
+	const metadataCache = Object.assign(new obsidian.MetadataCache(vault), { unindexed });
 	return {
 		vault,
 		// Whatever else is asked of the workspace is about drawing, and nothing is drawn.
 		workspace: new Proxy(workspace, { get: (target, name) => (name in target ? target[name] : () => null) }),
-		metadataCache: Object.assign(new obsidian.MetadataCache(vault), { unindexed }),
-		fileManager: new obsidian.FileManager(vault),
+		metadataCache,
+		fileManager: new obsidian.FileManager(vault, metadataCache),
 		secretStorage: { getSecret: (id) => secrets[id] ?? null, listSecrets: () => Object.keys(secrets) },
 		internalPlugins: {
 			getPluginById: () => ({ enabled: true, instance: {} }),

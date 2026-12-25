@@ -7,11 +7,11 @@
 import { TFile } from 'obsidian';
 import DownlinkPlugin from '../main';
 
-/** Shortest wikilink form that still resolves from `sourcePath`, or undefined if the target is gone. */
+/** A wikilink to the note at `targetPath` that reads as its name, or undefined if there's no note there. */
 export function wikilinkTo(plugin: DownlinkPlugin, targetPath: string, sourcePath: string): string | undefined {
 	const target = plugin.app.vault.getAbstractFileByPath(targetPath);
 	if (!(target instanceof TFile)) return undefined;
-	return `[[${plugin.app.metadataCache.fileToLinktext(target, sourcePath, true)}]]`;
+	return aliasedWikilink(plugin, target, sourcePath, target.basename);
 }
 
 /**
@@ -25,8 +25,9 @@ export function wikilinkTo(plugin: DownlinkPlugin, targetPath: string, sourcePat
  * And it always has the path. `fileToLinktext` leaves it out while no other file in the vault has the
  * name, which for a vault's first show or channel is true only until the next `index.md` arrives:
  * another feed's, the channel's own Shorts folder's, one the user made. From then on `[[index|Show]]`
- * opens whichever of them Obsidian prefers, until a refresh writes it again, and none ever does for an
- * item too old to be in its feed.
+ * opens whichever of them Obsidian prefers. An episode or a playlist is no different, only rarer: two
+ * shows each have a "Trailer". Obsidian drops the path again when it updates a link to a note that has
+ * moved, which is what src/feeds/link-folders.ts puts right.
  */
 export function aliasedWikilink(plugin: DownlinkPlugin, target: TFile, sourcePath: string, label: string): string {
 	const shortest = plugin.app.metadataCache.fileToLinktext(target, sourcePath, true);
@@ -55,8 +56,8 @@ export function resolveLink(plugin: DownlinkPlugin, wikilink: string, sourcePath
  * resolveLink for a link that is being taken as proof: undefined where it gives only a name, and more
  * than one file has it.
  *
- * Downlink no longer writes such a link to a folder note (see aliasedWikilink), but a vault can still
- * hold `[[index|Show]]`, from a version that did or an edit since. Once a second folder has an
+ * Downlink doesn't write such a link (see aliasedWikilink), but a vault can still hold `[[index|Show]]`:
+ * from a version that did, or since Obsidian updated it for a note that moved. Once a second folder has an
  * `index.md`, that leads to whichever one Obsidian prefers. A link Obsidian would still write the same
  * way leads where it was meant to.
  */
