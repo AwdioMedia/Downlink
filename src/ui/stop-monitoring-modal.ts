@@ -51,7 +51,8 @@ export class StopMonitoringModal extends Modal {
 				confirmButtonRef = button;
 				button
 					.setButtonText('Stop monitoring')
-					.setWarning()
+					.setDestructive()
+					.setCta()
 					.setDisabled(!this.acknowledged)
 					.onClick(() => void this.confirm());
 			});

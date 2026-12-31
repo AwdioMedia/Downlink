@@ -69,7 +69,8 @@ export class EnableDownloadsModal extends Modal {
 				confirmButton = button;
 				button
 					.setButtonText('Turn on')
-					.setWarning()
+					.setDestructive()
+					.setCta()
 					.setDisabled(!this.acknowledged)
 					.onClick(() => {
 						this.settle(true);

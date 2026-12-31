@@ -1,4 +1,12 @@
-import { App, Notice, PluginSettingTab, SecretComponent, Setting } from 'obsidian';
+import {
+	App,
+	Notice,
+	PluginSettingTab,
+	SecretComponent,
+	Setting,
+	SettingDefinition,
+	SettingDefinitionItem,
+} from 'obsidian';
 import DownlinkPlugin from './main';
 import { accountLabel, disconnectYouTubeAccount, youtubeAccountState } from './feeds/youtube-oauth';
 import { connectYouTubeAccount } from './ui/youtube-connect-modal';
@@ -394,13 +402,24 @@ function missingSecretWarning(secretId: string): string {
 	);
 }
 
+const YOUTUBE_ACCOUNT_DESC =
+	'The Google account that manages your channel. Downlink only ever reads captions with it, though ' +
+	"Google's consent screen describes the permission more broadly. While your consent screen is in " +
+	'“Testing”, Google expires the connection every 7 days; publishing it stops that, and needs no ' +
+	'verification for your own use.';
+
+/** On every group of a tab's rows, which is how the stylesheet and a search result know whose they are. */
+function paneClass(tab: SettingsTabId): string {
+	return `downlink-settings-pane-${tab}`;
+}
+
 export class DownlinkSettingTab extends PluginSettingTab {
 	plugin: DownlinkPlugin;
 
 	/**
 	 * The tab on screen. Kept on the instance rather than in data.json: it's what the user is looking
 	 * at now, not a preference — the dashboard filter's rule. So it survives every redraw below and a
-	 * close-and-reopen of the Settings window, and a restart opens on Feeds again.
+	 * close-and-reopen of the Settings window, and a restart opens on General again.
 	 */
 	private activeTab: SettingsTabId = 'general';
 
@@ -409,193 +428,257 @@ export class DownlinkSettingTab extends PluginSettingTab {
 		this.plugin = plugin;
 	}
 
-	/** Which tab the next `display()` draws — how a caller opens Settings on the tab that fixes something. */
+	/** Which tab is showing the next time Settings opens on Downlink — how a caller opens it on the tab that fixes something. */
 	showTab(tab: SettingsTabId): void {
 		this.activeTab = tab;
 	}
 
-	/** Obsidian's call, on opening the tab. Downlink's own redraws go to `render`. */
-	display(): void {
-		this.render();
-	}
-
 	/**
-	 * Draws the tab bar and the active tab's rows, and nothing else.
+	 * Every row of every tab, which Obsidian draws, and searches from the box at the top of Settings.
 	 *
-	 * Only the active tab is drawn, and switching redraws the lot, unlike the feed settings modal,
-	 * which draws every pane up front. Several rows here already redraw the whole tab when they
-	 * change (the keychain links, the account, the modified-date toggle), so a redraw is the one path
-	 * every row is already built for, and each row reads the settings fresh when it's drawn.
+	 * All of them are handed over whichever tab is showing, because a row Obsidian isn't given, or is
+	 * told is invisible, can't be found by that search. So the tabs that aren't showing are hidden by
+	 * the stylesheet instead, going by the attribute `showPane` sets.
+	 *
+	 * **Anything that can change belongs in a row's `render`, not in the definition around it.** Render
+	 * runs each time the row is drawn. This runs when the plugin loads and on `update()`, and until some
+	 * version after 1.13.4 not when Settings is opened, so a value read here can be as old as the session.
 	 */
-	private render(): void {
-		const { containerEl } = this;
+	getSettingDefinitions(): SettingDefinitionItem[] {
+		const pane = (tab: SettingsTabId, items: SettingDefinition[], heading?: string): SettingDefinitionItem => ({
+			type: 'group',
+			heading,
+			cls: `downlink-settings-pane ${paneClass(tab)}`,
+			items,
+		});
 
-		containerEl.empty();
-
-		// Sticky, so a long tab like Updates can be left without scrolling back to the top.
-		const tabsEl = containerEl.createDiv({ cls: 'downlink-settings-tabs' });
-		renderTabs(tabsEl, SETTINGS_TABS, this.activeTab, (tab) => this.switchTab(tab));
-		stickToScrollerTop(tabsEl);
-
-		const paneEl = containerEl.createDiv({ cls: 'downlink-settings-pane', attr: { role: 'tabpanel' } });
-		switch (this.activeTab) {
-			case 'general':
-				this.renderGeneralTab(paneEl);
-				break;
-			case 'updates':
-				this.addUpdateModeSettings(paneEl);
-				break;
-			case 'playback':
-				this.renderPlaybackTab(paneEl);
-				break;
-			case 'downloads':
-				this.addDownloadSettings(paneEl);
-				break;
-			case 'search':
-				this.renderSearchTab(paneEl);
-				break;
-			case 'youtube':
-				this.renderYouTubeTab(paneEl);
-				break;
-			case 'about':
-				this.renderAboutTab(paneEl);
-				break;
-		}
+		return [
+			{ type: 'group', cls: 'downlink-settings-bar', items: [this.tabBarRow()] },
+			pane('general', this.generalRows()),
+			pane('updates', this.updateModeRows()),
+			pane('playback', this.playbackRows()),
+			pane('downloads', this.downloadRows()),
+			pane('search', this.searchRows()),
+			pane('youtube', this.youTubeRows()),
+			pane('youtube', this.captionRows(), 'Captions'),
+			pane('about', this.aboutRows()),
+		];
 	}
 
 	/**
-	 * A click on the tab bar. The redraw takes the clicked button with it, so focus goes back to its
-	 * replacement — otherwise a keyboard user lands on the body and starts again from the top of the
-	 * Settings window. The new tab opens at its top rather than wherever the old one was scrolled to.
+	 * The tab bar. A row like any other to Obsidian, which draws nothing in this pane that isn't one, and
+	 * the first, so it's what puts the active tab on screen as well.
 	 */
+	private tabBarRow(): SettingDefinition {
+		return this.ownContentRow('downlink-settings-tabs', (tabsEl) => {
+			this.drawTabs(tabsEl);
+			// Sticky, so a long tab like Updates can be left without scrolling back to the top. The group is
+			// what sticks, since the row can't leave it.
+			const barEl = tabsEl.closest<HTMLElement>('.downlink-settings-bar');
+			if (barEl) stickToScrollerTop(barEl);
+			this.showPane();
+			return this.followSearchResults();
+		});
+	}
+
+	private drawTabs(tabsEl: HTMLElement): void {
+		tabsEl.empty();
+		renderTabs(tabsEl, SETTINGS_TABS, this.activeTab, (tab) => {
+			this.switchTab(tab);
+
+			// The redraw took the clicked button with it, so focus goes to its replacement — otherwise a
+			// keyboard user lands on the body and starts again from the top of the Settings window.
+			this.containerEl.querySelector<HTMLElement>('.downlink-settings-tabs .downlink-tab.is-active')?.focus();
+
+			// The new tab opens at its top rather than wherever the old one was scrolled to. Whichever of
+			// these scrolls — the tab's own element or the container Obsidian puts it in — goes back to the
+			// top. scrollTop on an element that doesn't scroll is a no-op, so there's no need to know which
+			// one it is. Stops at the modal, which is the Settings window itself.
+			for (let el: HTMLElement | null = this.containerEl; el && !el.hasClass('modal'); el = el.parentElement) {
+				el.scrollTop = 0;
+			}
+		});
+	}
+
+	/** Tells the stylesheet which tab's rows to show. */
+	private showPane(): void {
+		this.containerEl.setAttr('data-downlink-tab', this.activeTab);
+	}
+
+	/** Shows another tab. Every tab's rows are already drawn, so only the bar and what's hidden change. */
 	private switchTab(tab: SettingsTabId): void {
 		this.activeTab = tab;
-		this.render();
+		const tabsEl = this.containerEl.querySelector<HTMLElement>('.downlink-settings-tabs');
+		if (tabsEl) this.drawTabs(tabsEl);
+		this.showPane();
+	}
 
-		// Whichever of these scrolls — the tab's own element or the container Obsidian puts it in —
-		// goes back to the top. scrollTop on an element that doesn't scroll is a no-op, so there's no
-		// need to know which one it is. Stops at the modal, which is the Settings window itself.
-		for (let el: HTMLElement | null = this.containerEl; el && !el.hasClass('modal'); el = el.parentElement) {
-			el.scrollTop = 0;
-		}
-		this.containerEl.querySelector<HTMLElement>('.downlink-settings-tabs .downlink-tab.is-active')?.focus();
+	/**
+	 * Goes to the tab a search result is on. Returns what stops it.
+	 *
+	 * Obsidian opens Downlink's pane, scrolls to the row it found and flashes it, and knows nothing of
+	 * tabs, so a row on a tab that isn't showing would be scrolled to and flashed while hidden. There's
+	 * no event for it. The flash is a class on the row, `is-flashing`, and seeing one arrive on a hidden
+	 * row is the cue (verified against 1.13.4 and 1.16.2). Were the class renamed, a result would open
+	 * Downlink on whichever tab was last showing. An observer runs before the next paint, so the other
+	 * tab is never seen.
+	 */
+	private followSearchResults(): () => void {
+		const observer = new MutationObserver((changes) => {
+			for (const { target } of changes) {
+				const row = target as HTMLElement;
+				if (!row.hasClass('is-flashing')) continue;
+				const found = SETTINGS_TABS.find(({ value }) => row.closest(`.${paneClass(value)}`));
+				if (!found || found.value === this.activeTab) return;
+				this.switchTab(found.value);
+				// Both of which Obsidian has just tried, on a row that had no place on screen.
+				row.focus({ preventScroll: true });
+				row.scrollIntoView({ block: 'center' });
+				return;
+			}
+		});
+		observer.observe(this.containerEl, { subtree: true, attributeFilter: ['class'] });
+		return () => observer.disconnect();
+	}
+
+	/**
+	 * A row that is Downlink's own content rather than a name, a description and a control. Obsidian
+	 * keeps the row's element when it redraws and clears only the control, so what's drawn here is
+	 * removed again by the cleanup. Not searchable: it has no name to be listed under.
+	 */
+	private ownContentRow(cls: string, draw: (el: HTMLElement) => void | (() => void)): SettingDefinition {
+		return {
+			name: '',
+			searchable: false,
+			render: (setting: Setting) => {
+				setting.settingEl.addClass('downlink-settings-own-row');
+				const el = setting.settingEl.createDiv({ cls });
+				const stop = draw(el);
+				return () => {
+					stop?.();
+					el.remove();
+				};
+			},
+		};
 	}
 
 	/** How often feeds are checked, where their notes are filed, and what goes into them. */
-	private renderGeneralTab(containerEl: HTMLElement): void {
-		new Setting(containerEl)
-			.setName('Refresh interval')
-			.setDesc(
-				'How often Downlink automatically checks feeds for new episodes/videos, in addition to ' +
-					'checking on startup. Individual feeds can override this from their own settings.',
-			)
-			.addDropdown((dropdown) => {
-				for (const option of REFRESH_INTERVAL_OPTIONS) {
-					dropdown.addOption(String(option.value), option.label);
-				}
-				dropdown.setValue(String(this.plugin.settings.refreshIntervalMinutes)).onChange(async (value) => {
-					this.plugin.settings.refreshIntervalMinutes = Number(value);
-					await this.plugin.saveSettings();
-				});
-			});
-
-		new Setting(containerEl)
-			.setName('Podcast subfolder structure')
-			.setDesc(
-				'How a podcast’s episode notes are filed inside its folder — a show with hundreds of ' +
-					'episodes is otherwise one very long list. “Season” uses the season numbers the feed ' +
-					'publishes, leaving episodes that have none (trailers and bonuses, usually) in the show’s own ' +
-					'folder. “Year” files by year of publication. This is the default for new ' +
-					'podcasts; individual feeds can override it from their own settings. It applies to episodes added ' +
-					'from now on — to move episodes a show already has, use the “Reorganize” button in that ' +
-					'feed’s own settings.',
-			)
-			.addDropdown((dropdown) => {
-				for (const option of SUBFOLDER_STRUCTURE_OPTIONS) dropdown.addOption(option.value, option.label);
-				dropdown.setValue(this.plugin.settings.subfolderStructure).onChange(async (value) => {
-					this.plugin.settings.subfolderStructure = value as DownlinkSubfolderStructure;
-					await this.plugin.saveSettings();
-				});
-			});
-
-		// The same question for the other medium, and a row of its own rather than a shared one: the two
-		// offer different structures and carry different defaults, and a single control would have to
-		// pretend otherwise. “Season” is absent here rather than greyed out — see
-		// YOUTUBE_SUBFOLDER_STRUCTURE_OPTIONS.
-		new Setting(containerEl)
-			.setName('YouTube subfolder structure')
-			.setDesc(
-				'How a channel’s video notes are filed inside its folder — a channel whose library has been ' +
-					'read runs to hundreds or thousands of notes, which is otherwise one very long list. “Year” ' +
-					'files by year of publication. This is the default for new channels; individual channels can ' +
-					'override it from their own settings. It applies to videos added from now on — to move videos a ' +
-					'channel already has, use the “Reorganize” button in that channel’s own settings. Shorts are ' +
-					'unaffected either way: they stay in the channel’s “Shorts” folder.',
-			)
-			.addDropdown((dropdown) => {
-				for (const option of YOUTUBE_SUBFOLDER_STRUCTURE_OPTIONS) dropdown.addOption(option.value, option.label);
-				dropdown.setValue(this.plugin.settings.youtubeSubfolderStructure).onChange(async (value) => {
-					this.plugin.settings.youtubeSubfolderStructure = value as DownlinkYouTubeSubfolderStructure;
-					await this.plugin.saveSettings();
-				});
-			});
-
-		// Beside the subfolders, because both are about how a feed reads in the file explorer.
-		this.addModifiedDateSetting(containerEl);
-
-		new Setting(containerEl)
-			.setName('Embed source XML in podcast notes')
-			.setDesc(
-				'Keep a copy of the publisher’s own RSS markup in every podcast note, in a collapsible ' +
-					'“XML” section at the bottom — the show’s note holds the feed header, each episode holds ' +
-					'its own entry. This is what lets a vault outlive the feed it came from, but it roughly ' +
-					'doubles the size of an episode note. Turning it off leaves sections already written in ' +
-					'place; it only stops new ones. Individual feeds can override this from their own settings.',
-			)
-			.addToggle((toggle) =>
-				toggle.setValue(this.plugin.settings.embedSourceXml).onChange(async (value) => {
-					this.plugin.settings.embedSourceXml = value;
-					await this.plugin.saveSettings();
-				}),
-			);
-
-		new Setting(containerEl)
-			.setName('Embed transcripts in episode notes')
-			.setDesc(
-				'Keep the publisher’s transcript in every episode note, in a “Transcript” section that the ' +
-					'Preview panel follows along with playback. This is what makes an episode searchable in ' +
-					'your vault. It is also the only thing Downlink fetches a separate file for, so it costs a ' +
-					'request per episode and adds an hour of dialogue to a note. Turning it off leaves ' +
-					'sections already written in place; it only stops new ones, and stops the requests. ' +
-					'Individual feeds can override this from their own settings.',
-			)
-			.addToggle((toggle) =>
-				toggle.setValue(this.plugin.settings.embedTranscripts).onChange(async (value) => {
-					this.plugin.settings.embedTranscripts = value;
-					await this.plugin.saveSettings();
-				}),
-			);
+	private generalRows(): SettingDefinition[] {
+		return [
+			{
+				name: 'Refresh interval',
+				desc:
+					'How often Downlink automatically checks feeds for new episodes/videos, in addition to ' +
+						'checking on startup. Individual feeds can override this from their own settings.',
+				render: (setting: Setting) => {
+					setting.addDropdown((dropdown) => {
+						for (const option of REFRESH_INTERVAL_OPTIONS) {
+							dropdown.addOption(String(option.value), option.label);
+						}
+						dropdown.setValue(String(this.plugin.settings.refreshIntervalMinutes)).onChange(async (value) => {
+							this.plugin.settings.refreshIntervalMinutes = Number(value);
+							await this.plugin.saveSettings();
+						});
+					});
+				},
+			},
+			{
+				name: 'Podcast subfolder structure',
+				desc:
+					'How a podcast’s episode notes are filed inside its folder — a show with hundreds of ' +
+						'episodes is otherwise one very long list. “Season” uses the season numbers the feed ' +
+						'publishes, leaving episodes that have none (trailers and bonuses, usually) in the show’s own ' +
+						'folder. “Year” files by year of publication. This is the default for new ' +
+						'podcasts; individual feeds can override it from their own settings. It applies to episodes added ' +
+						'from now on — to move episodes a show already has, use the “Reorganize” button in that ' +
+						'feed’s own settings.',
+				render: (setting: Setting) => {
+					setting.addDropdown((dropdown) => {
+						for (const option of SUBFOLDER_STRUCTURE_OPTIONS) dropdown.addOption(option.value, option.label);
+						dropdown.setValue(this.plugin.settings.subfolderStructure).onChange(async (value) => {
+							this.plugin.settings.subfolderStructure = value as DownlinkSubfolderStructure;
+							await this.plugin.saveSettings();
+						});
+					});
+				},
+			},
+			// The same question for the other medium, and a row of its own rather than a shared one: the two
+			// offer different structures and carry different defaults, and a single control would have to
+			// pretend otherwise. “Season” is absent here rather than greyed out — see
+			// YOUTUBE_SUBFOLDER_STRUCTURE_OPTIONS.
+			{
+				name: 'YouTube subfolder structure',
+				desc:
+					'How a channel’s video notes are filed inside its folder — a channel whose library has been ' +
+						'read runs to hundreds or thousands of notes, which is otherwise one very long list. “Year” ' +
+						'files by year of publication. This is the default for new channels; individual channels can ' +
+						'override it from their own settings. It applies to videos added from now on — to move videos a ' +
+						'channel already has, use the “Reorganize” button in that channel’s own settings. Shorts are ' +
+						'unaffected either way: they stay in the channel’s “Shorts” folder.',
+				render: (setting: Setting) => {
+					setting.addDropdown((dropdown) => {
+						for (const option of YOUTUBE_SUBFOLDER_STRUCTURE_OPTIONS) dropdown.addOption(option.value, option.label);
+						dropdown.setValue(this.plugin.settings.youtubeSubfolderStructure).onChange(async (value) => {
+							this.plugin.settings.youtubeSubfolderStructure = value as DownlinkYouTubeSubfolderStructure;
+							await this.plugin.saveSettings();
+						});
+					});
+				},
+			},
+			// Beside the subfolders, because both are about how a feed reads in the file explorer.
+			this.modifiedDateRow(),
+			{
+				name: 'Embed source XML in podcast notes',
+				desc:
+					'Keep a copy of the publisher’s own RSS markup in every podcast note, in a collapsible ' +
+						'“XML” section at the bottom — the show’s note holds the feed header, each episode holds ' +
+						'its own entry. This is what lets a vault outlive the feed it came from, but it roughly ' +
+						'doubles the size of an episode note. Turning it off leaves sections already written in ' +
+						'place; it only stops new ones. Individual feeds can override this from their own settings.',
+				render: (setting: Setting) => {
+					setting.addToggle((toggle) =>
+						toggle.setValue(this.plugin.settings.embedSourceXml).onChange(async (value) => {
+							this.plugin.settings.embedSourceXml = value;
+							await this.plugin.saveSettings();
+						}),
+					);
+				},
+			},
+			{
+				name: 'Embed transcripts in episode notes',
+				desc:
+					'Keep the publisher’s transcript in every episode note, in a “Transcript” section that the ' +
+						'Preview panel follows along with playback. This is what makes an episode searchable in ' +
+						'your vault. It is also the only thing Downlink fetches a separate file for, so it costs a ' +
+						'request per episode and adds an hour of dialogue to a note. Turning it off leaves ' +
+						'sections already written in place; it only stops new ones, and stops the requests. ' +
+						'Individual feeds can override this from their own settings.',
+				render: (setting: Setting) => {
+					setting.addToggle((toggle) =>
+						toggle.setValue(this.plugin.settings.embedTranscripts).onChange(async (value) => {
+							this.plugin.settings.embedTranscripts = value;
+							await this.plugin.saveSettings();
+						}),
+					);
+				},
+			},
+		];
 	}
 
 	/** The player's jump distances. */
-	private renderPlaybackTab(containerEl: HTMLElement): void {
-		this.addSkipIntervalSetting(containerEl, {
-			name: 'Skip back',
-			desc: "How far the player's jump-back button rewinds.",
-			value: this.plugin.settings.skipBackSeconds,
-			apply: (seconds) => {
-				this.plugin.settings.skipBackSeconds = seconds;
-			},
-		});
-
-		this.addSkipIntervalSetting(containerEl, {
-			name: 'Skip forward',
-			desc: "How far the player's jump-forward button skips ahead.",
-			value: this.plugin.settings.skipForwardSeconds,
-			apply: (seconds) => {
-				this.plugin.settings.skipForwardSeconds = seconds;
-			},
-		});
+	private playbackRows(): SettingDefinition[] {
+		return [
+			this.skipIntervalRow({
+				name: 'Skip back',
+				desc: "How far the player's jump-back button rewinds.",
+				key: 'skipBackSeconds',
+			}),
+			this.skipIntervalRow({
+				name: 'Skip forward',
+				desc: "How far the player's jump-forward button skips ahead.",
+				key: 'skipForwardSeconds',
+			}),
+		];
 	}
 
 	/**
@@ -603,15 +686,15 @@ export class DownlinkSettingTab extends PluginSettingTab {
 	 * of adding a feed that sends anything to a third party, so the three switches and the document that
 	 * says what each sends sit together.
 	 */
-	private renderSearchTab(containerEl: HTMLElement): void {
-		// Where the privacy policy is, from inside the app: the three searches below each send a term
-		// somewhere, and the policy is the one document that says exactly what leaves this machine and
-		// what Downlink writes about other people into your notes. CalOPPA wants it findable, and so
-		// does anyone who just toggled the Podcast Index on. The About tab links it too.
-		new Setting(containerEl)
-			.setName('Privacy')
-			.setDesc(
-				createFragment((desc) => {
+	private searchRows(): SettingDefinition[] {
+		return [
+			// Where the privacy policy is, from inside the app: the three searches below each send a term
+			// somewhere, and the policy is the one document that says exactly what leaves this machine and
+			// what Downlink writes about other people into your notes. CalOPPA wants it findable, and so
+			// does anyone who just toggled the Podcast Index on. The About tab links it too.
+			{
+				name: 'Privacy',
+				desc: createFragment((desc) => {
 					desc.appendText(
 						'Downlink has no telemetry and runs no account. What it connects to, what each ' +
 							'connection sends, what it stores and what it writes about the people behind a feed ' +
@@ -620,43 +703,43 @@ export class DownlinkSettingTab extends PluginSettingTab {
 					desc.createEl('a', { text: 'privacy policy', href: PRIVACY_POLICY_URL });
 					desc.appendText('.');
 				}),
-			);
-
-		new Setting(containerEl)
-			.setName('Search Apple Podcasts')
-			.setDesc(
-				'Find podcasts by name when adding a feed. Downlink searches Apple’s public podcast ' +
-					'directory — no account or API key needed — and sends nothing but the term you type. ' +
-					'Turn this off to drop the Apple Podcasts tab from the add-feed field. Pasting a feed ' +
-					'URL works either way, on every tab.',
-			)
-			.addToggle((toggle) =>
-				toggle.setValue(this.plugin.settings.searchApplePodcasts).onChange(async (value) => {
-					this.plugin.settings.searchApplePodcasts = value;
-					await this.plugin.saveSettings();
-				}),
-			);
-
-		new Setting(containerEl)
-			.setName('Search YouTube')
-			.setDesc(
-				'Find channels by name when adding a YouTube feed, using the API key linked on the YouTube tab. ' +
-					'Searches never run as you type: each one spends 100 units of the day’s quota, where ' +
-					'every other call Downlink makes spends 1 — so a search happens when you press Enter ' +
-					'and not before. A channel ID, channel URL or @handle is added directly either way, ' +
-					'without searching.',
-			)
-			.addToggle((toggle) =>
-				toggle.setValue(this.plugin.settings.searchYouTube).onChange(async (value) => {
-					this.plugin.settings.searchYouTube = value;
-					await this.plugin.saveSettings();
-				}),
-			);
-
-		new Setting(containerEl)
-			.setName('Search the Podcast Index')
-			.setDesc(
-				createFragment((desc) => {
+			},
+			{
+				name: 'Search Apple Podcasts',
+				desc:
+					'Find podcasts by name when adding a feed. Downlink searches Apple’s public podcast ' +
+						'directory — no account or API key needed — and sends nothing but the term you type. ' +
+						'Turn this off to drop the Apple Podcasts tab from the add-feed field. Pasting a feed ' +
+						'URL works either way, on every tab.',
+				render: (setting: Setting) => {
+					setting.addToggle((toggle) =>
+						toggle.setValue(this.plugin.settings.searchApplePodcasts).onChange(async (value) => {
+							this.plugin.settings.searchApplePodcasts = value;
+							await this.plugin.saveSettings();
+						}),
+					);
+				},
+			},
+			{
+				name: 'Search YouTube',
+				desc:
+					'Find channels by name when adding a YouTube feed, using the API key linked on the YouTube tab. ' +
+						'Searches never run as you type: each one spends 100 units of the day’s quota, where ' +
+						'every other call Downlink makes spends 1 — so a search happens when you press Enter ' +
+						'and not before. A channel ID, channel URL or @handle is added directly either way, ' +
+						'without searching.',
+				render: (setting: Setting) => {
+					setting.addToggle((toggle) =>
+						toggle.setValue(this.plugin.settings.searchYouTube).onChange(async (value) => {
+							this.plugin.settings.searchYouTube = value;
+							await this.plugin.saveSettings();
+						}),
+					);
+				},
+			},
+			{
+				name: 'Search the Podcast Index',
+				desc: createFragment((desc) => {
 					desc.appendText(
 						'Add a Podcast Index tab to the add-feed field, beside Apple Podcasts. It knows which ' +
 							'shows support Podcasting 2.0 features, and it publishes a show description where ' +
@@ -672,62 +755,57 @@ export class DownlinkSettingTab extends PluginSettingTab {
 							'with Downlink so you can check that.',
 					});
 				}),
-			)
-			.addToggle((toggle) =>
-				toggle.setValue(this.plugin.settings.searchPodcastIndex).onChange(async (value) => {
-					this.plugin.settings.searchPodcastIndex = value;
-					await this.plugin.saveSettings();
-				}),
-			);
+				render: (setting: Setting) => {
+					setting.addToggle((toggle) =>
+						toggle.setValue(this.plugin.settings.searchPodcastIndex).onChange(async (value) => {
+							this.plugin.settings.searchPodcastIndex = value;
+							await this.plugin.saveSettings();
+						}),
+					);
+				},
+			},
+		];
 	}
 
-	/**
-	 * Everything YouTube asks for: the API key every channel needs, and the OAuth client and account
-	 * that only caption ingestion does — under a heading of their own, since a user who doesn't manage
-	 * a channel never needs any of it.
-	 */
-	private renderYouTubeTab(containerEl: HTMLElement): void {
-		this.addKeychainLinkSetting(containerEl, {
-			name: 'Data API key',
-			desc:
-				'Required to add or refresh YouTube channels. Downlink uses it to read channel ' +
-				'metadata (avatar, handle, description, subscriber and video counts) that ' +
-				"YouTube's public RSS feed doesn't carry. Create a key in the Google Cloud " +
-				'console with the YouTube Data API v3 enabled, then store it under ' +
-				'Settings → Keychain and link it here.',
-			emptyWarning:
-				'No API keys found in your keychain. Add your key under Settings → Keychain, then return here to link it.',
-			secretId: this.plugin.settings.youtubeApiKeySecretId,
-			apply: (secretId) => {
-				this.plugin.settings.youtubeApiKeySecretId = secretId;
+	/** What every YouTube channel needs: the API key, and the quota it's counted against. */
+	private youTubeRows(): SettingDefinition[] {
+		return [
+			this.keychainLinkRow({
+				name: 'Data API key',
+				desc:
+					'Required to add or refresh YouTube channels. Downlink uses it to read channel ' +
+					'metadata (avatar, handle, description, subscriber and video counts) that ' +
+					"YouTube's public RSS feed doesn't carry. Create a key in the Google Cloud " +
+					'console with the YouTube Data API v3 enabled, then store it under ' +
+					'Settings → Keychain and link it here.',
+				emptyWarning:
+					'No API keys found in your keychain. Add your key under Settings → Keychain, then return here to link it.',
+				key: 'youtubeApiKeySecretId',
+			}),
+			{
+				name: 'Daily quota',
+				desc:
+					'How many units of YouTube Data API quota your key is allowed per day. Google grants ' +
+						'10,000 by default; change this only if you have an approved increase. Downlink shows ' +
+						"the day's spend against this number on the dashboard — it can't read your project's " +
+						'real limit, since the API never reports it.',
+				render: (setting: Setting) => {
+					setting.addText((text) =>
+						text
+							.setPlaceholder(String(DEFAULT_SETTINGS.youtubeDailyQuota))
+							.setValue(String(this.plugin.settings.youtubeDailyQuota))
+							.onChange(async (value) => {
+								// A half-typed or nonsense number falls back to Google's default rather than
+								// leaving the tile dividing by zero or by NaN.
+								const parsed = Number.parseInt(value.replace(/[\s,]/g, ''), 10);
+								this.plugin.settings.youtubeDailyQuota =
+									Number.isFinite(parsed) && parsed > 0 ? parsed : DEFAULT_SETTINGS.youtubeDailyQuota;
+								await this.plugin.saveSettings();
+							}),
+					);
+				},
 			},
-		});
-
-		new Setting(containerEl)
-			.setName('Daily quota')
-			.setDesc(
-				'How many units of YouTube Data API quota your key is allowed per day. Google grants ' +
-					'10,000 by default; change this only if you have an approved increase. Downlink shows ' +
-					"the day's spend against this number on the dashboard — it can't read your project's " +
-					'real limit, since the API never reports it.',
-			)
-			.addText((text) =>
-				text
-					.setPlaceholder(String(DEFAULT_SETTINGS.youtubeDailyQuota))
-					.setValue(String(this.plugin.settings.youtubeDailyQuota))
-					.onChange(async (value) => {
-						// A half-typed or nonsense number falls back to Google's default rather than
-						// leaving the tile dividing by zero or by NaN.
-						const parsed = Number.parseInt(value.replace(/[\s,]/g, ''), 10);
-						this.plugin.settings.youtubeDailyQuota =
-							Number.isFinite(parsed) && parsed > 0 ? parsed : DEFAULT_SETTINGS.youtubeDailyQuota;
-						await this.plugin.saveSettings();
-					}),
-			);
-
-		new Setting(containerEl).setName('Captions').setHeading();
-
-		this.addYouTubeAccountSettings(containerEl);
+		];
 	}
 
 	/**
@@ -736,47 +814,52 @@ export class DownlinkSettingTab extends PluginSettingTab {
 	 * The name, the version, the author and the author's site are all read off the manifest, so the
 	 * manifest stays the one place they're written. Every link shows its destination as its text.
 	 */
-	private renderAboutTab(containerEl: HTMLElement): void {
+	private aboutRows(): SettingDefinition[] {
 		const { manifest } = this.plugin;
 
-		const header = containerEl.createDiv({ cls: 'downlink-about' });
-		const title = header.createDiv({ cls: 'downlink-about-title' });
-		title.createSpan({ cls: 'downlink-about-name', text: manifest.name });
-		title.createSpan({ cls: 'downlink-about-version', text: `Version ${manifest.version}` });
-		header.createEl('p', {
-			text:
-				'Downlink is a content metadata knowledge management system (KMS). We transform your already ' +
-				'published podcast and YouTube content into easily searchable databases. Simply add your feeds ' +
-				'and we do the rest.',
-		});
-		const byline = header.createEl('p', { cls: 'downlink-about-byline' });
-		byline.appendText('Made by ');
-		if (manifest.authorUrl) byline.createEl('a', { text: manifest.author, href: manifest.authorUrl });
-		else byline.appendText(manifest.author);
-		byline.appendText('.');
-
-		for (const link of ABOUT_LINKS) {
-			const setting = new Setting(containerEl).setName(link.name).setDesc(
-				createFragment((desc) => {
+		return [
+			this.ownContentRow('downlink-about', (aboutEl) => {
+				const title = aboutEl.createDiv({ cls: 'downlink-about-title' });
+				title.createSpan({ cls: 'downlink-about-name', text: manifest.name });
+				title.createSpan({ cls: 'downlink-about-version', text: `Version ${manifest.version}` });
+				aboutEl.createEl('p', {
+					text:
+						'Downlink is a content metadata knowledge management system (KMS). We transform your already ' +
+						'published podcast and YouTube content into easily searchable databases. Simply add your feeds ' +
+						'and we do the rest.',
+				});
+				const byline = aboutEl.createEl('p', { cls: 'downlink-about-byline' });
+				byline.appendText('Made by ');
+				if (manifest.authorUrl) byline.createEl('a', { text: manifest.author, href: manifest.authorUrl });
+				else byline.appendText(manifest.author);
+				byline.appendText('.');
+			}),
+			...ABOUT_LINKS.map((link): SettingDefinition => ({
+				name: link.name,
+				desc: createFragment((desc) => {
 					desc.appendText(link.desc);
 					desc.createEl('br');
 					if (link.href) desc.createEl('a', { text: link.text, href: link.href });
 					else desc.appendText(link.text);
 				}),
-			);
-			const { copy } = link;
-			if (copy) {
-				setting.addExtraButton((button) =>
-					button
-						.setIcon('copy')
-						.setTooltip(`Copy ${copy}`)
-						.onClick(async () => {
-							await navigator.clipboard.writeText(copy);
-							new Notice(`Downlink: ${copy} copied to clipboard.`);
-						}),
-				);
-			}
-		}
+				// Links, not settings. Searching every plugin's settings for "youtube" shouldn't offer a
+				// channel of tutorials, and Merch belongs in nobody's results.
+				searchable: false,
+				render: (setting: Setting) => {
+					const { copy } = link;
+					if (!copy) return;
+					setting.addExtraButton((button) =>
+						button
+							.setIcon('copy')
+							.setTooltip(`Copy ${copy}`)
+							.onClick(async () => {
+								await navigator.clipboard.writeText(copy);
+								new Notice(`Downlink: ${copy} copied to clipboard.`);
+							}),
+					);
+				},
+			})),
+		];
 	}
 
 	/**
@@ -785,7 +868,7 @@ export class DownlinkSettingTab extends PluginSettingTab {
 	 * client rather than in a note; off saves on the click like every other toggle. The location row and
 	 * the folder name sit under them, the folder name only while the Downlink folder is the location.
 	 */
-	private addDownloadSettings(containerEl: HTMLElement): void {
+	private downloadRows(): SettingDefinition[] {
 		const askThenSet = async (kind: DownloadKind, key: 'downloadEpisodes' | 'downloadArtwork', value: boolean, toggle: { setValue(v: boolean): unknown }) => {
 			if (value && !(await confirmEnableDownloads(this.app, kind))) {
 				// Changed their mind: the switch goes back where it was, and nothing is saved.
@@ -799,70 +882,74 @@ export class DownlinkSettingTab extends PluginSettingTab {
 			await this.plugin.saveSettings();
 		};
 
-		new Setting(containerEl)
-			.setName('Download episode files')
-			.setDesc(
-				'Save each new episode’s audio or video file into your vault as it is ingested, so the ' +
-					'archive outlives the feed and plays offline. Streaming is the default. This reaches new ' +
-					'episodes only — each show’s own settings have a button for its back catalogue, and a show ' +
-					'added while this is on gets its catalogue from that button too — and turning it off removes ' +
-					'nothing. Individual feeds can override this from their own settings.',
-			)
-			.addToggle((toggle) =>
-				toggle
-					.setValue(this.plugin.settings.downloadEpisodes)
-					.onChange((value) => void askThenSet('episodes', 'downloadEpisodes', value, toggle)),
-			);
-
-		new Setting(containerEl)
-			.setName('Download artwork')
-			.setDesc(
-				'Save each show’s cover and each new episode’s own art into your vault. Every show you follow ' +
-					'gets its cover on its next refresh; episode art reaches new episodes only, and art that is ' +
-					'just the show’s cover again is skipped. Nothing is removed on turning it off, and feeds can ' +
-					'override it from their own settings.',
-			)
-			.addToggle((toggle) =>
-				toggle
-					.setValue(this.plugin.settings.downloadArtwork)
-					.onChange((value) => void askThenSet('artwork', 'downloadArtwork', value, toggle)),
-			);
-
-		let folderSetting: Setting | undefined;
-		const syncFolderRow = () => {
-			folderSetting?.settingEl.toggle(this.plugin.settings.mediaLocation === 'downlink-folder');
-		};
-
-		new Setting(containerEl)
-			.setName('Save downloads to')
-			.setDesc(
-				'A folder of Downlink’s own at the root of your vault, with one folder per show inside it — ' +
-					'or wherever Obsidian’s “Default location for new attachments” setting (under Files and ' +
-					'links) puts attachments. Applies to files downloaded from now on; nothing already saved moves.',
-			)
-			.addDropdown((dropdown) => {
-				dropdown.addOption('downlink-folder', 'Downlink’s media folder');
-				dropdown.addOption('obsidian-attachments', 'Obsidian’s attachment location');
-				dropdown.setValue(this.plugin.settings.mediaLocation).onChange(async (value) => {
-					this.plugin.settings.mediaLocation = value as DownlinkMediaLocation;
-					await this.plugin.saveSettings();
-					syncFolderRow();
-				});
-			});
-
-		folderSetting = new Setting(containerEl)
-			.setName('Media folder')
-			.setDesc(`The folder downloads go into, at the root of your vault. Created on the first download. Default: ${DEFAULT_MEDIA_FOLDER}.`)
-			.addText((text) =>
-				text
-					.setPlaceholder(DEFAULT_MEDIA_FOLDER)
-					.setValue(this.plugin.settings.mediaFolder)
-					.onChange(async (value) => {
-						this.plugin.settings.mediaFolder = value.trim() || DEFAULT_MEDIA_FOLDER;
-						await this.plugin.saveSettings();
-					}),
-			);
-		syncFolderRow();
+		return [
+			{
+				name: 'Download episode files',
+				desc:
+					'Save each new episode’s audio or video file into your vault as it is ingested, so the ' +
+						'archive outlives the feed and plays offline. Streaming is the default. This reaches new ' +
+						'episodes only — each show’s own settings have a button for its back catalogue, and a show ' +
+						'added while this is on gets its catalogue from that button too — and turning it off removes ' +
+						'nothing. Individual feeds can override this from their own settings.',
+				render: (setting: Setting) => {
+					setting.addToggle((toggle) =>
+						toggle
+							.setValue(this.plugin.settings.downloadEpisodes)
+							.onChange((value) => void askThenSet('episodes', 'downloadEpisodes', value, toggle)),
+					);
+				},
+			},
+			{
+				name: 'Download artwork',
+				desc:
+					'Save each show’s cover and each new episode’s own art into your vault. Every show you follow ' +
+						'gets its cover on its next refresh; episode art reaches new episodes only, and art that is ' +
+						'just the show’s cover again is skipped. Nothing is removed on turning it off, and feeds can ' +
+						'override it from their own settings.',
+				render: (setting: Setting) => {
+					setting.addToggle((toggle) =>
+						toggle
+							.setValue(this.plugin.settings.downloadArtwork)
+							.onChange((value) => void askThenSet('artwork', 'downloadArtwork', value, toggle)),
+					);
+				},
+			},
+			{
+				name: 'Save downloads to',
+				desc:
+					'A folder of Downlink’s own at the root of your vault, with one folder per show inside it — ' +
+						'or wherever Obsidian’s “Default location for new attachments” setting (under Files and ' +
+						'links) puts attachments. Applies to files downloaded from now on; nothing already saved moves.',
+				render: (setting: Setting) => {
+					setting.addDropdown((dropdown) => {
+						dropdown.addOption('downlink-folder', 'Downlink’s media folder');
+						dropdown.addOption('obsidian-attachments', 'Obsidian’s attachment location');
+						dropdown.setValue(this.plugin.settings.mediaLocation).onChange(async (value) => {
+							this.plugin.settings.mediaLocation = value as DownlinkMediaLocation;
+							await this.plugin.saveSettings();
+							// The row below shows for one of the two.
+							this.refreshDomState();
+						});
+					});
+				},
+			},
+			{
+				name: 'Media folder',
+				desc: `The folder downloads go into, at the root of your vault. Created on the first download. Default: ${DEFAULT_MEDIA_FOLDER}.`,
+				visible: () => this.plugin.settings.mediaLocation === 'downlink-folder',
+				render: (setting: Setting) => {
+					setting.addText((text) =>
+						text
+							.setPlaceholder(DEFAULT_MEDIA_FOLDER)
+							.setValue(this.plugin.settings.mediaFolder)
+							.onChange(async (value) => {
+								this.plugin.settings.mediaFolder = value.trim() || DEFAULT_MEDIA_FOLDER;
+								await this.plugin.saveSettings();
+							}),
+					);
+				},
+			},
+		];
 	}
 
 	/**
@@ -876,32 +963,34 @@ export class DownlinkSettingTab extends PluginSettingTab {
 	 * Downlink that replaces body text without asking, so it's said once, plainly, above all of them —
 	 * as a paragraph rather than a heading row, since the tab already says "Updates".
 	 */
-	private addUpdateModeSettings(containerEl: HTMLElement): void {
-		containerEl.createEl('p', {
-			cls: 'downlink-settings-intro setting-item-description',
-			text:
-				'Publishers edit what they’ve already published — a corrected chapter, a rewritten ' +
+	private updateModeRows(): SettingDefinition[] {
+		return [
+			this.ownContentRow('downlink-settings-intro setting-item-description', (introEl) => {
+				introEl.setText(
+					'Publishers edit what they’ve already published — a corrected chapter, a rewritten ' +
 					'description, a feed that changes on every build. Downlink notices, and these decide what ' +
 					'it does about it. “Review” shows you the change and writes nothing until you accept it, ' +
 					'feed by feed, from the dashboard. “Accept” lets the next refresh replace that section on ' +
 					'its own, without asking and with no way to undo it — including anything you had written ' +
 					'there yourself, and including anything currently waiting for review. Individual feeds can ' +
 					'override any of these from their own settings.',
-		});
-
-		for (const { key, name, desc } of UPDATE_KINDS) {
-			new Setting(containerEl)
-				.setName(name)
-				.setDesc(desc)
-				.addDropdown((dropdown) => {
-					// Unmarked, unlike the feed modal's: this *is* the default, so there's nothing to point at.
-					for (const option of UPDATE_MODE_OPTIONS) dropdown.addOption(option.value, option.label);
-					dropdown.setValue(this.plugin.settings[key]).onChange(async (value) => {
-						this.plugin.settings[key] = value as DownlinkUpdateMode;
-						await this.plugin.saveSettings();
+				);
+			}),
+			...UPDATE_KINDS.map(({ key, name, desc }): SettingDefinition => ({
+				name,
+				desc,
+				render: (setting: Setting) => {
+					setting.addDropdown((dropdown) => {
+						// Unmarked, unlike the feed modal's: this *is* the default, so there's nothing to point at.
+						for (const option of UPDATE_MODE_OPTIONS) dropdown.addOption(option.value, option.label);
+						dropdown.setValue(this.plugin.settings[key]).onChange(async (value) => {
+							this.plugin.settings[key] = value as DownlinkUpdateMode;
+							await this.plugin.saveSettings();
+						});
 					});
-				});
-		}
+				},
+			})),
+		];
 	}
 
 	/**
@@ -913,34 +1002,35 @@ export class DownlinkSettingTab extends PluginSettingTab {
 	 * unreachable at the same time. Where the platform alone doesn't explain its presence, the extra
 	 * line says where it came from.
 	 */
-	private addModifiedDateSetting(containerEl: HTMLElement): void {
-		const enabled = this.plugin.settings.setModifiedDateFromPublished;
-		if (!NEEDS_MODIFIED_DATE_FALLBACK && !enabled) return;
-
-		const setting = new Setting(containerEl)
-			.setName('Set modified dates from publication dates')
-			.setDesc(
-				"Downlink stamps every note with its episode or video's publication date, so sorting the " +
-					'file explorer by date puts a feed in release order. Linux cannot set a creation date at ' +
-					'all, so this uses the modified date instead — sort by "Modified time (new to old)" to ' +
-					'use it. Your notes will stop recording when you last edited them.',
-			)
-			.addToggle((toggle) =>
-				toggle.setValue(enabled).onChange(async (value) => {
-					this.plugin.settings.setModifiedDateFromPublished = value;
-					await this.plugin.saveSettings();
-					// Redrawn so switching it off on a machine that doesn't need it takes the control away
-					// with it, rather than leaving a toggle that no longer applies here sitting on the General tab.
-					this.render();
-				}),
-			);
-
-		if (!NEEDS_MODIFIED_DATE_FALLBACK) {
-			setting.descEl.createDiv({
-				cls: 'downlink-setting-warning',
-				text: 'Turned on from a Linux device sharing this vault. This device can set creation dates, so it has no need of it.',
-			});
-		}
+	private modifiedDateRow(): SettingDefinition {
+		return {
+			name: 'Set modified dates from publication dates',
+			desc: createFragment((desc) => {
+				desc.appendText(
+					"Downlink stamps every note with its episode or video's publication date, so sorting the " +
+						'file explorer by date puts a feed in release order. Linux cannot set a creation date at ' +
+						'all, so this uses the modified date instead — sort by "Modified time (new to old)" to ' +
+						'use it. Your notes will stop recording when you last edited them.',
+				);
+				if (NEEDS_MODIFIED_DATE_FALLBACK) return;
+				desc.createDiv({
+					cls: 'downlink-setting-warning',
+					text: 'Turned on from a Linux device sharing this vault. This device can set creation dates, so it has no need of it.',
+				});
+			}),
+			visible: () => NEEDS_MODIFIED_DATE_FALLBACK || this.plugin.settings.setModifiedDateFromPublished,
+			render: (setting: Setting) => {
+				setting.addToggle((toggle) =>
+					toggle.setValue(this.plugin.settings.setModifiedDateFromPublished).onChange(async (value) => {
+						this.plugin.settings.setModifiedDateFromPublished = value;
+						await this.plugin.saveSettings();
+						// So switching it off on a machine that doesn't need it takes the control away with it,
+						// rather than leaving a toggle that no longer applies here sitting on the General tab.
+						this.refreshDomState();
+					}),
+				);
+			},
+		};
 	}
 
 	/**
@@ -951,21 +1041,25 @@ export class DownlinkSettingTab extends PluginSettingTab {
 	 * the interval is drawn *inside* the button's arrow, and a player still reading "30" while it
 	 * jumps 10 reads as the setting not having taken.
 	 */
-	private addSkipIntervalSetting(
-		containerEl: HTMLElement,
-		options: { name: string; desc: string; value: number; apply: (seconds: number) => void },
-	): void {
-		new Setting(containerEl)
-			.setName(options.name)
-			.setDesc(options.desc)
-			.addDropdown((dropdown) => {
-				for (const seconds of SKIP_INTERVAL_OPTIONS) dropdown.addOption(String(seconds), `${seconds} seconds`);
-				dropdown.setValue(String(options.value)).onChange(async (value) => {
-					options.apply(Number(value));
-					await this.plugin.saveSettings();
-					this.plugin.refreshPreviewSkipIntervals();
+	private skipIntervalRow(options: {
+		name: string;
+		desc: string;
+		key: 'skipBackSeconds' | 'skipForwardSeconds';
+	}): SettingDefinition {
+		return {
+			name: options.name,
+			desc: options.desc,
+			render: (setting: Setting) => {
+				setting.addDropdown((dropdown) => {
+					for (const seconds of SKIP_INTERVAL_OPTIONS) dropdown.addOption(String(seconds), `${seconds} seconds`);
+					dropdown.setValue(String(this.plugin.settings[options.key])).onChange(async (value) => {
+						this.plugin.settings[options.key] = Number(value);
+						await this.plugin.saveSettings();
+						this.plugin.refreshPreviewSkipIntervals();
+					});
 				});
-			});
+			},
+		};
 	}
 
 	/**
@@ -977,33 +1071,48 @@ export class DownlinkSettingTab extends PluginSettingTab {
 	 * keychain gets an "Open keychain" button instead — linking is a choice among secrets the user
 	 * already holds, never a create form they didn't ask for.
 	 */
-	private addKeychainLinkSetting(
-		containerEl: HTMLElement,
-		options: { name: string; desc: string; secretId: string; emptyWarning: string; apply: (secretId: string) => void },
+	private keychainLinkRow(options: {
+		name: string;
+		desc: string;
+		emptyWarning: string;
+		key: 'youtubeApiKeySecretId' | 'youtubeOAuthClientSecretId';
+	}): SettingDefinition {
+		return {
+			name: options.name,
+			// What a search reads. What's shown is drawn below, with how the link stands added to it.
+			desc: options.desc,
+			render: (setting: Setting) => this.drawKeychainLink(setting, options),
+		};
+	}
+
+	private drawKeychainLink(
+		setting: Setting,
+		options: { desc: string; emptyWarning: string; key: 'youtubeApiKeySecretId' | 'youtubeOAuthClientSecretId' },
 	): void {
+		const secretId = this.plugin.settings[options.key];
 		const secrets = this.app.secretStorage?.listSecrets() ?? [];
 		const hasSecrets = secrets.length > 0;
 		// Linked, but to a name this device's keychain doesn't hold. Checked ahead of the empty case,
 		// which it usually is: the row that says what's wrong is the one every other message about a
 		// missing key points at, so it's where the explanation lives.
-		const linkMissing = options.secretId !== '' && !secrets.includes(options.secretId);
+		const linkMissing = secretId !== '' && !secrets.includes(secretId);
 
-		const setting = new Setting(containerEl).setName(options.name).setDesc(
+		setting.setDesc(
 			createFragment((desc) => {
 				desc.appendText(options.desc);
 				if (linkMissing) {
 					desc.createEl('br');
-					desc.createSpan({ cls: 'downlink-setting-warning', text: missingSecretWarning(options.secretId) });
+					desc.createSpan({ cls: 'downlink-setting-warning', text: missingSecretWarning(secretId) });
 				} else if (!hasSecrets) {
 					desc.createEl('br');
 					desc.createSpan({ cls: 'downlink-setting-warning', text: options.emptyWarning });
-				} else if (options.secretId) {
+				} else if (secretId) {
 					// Named explicitly because the control only shows the masked value — without this
 					// there's no way to tell which keychain entry a vault is pointed at, which matters
 					// as soon as a user keeps more than one key (personal vs. work project).
 					desc.createEl('br');
 					desc.appendText('Linked to keychain secret ');
-					desc.createEl('code', { text: options.secretId });
+					desc.createEl('code', { text: secretId });
 					desc.appendText('.');
 				}
 			}),
@@ -1019,12 +1128,12 @@ export class DownlinkSettingTab extends PluginSettingTab {
 		// Setting has no addSecret() builder.
 		setting.addComponent((el) => {
 			const secret = new SecretComponent(this.app, el)
-				.setValue(options.secretId)
-				.onChange((secretId: string | null) => {
-					options.apply(secretId ?? '');
+				.setValue(secretId)
+				.onChange((linked: string | null) => {
+					this.plugin.settings[options.key] = linked ?? '';
 					// Re-render so the description above tracks the change; the component itself has
 					// already repainted its own masked value by this point.
-					void this.plugin.saveSettings().then(() => this.render());
+					void this.plugin.saveSettings().then(() => this.update());
 				});
 
 			// Obsidian labels the button "Link..." — the ellipsis is its convention for "opens a dialog",
@@ -1048,56 +1157,76 @@ export class DownlinkSettingTab extends PluginSettingTab {
 	 * `youtubeAccountState` and says what to do in each state in a warning line rather than a tooltip: a
 	 * disabled button fires no hover in Chromium.
 	 */
-	private addYouTubeAccountSettings(containerEl: HTMLElement): void {
-		new Setting(containerEl)
-			.setName('OAuth client ID')
-			.setDesc(
-				'Lets Downlink read the caption tracks of channels you manage, as transcripts. In the same Google ' +
-					'Cloud project as your API key, create an OAuth client of type “Desktop app”, paste its client ID ' +
-					'here, and store its client secret under Settings → Keychain. A step-by-step guide is coming soon.',
-			)
-			.addText((text) =>
-				text
-					.setPlaceholder('….apps.googleusercontent.com')
-					.setValue(this.plugin.settings.youtubeOAuthClientId)
-					.onChange(async (value) => {
-						this.plugin.settings.youtubeOAuthClientId = value.trim();
-						await this.plugin.saveSettings();
-					}),
-			);
-
-		this.addKeychainLinkSetting(containerEl, {
-			name: 'OAuth client secret',
-			desc:
-				'The client secret Google shows beside that client ID. Google requires it even with PKCE; it stays in ' +
-				'your keychain and is read only at the moment of use.',
-			emptyWarning:
-				'No secrets found in your keychain. Add the client secret under Settings → Keychain, then return here to link it.',
-			secretId: this.plugin.settings.youtubeOAuthClientSecretId,
-			apply: (secretId) => {
-				this.plugin.settings.youtubeOAuthClientSecretId = secretId;
+	private captionRows(): SettingDefinition[] {
+		return [
+			{
+				name: 'OAuth client ID',
+				desc:
+					'Lets Downlink read the caption tracks of channels you manage, as transcripts. In the same Google ' +
+						'Cloud project as your API key, create an OAuth client of type “Desktop app”, paste its client ID ' +
+						'here, and store its client secret under Settings → Keychain. A step-by-step guide is coming soon.',
+				render: (setting: Setting) => {
+					setting.addText((text) =>
+						text
+							.setPlaceholder('….apps.googleusercontent.com')
+							.setValue(this.plugin.settings.youtubeOAuthClientId)
+							.onChange(async (value) => {
+								this.plugin.settings.youtubeOAuthClientId = value.trim();
+								await this.plugin.saveSettings();
+							}),
+					);
+				},
 			},
-		});
+			this.keychainLinkRow({
+				name: 'OAuth client secret',
+				desc:
+					'The client secret Google shows beside that client ID. Google requires it even with PKCE; it stays in ' +
+					'your keychain and is read only at the moment of use.',
+				emptyWarning:
+					'No secrets found in your keychain. Add the client secret under Settings → Keychain, then return here to link it.',
+				key: 'youtubeOAuthClientSecretId',
+			}),
+			{
+				name: 'YouTube account',
+				// What a search reads. What's shown is drawn below, with how the connection stands added to it.
+				desc: YOUTUBE_ACCOUNT_DESC,
+				render: (setting: Setting) => this.drawYouTubeAccount(setting),
+			},
+			{
+				name: 'Auto-generated captions',
+				desc:
+					'When a video has no caption track uploaded by its creator, ingest YouTube’s auto-generated one ' +
+						'instead. Turned off, such videos are skipped — and videos YouTube flags as having no captions ' +
+						'aren’t even listed, which saves 50 units each. Captions are ingested only for channels that ' +
+						'have it switched on in their own settings.',
+				render: (setting: Setting) => {
+					setting.addToggle((toggle) =>
+						toggle.setValue(this.plugin.settings.youtubeAutoCaptions).onChange(async (value) => {
+							this.plugin.settings.youtubeAutoCaptions = value;
+							await this.plugin.saveSettings();
+						}),
+					);
+				},
+			},
+		];
+	}
 
+	/** The connection's row: how it stands on this device, and the buttons that change it. */
+	private drawYouTubeAccount(setting: Setting): void {
 		const state = youtubeAccountState(this.plugin);
 		const connect = async (): Promise<void> => {
 			await connectYouTubeAccount(this.plugin);
-			this.render();
+			this.update();
 		};
 		const disconnect = async (): Promise<void> => {
 			await disconnectYouTubeAccount(this.plugin);
 			new Notice('Downlink: YouTube account disconnected.');
-			this.render();
+			this.update();
 		};
 
-		const account = new Setting(containerEl).setName('YouTube account').setDesc(
+		setting.setDesc(
 			createFragment((desc) => {
-				desc.appendText(
-					'The Google account that manages your channel. Downlink only ever reads captions with it, though ' +
-						"Google's consent screen describes the permission more broadly. While your consent screen is in " +
-						'“Testing”, Google expires the connection every 7 days; publishing it stops that, and needs no ' +
-						'verification for your own use.',
-				);
+				desc.appendText(YOUTUBE_ACCOUNT_DESC);
 				switch (state.state) {
 					case 'client-missing':
 						desc.createEl('br');
@@ -1142,7 +1271,7 @@ export class DownlinkSettingTab extends PluginSettingTab {
 		);
 
 		if (state.state === 'none' || (state.state === 'client-missing' && !state.account)) {
-			account.addButton((button) =>
+			setting.addButton((button) =>
 				button
 					.setButtonText('Connect')
 					.setCta()
@@ -1153,7 +1282,7 @@ export class DownlinkSettingTab extends PluginSettingTab {
 			if (state.state !== 'connected') {
 				// Dead while the client is missing: the first thing to do is the rows above, and a button
 				// that fails with invalid_client would say otherwise.
-				account.addButton((button) =>
+				setting.addButton((button) =>
 					button
 						.setButtonText('Reconnect')
 						.setCta()
@@ -1161,23 +1290,8 @@ export class DownlinkSettingTab extends PluginSettingTab {
 						.onClick(() => void connect()),
 				);
 			}
-			account.addButton((button) => button.setButtonText('Disconnect').setWarning().onClick(() => void disconnect()));
+			setting.addButton((button) => button.setButtonText('Disconnect').setDestructive().setCta().onClick(() => void disconnect()));
 		}
-
-		new Setting(containerEl)
-			.setName('Auto-generated captions')
-			.setDesc(
-				'When a video has no caption track uploaded by its creator, ingest YouTube’s auto-generated one ' +
-					'instead. Turned off, such videos are skipped — and videos YouTube flags as having no captions ' +
-					'aren’t even listed, which saves 50 units each. Captions are ingested only for channels that ' +
-					'have it switched on in their own settings.',
-			)
-			.addToggle((toggle) =>
-				toggle.setValue(this.plugin.settings.youtubeAutoCaptions).onChange(async (value) => {
-					this.plugin.settings.youtubeAutoCaptions = value;
-					await this.plugin.saveSettings();
-				}),
-			);
 	}
 
 	/**

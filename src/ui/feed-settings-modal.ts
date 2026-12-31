@@ -839,7 +839,8 @@ function confirmBackCatalogue(app: App, title: string, what: string): Promise<bo
 					.addButton((button) =>
 						button
 							.setButtonText('Download')
-							.setWarning()
+							.setDestructive()
+							.setCta()
 							.onClick(() => {
 								settled = true;
 								resolve(true);

@@ -21,7 +21,7 @@ type AppWithSettings = App & {
  * Opens the Settings window and switches it to Downlink's tab — on `tab` where one is given, and
  * otherwise wherever the user last left it.
  *
- * The tab is chosen before `openTabById`, which is what calls `display()`, so it opens drawn on the
+ * The tab is chosen before `openTabById`, which is what draws the rows, so it opens drawn on the
  * right tab rather than redrawing onto it.
  */
 export function openPluginSettings(plugin: DownlinkPlugin, tab?: SettingsTabId): void {

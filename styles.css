@@ -2843,16 +2843,60 @@ button.downlink-tab {
 	margin-bottom: var(--size-4-2);
 }
 
+/* In the Settings window the bar is a row in a group of its own, because rows are all Obsidian draws
+ * there. Sticky holds an element only within its parent, so it's the group that sticks, and the card
+ * Obsidian draws around a group's rows goes. */
+.downlink-settings-bar {
+	position: sticky;
+	top: calc(-1 * var(--downlink-scroller-padding-top, 0px));
+	z-index: 1;
+}
+
+.downlink-settings-bar.setting-group .setting-items {
+	background: none;
+	border: none;
+}
+
+.downlink-settings-bar.setting-group .setting-item.downlink-settings-own-row {
+	padding: 0;
+}
+
+.downlink-settings-bar .downlink-settings-tabs {
+	position: static;
+}
+
+/* A row with content of its own has no use for its empty name, description and control. */
+.setting-item.downlink-settings-own-row {
+	display: block;
+}
+
+.downlink-settings-own-row > .setting-item-info,
+.downlink-settings-own-row > .setting-item-control {
+	display: none;
+}
+
+/* Every tab's rows are drawn at once, so that Obsidian's settings search can find them all, and the
+ * tabs that aren't showing are hidden here. See getSettingDefinitions in src/settings.ts. */
+[data-downlink-tab]:not([data-downlink-tab='general']) > .downlink-settings-pane-general,
+[data-downlink-tab]:not([data-downlink-tab='updates']) > .downlink-settings-pane-updates,
+[data-downlink-tab]:not([data-downlink-tab='playback']) > .downlink-settings-pane-playback,
+[data-downlink-tab]:not([data-downlink-tab='downloads']) > .downlink-settings-pane-downloads,
+[data-downlink-tab]:not([data-downlink-tab='search']) > .downlink-settings-pane-search,
+[data-downlink-tab]:not([data-downlink-tab='youtube']) > .downlink-settings-pane-youtube,
+[data-downlink-tab]:not([data-downlink-tab='about']) > .downlink-settings-pane-about {
+	display: none;
+}
+
 /* A feed's settings modal. Not `.modal` alone: the Settings window is a `.modal` too, and its tab
  * content sits on --background-primary rather than on the modal's own background. */
 .modal-content > .downlink-settings-tabs {
 	background-color: var(--modal-background);
 }
 
-/* The Updates tab's warning, standing in for the heading row that carried it before there were tabs:
- * the tab already names the section, so only the paragraph is left. */
+/* The Updates tab's warning and the top of the About tab, each a row of its own. The row has padding
+ * already, so nothing in them adds to it at either end. */
 .downlink-settings-intro {
-	margin: 0 0 var(--size-4-3);
+	padding-top: 0;
 }
 
 /* A feed's settings panes, stacked in one grid cell so the cell — and the dialog — is as tall as the
@@ -2875,8 +2919,8 @@ button.downlink-tab {
 }
 
 /* The top of the About tab: the plugin's name with its version beside it, what it is, and who makes it. */
-.downlink-about {
-	padding-bottom: var(--size-4-3);
+.downlink-about > :last-child {
+	margin-bottom: 0;
 }
 
 .downlink-about-title {
