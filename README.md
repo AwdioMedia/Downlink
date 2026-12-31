@@ -14,12 +14,12 @@ Downlink takes your already published content and with it creates a comprehensiv
 ## 1.2 Prebuilt Bases
 - Pre-configured tables for easy visual search
 - YAML frontmatter optimized for podcasts & YouTube channels
-![yaml](./media/yaml.mov)
+![yaml](./media/yaml.gif)
 
 ## 1.3 Podcasting 2.0
 - Stream HLS video with Downlink's built-in Preview player
 - Full support for Chapters, Transcripts, Funding, and more
-![podcasting2](./media/podcasting2.mov)
+![podcasting2](./media/podcasting2.gif)
 
 ## 1.4 More Features
 - "Folder notes" for podcasts and YouTube (channels, playlists, and shorts)
