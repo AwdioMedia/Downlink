@@ -22,7 +22,7 @@
 // deliberately excludes it), so the shorts sweep stays the only thing that touches it, and only ever
 // inward.
 
-import { Notice, TFile, TFolder } from 'obsidian';
+import { Notice, TFolder } from 'obsidian';
 import DownlinkPlugin from '../main';
 import { DownlinkFeed } from '../types';
 import {
