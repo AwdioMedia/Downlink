@@ -127,6 +127,9 @@ Downlink requires only the Obsidian Bases core plugin to function. Nothing else.
 >
 > **Teams:** pick one person to manage the vault. Only they need the YouTube key.
 
+**Found a bug or have a question?**
+> Post in [Discussions](https://github.com/AwdioMedia/Downlink/discussions) or email us at [inbox@downlink.io](mailto:inbox@downlink.io). We keep GitHub Issues turned off.
+
 # 6 Help
 ## 6.1 Documentation
 https://docs.downlink.io is coming soon.
