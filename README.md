@@ -1,5 +1,7 @@
 ![logo](./media/logo.png)
-# Knowledge Management System for Podcasts and YouTube
+# Downlink
+**Knowledge Management System for Podcasts and YouTube**
+
 Downlink is a community plugin for the note taking app [Obsidian](https://obsidian.md). Downlink is a content metadata knowledge management system (KMS). We transform your already published content into easily searchable databases. Simply add your feeds and we do the rest.
 
 # 1 A complete vault out-of-the-box
@@ -47,15 +49,9 @@ Exhaustive search without the algorithm. Instantly reference all your channels, 
 - `Shorts` get their own folder
 
 # 3 Support Downlink
-Downlink is free and open source under [GPL-3.0](./LICENSE) for personal, commercial, and non-profit use. We encourage you to purchase an <ins>optional</ins> license to support ongoing development. Licenses are non-refundable. MORE ON LICENSES COMING SOON.
+Downlink is free and open source under [GPL-3.0](./LICENSE) for personal, commercial, and non-profit use. We plan to offer <ins>optional</ins> licenses to support ongoing development.
 
-## 3.1 Standard License
-COMING SOON
-
-## 3.2 Individual Supporter License
-COMING SOON
-
-## 3.3 Merch
+## 3.1 Merch
 We also have [merch](https://merch.downlink.io)
 - [Shirts](https://merch.downlink.io/products/downlink-shirt)
 - [Stickers](https://merch.downlink.io/products/downlink-sticker)
