@@ -1087,6 +1087,34 @@ What was deliberately left for later, each waiting on someone to want it:
   with the lane (`isBusy`) still keeping two from running at once. Waiting on a vault where the wait
   is felt: with only new episodes reaching the pass, it is usually empty or a file or two.
 
+### Saving downloads without direct filesystem access
+
+Intended for the release after 1.0.2. Obsidian's review of 1.0.2 has one warning left: "Direct
+Filesystem Access: uses the Node.js `fs` module … Can read and write any file on the system." It's
+accurate, and the README explains it, but it's an off-putting line for someone deciding whether to
+install. Local downloads are the only thing in Downlink that uses `fs`.
+
+`fs` is there because an episode can be over a gigabyte and has to reach the disk in pieces.
+Obsidian's own `DataAdapter.appendBinary` (since 1.12.3, so in every version Downlink supports) does
+that now. Everything downloads touch is inside the vault, the partials included, so the adapter can
+reach all of it: `appendBinary` for the body, and `exists`, `stat`, `mkdir`, `rename`, `remove` and
+`list` for the rest. The request itself stays on Node's `http` and `https`, which the review doesn't
+warn about.
+
+What to settle on the way:
+
+- **The free-space check goes.** Nothing in Obsidian's API answers what `statfs` does, so a full disk
+  is found partway through a download, not before it. The partial still has to be removed when it is.
+- **Appends share a queue with the vault's other writes.** Both 1.13.4 and 1.16.2 run each append
+  through the adapter's queue, so the response has to be gathered into pieces of a few megabytes
+  rather than appended as it arrives, and paused while each is written, or a fast server fills memory.
+- **Moving a finished file across disks.** `moveIntoVault` copies when a symlinked config folder puts
+  the partial on another disk. Check what `adapter.rename` does there before dropping that.
+
+Test it with a file over a gigabyte, a dropped connection, a cancel and a full disk, on 1.13.4 as well
+as the current version. The review's two recommendations would stay (listing the vault's files, and the
+clipboard for the copy buttons), and whether they hold the score below full is unknown.
+
 ---
 
 ## Docs
