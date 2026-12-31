@@ -1,7 +1,7 @@
 {
 	"name": "downlink",
 	"version": "1.0.1",
-	"description": "RSS-based metadata knowledge management system for Obsidian",
+	"description": "Automatically archive your podcast and YouTube metadata.",
 	"main": "main.js",
 	"type": "module",
 	"scripts": {
