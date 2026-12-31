@@ -359,12 +359,30 @@ The README's answer is to run Downlink on one computer per vault. This is what h
 
 Candidate fixes, not built:
 1. **Merge rather than overwrite.** Obsidian has a hook for a `data.json` that sync has changed under a running plugin, `Plugin.onExternalSettingsChange`, which Downlink doesn't implement. Manifest records are keyed by `downlink-id`, so a union is well defined, and a feed record takes whichever copy was written later. It needs the same merge just before each save, for a sync that lands in between and for services that don't trigger the hook. A mistake here damages the very file it's protecting, so it wants testing against a real sync service first.
-2. **A switch for which computer refreshes,** kept outside `data.json` because that file syncs. Nothing is merged, and the other computers only read.
+2. **A switch for which computer refreshes,** kept outside `data.json` because that file syncs. Nothing is merged, and the other computers only read. This would also give a second person the Preview panel without a second computer writing; see "Preview for the people a vault is shared with" below.
 3. **Hold the first scheduled refresh for a few minutes** after Obsidian opens, so sync can deliver the other computer's notes first.
 
 `scripts/sync-test.py` plays the sync service between test vaults on one computer, and "Repair note tracking" cleans up twins that are both on record.
 
 **Worth doing when:** people report losing feeds or settings this way despite the README.
+
+### Preview for the people a vault is shared with
+
+One computer per vault means everyone else a vault syncs to goes without Downlink, and so without Preview: no HLS video, no seeking by chapter, no transcript that follows along. The notes can't make up for it, because Obsidian has no HLS player of its own. The README says so and points to the links in a note's properties.
+
+The fix would be a **view-only mode**, set per computer: Downlink is installed and Preview works, but nothing is refreshed, downloaded or written. What it has to get right:
+- **The setting can't live in `data.json`,** which syncs. `App.saveLocalStorage` keeps it on the one computer.
+- **It has to be chosen before the first refresh.** Startup repairs, migrates and refreshes as soon as the layout is ready, so a second computer would already have written by the time anyone found a setting.
+- **Every writer has to stop,** not only the scheduler: the startup passes, the rename handlers, the delete guard, Review, and every save of `data.json`.
+- **Preview finds a note through the manifest,** which is read from `data.json` once at startup. A view-only computer would need that file synced and read again when it changes, or Preview would have to work from the note's own `downlink-id` and properties.
+
+**Why not a separate Downlink Preview plugin.** It was considered, and it's more feasible than it sounds: Preview's own files need little from the rest of Downlink beyond the skip-button settings and the manifest and feed lookups, and a plugin with no writing code can't write by mistake. View-only mode won for two reasons:
+- **A separate plugin doesn't help on iCloud, Dropbox or Syncthing.** The list of enabled plugins travels with the vault there, so a teammate's computer would turn on Downlink as well as Preview, and Restricted mode turns off both. The choice has to be per computer either way.
+- **It costs more to keep.** The hard part, Preview working from the note alone, is the same for both. A second plugin adds its own listing, review, releases and support, and shared parsing code that has to stay in step with the notes Downlink writes.
+
+What a separate plugin could do that view-only mode can't is run on phones and tablets: Downlink is `isDesktopOnly`, partly because downloads and the YouTube sign-in use Node. Reconsider it if mobile playback becomes the goal.
+
+**Worth doing when:** teams need to watch or listen from a shared vault.
 
 ### Running Obsidian in the background
 

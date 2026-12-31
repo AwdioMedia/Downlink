@@ -120,11 +120,23 @@ Downlink requires only the Obsidian Bases core plugin to function. Nothing else.
 > We are desktop only for now.
 
 **Can I use Downlink on more than one computer?**
-> Run Downlink on one computer per vault. You can still sync the vault to other computers and people, because everything Downlink writes is an ordinary note that opens without the plugin. If two computers both run Downlink, they can create duplicate notes and undo each other's settings.
+> Run Downlink on one computer per vault. You can still sync the vault to other computers and people, but they get the notes only, not Downlink's features (see the next question). If two computers both run Downlink, they can create duplicate notes and undo each other's settings.
 > - **Obsidian Sync:** leave the two community plugin options off (the default), and don't install Downlink on the other computers.
 > - **iCloud, Dropbox, Syncthing and similar:** the plugin travels with the vault. On the other computers, turn on Restricted mode under **Settings → Community plugins**. This turns off every community plugin there.
 >
-> **Teams:** pick one person to manage the vault. Only they need the YouTube key.
+> **Teams:** pick one person to manage the vault. Only they need the YouTube key. Everyone else can read and search the notes, but can't use the Preview panel.
+
+**What works on a synced device that doesn't run Downlink?**
+> Everything Downlink writes is an ordinary note, so you can read, search, and edit show notes, chapters, transcripts, and properties. The tables in folder notes work too, as long as the Bases core plugin is on.
+>
+> These need Downlink running on that device:
+> - **The Preview panel:** no HLS video, no built-in player, no jumping to a chapter, and no transcript that follows along.
+> - **The Dashboard and Downlink Review:** no adding feeds, refreshing them, or approving updates.
+> - **Folder notes:** clicking a folder doesn't open its note, which shows up in the folder as `index`.
+>
+> To play something there, use the links in the note's properties. `video-url` opens a video on YouTube, and `enclosure-url` opens a podcast episode's standard audio or video file. If an episode has HLS video, its address is under `alternate-enclosure-url`; paste it into an app that plays HLS, such as Safari or VLC.
+>
+> Preview doesn't run on phones, tablets, or Obsidian Publish sites either.
 
 **Found a bug or have a question?**
 > Post in [Discussions](https://github.com/AwdioMedia/Downlink/discussions) or email us at [inbox@downlink.io](mailto:inbox@downlink.io). GitHub Issues are limited to maintainers.
