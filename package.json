@@ -1,6 +1,6 @@
 {
 	"name": "downlink",
-	"version": "1.0.0",
+	"version": "1.0.1",
 	"description": "RSS-based metadata knowledge management system for Obsidian",
 	"main": "main.js",
 	"type": "module",

@@ -1,7 +1,7 @@
 {
 	"id": "downlink",
 	"name": "Downlink",
-	"version": "1.0.0",
+	"version": "1.0.1",
 	"minAppVersion": "1.13.4",
 	"description": "Content metadata knowledge management system.",
 	"author": "Awdio LLC",
@@ -9,6 +9,6 @@
 	"fundingUrl": {
 		"Standard License": "https://downlink.io",
 		"Merch": "https://merch.downlink.io"
-	},	
+	},
 	"isDesktopOnly": true
 }
