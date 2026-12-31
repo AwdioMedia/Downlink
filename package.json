@@ -1,6 +1,6 @@
 {
 	"name": "downlink",
-	"version": "1.0.1",
+	"version": "1.0.2",
 	"description": "Automatically archive your podcast and YouTube metadata.",
 	"main": "main.js",
 	"type": "module",
