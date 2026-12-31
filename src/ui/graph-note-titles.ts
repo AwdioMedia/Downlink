@@ -48,9 +48,9 @@
 // `saveTitle` counterpart, and none of `folder-note-title.ts`'s rename hazard applies. Don't go
 // looking for the guard.
 //
-// This is display only. The graph's own search box is a core file filter matching on filename, path,
-// tags and content rather than on a node's display text, so a channel's real name typed in there
-// still finds nothing — see ROADMAP.md.
+// This is display only, and the graph's own search box needs no help. It matches a note's whole text,
+// properties included (read in `obsidian-1.16.2.asar`), so a channel's real name finds its folder note
+// through the `title` and `aliases` written there. `index` still matches every one, by filename.
 
 import { debounce, TFile, View } from 'obsidian';
 import DownlinkPlugin from '../main';
