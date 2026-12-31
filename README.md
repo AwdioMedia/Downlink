@@ -37,7 +37,7 @@ Build an easily searchable, local KMS of your already published content
 - Link a podcast RSS feed to its YouTube playlist counterpart
 - Link individual podcast episodes to their YouTube video counterparts
 
-# 2.2 YouTube
+## 2.2 YouTube
 Exhaustive search without the algorithm. Instantly reference all your channels, including transcripts.
 - Easily search your channel outside of YouTube and YouTube Studio
 - Ingest a channel's entire library, not just the 15 most recent videos in its RSS feed
@@ -62,11 +62,11 @@ We also have [merch](https://merch.downlink.io)
 
 # 4 Dependencies
 
-Downlink requires only the Obsdian Bases core plugin to function. Nothing else. If Downlink is active AND you turn off Bases, then you will receive a notification to turn Bases back on. Once Bases is back on, you may need to restart Obsidian for Downlink to properly function again.
+Downlink requires only the Obsidian Bases core plugin to function. Nothing else. If Downlink is active AND you turn off Bases, then you will receive a notification to turn Bases back on. Once Bases is back on, you may need to restart Obsidian for Downlink to properly function again.
 
 # 5 FAQ
 **Is this an RSS reader?**
-> No, RSS readers are ephemeral in nature; you read something, then mark it as "read. Downlink on the other hand creates a permanent KMS using XML metadata.
+> No, RSS readers are ephemeral in nature; you read something, then mark it as "read." Downlink on the other hand creates a permanent KMS using XML metadata.
 
 **How does Downlink compare to RSS Dashboard?**
 > [RSS Dashboard](https://community.obsidian.md/plugins/rss-dashboard) is a popular RSS reader for Obsidian. Downlink prioritizes knowledge management, whereas RSS Dashboard prioritizes consumption; you _can_ save items to your vault using RSS Dashboard, but that is not the priority.
@@ -100,10 +100,11 @@ Downlink requires only the Obsdian Bases core plugin to function. Nothing else. 
 
 **Why do I need to provide my own YouTube API key?**
 > A YouTube Data API v3 key is required to add or refresh any YouTube channel. YouTube channels' RSS feeds have little useful data. Downlink uses channels' RSS feeds as a cheap signal for when new videos are published. 
-> Your key is stored in Obsidian's native encrypted keychain (**Settings → Keychain**), not by Downlink. Downlink's settings pane only links to a users keychain, so the key never lands in a plugin config file or syncs with your vault.
+> Your key is stored in Obsidian's native encrypted keychain (**Settings → Keychain**), not by Downlink. Downlink's settings pane only links to a user's keychain, so the key never lands in a plugin config file or syncs with your vault.
 
 **Can Downlink ingest my YouTube channel's captions?**
 > Yes, but only for channels you own/manage. Caption ingest requires valid Google Cloud OAuth credentials.
+
 **Do I need a Podcast Index API key?**
 > No. Further, Podcast Index search is opt-in; you must turn in on in settings. By contrast, Apple Podcasts is on by default. That said, both are optional. You can always add podcasts by pasting an RSS feed URL.
 
