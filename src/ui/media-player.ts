@@ -883,7 +883,7 @@ export class MediaPlayer {
 		} else {
 			mediaEl.preload = 'none';
 			this.deferred = source;
-			if (mediaEl instanceof HTMLVideoElement) {
+			if (mediaEl.instanceOf(HTMLVideoElement)) {
 				// The frame it would show hasn't been fetched, so the artwork stands in — letterboxed the
 				// way the audio stage letterboxes it — and a glyph says it's waiting for a press. Audio
 				// skips both: its stage is already the artwork, and a click there opens the lightbox

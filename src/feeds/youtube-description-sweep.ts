@@ -9,7 +9,6 @@
 // unit per 50, through the same syncDescription the loop runs — so Review records the drift and
 // Accept applies it, with no new kind and no new control.
 
-import { TFile } from 'obsidian';
 import DownlinkPlugin from '../main';
 import { DownlinkFeed, DownlinkManifestEntry } from '../types';
 import { ProgressNotice } from '../ui/progress-notice';

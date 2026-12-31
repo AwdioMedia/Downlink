@@ -30,7 +30,7 @@
 // moved row hands its derived links to first. That pass is the one place the "never on a refresh"
 // rule above reads differently, and it says why.
 
-import { Notice, TFile } from 'obsidian';
+import { Notice } from 'obsidian';
 import DownlinkPlugin from '../main';
 import { DownlinkFeed, DownlinkManifestEntry } from '../types';
 import { getFolderNote } from './folder-note';

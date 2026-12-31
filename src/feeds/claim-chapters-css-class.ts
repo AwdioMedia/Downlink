@@ -14,7 +14,6 @@
 // touches is a write — the churn the refresh rules exist to avoid — so doing it a second time would
 // be a full re-upload of a synced vault for nothing.
 
-import { TFile } from 'obsidian';
 import DownlinkPlugin from '../main';
 import { CHAPTERS_CSS_CLASS, ensureChaptersCssClass, hashChapters } from './chapters';
 import { hasListEntry } from '../utils/frontmatter';

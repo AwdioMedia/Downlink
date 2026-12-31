@@ -1514,7 +1514,6 @@ button.downlink-lightbox-action:disabled:hover {
  * is the one place in fullscreen a container query is the right tool. */
 .downlink-preview-player:fullscreen.is-aside-open .downlink-preview-player-aside {
 	grid-area: aside;
-	display: block;
 	min-height: 0;
 	overflow-y: auto;
 	display: flex;

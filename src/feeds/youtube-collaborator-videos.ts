@@ -43,8 +43,6 @@
 // result is handed on too — so a playlist is read once per refresh instead of twice, and a refresh
 // where nothing moved reads none at all. The marginal steady-state cost of this feature is zero units.
 
-import { TFile } from 'obsidian';
-
 import DownlinkPlugin from '../main';
 import { DownlinkFeed, DownlinkManifestEntry, YouTubeChannelMetadata, YouTubeVideo } from '../types';
 import { youtubeVideoUrl } from './resolve-youtube-feed-url';
