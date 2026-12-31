@@ -92,6 +92,9 @@ Downlink requires only the Obsidian Bases core plugin to function. Nothing else.
 **Are media files going to eat up all my disk space?**
 > Downlink streams by default. You can opt to download podcast audio and artwork (cover, episode, chapter, etc.) in settings. Downlink does not download YouTube videos.
 
+**Why does Obsidian say Downlink has direct filesystem access?**
+> Because of podcast downloads, which are off by default. Episodes can be very large, so Downlink saves them straight to disk instead of loading the whole file into memory first. Downloads are saved inside your vault. Downlink also copies to your clipboard when you click to copy something, but never reads from it.
+
 **Telemetry?**
 > No. None. No telemetry. No tracking. See [PRIVACY.md](./PRIVACY.md) for more.
 
