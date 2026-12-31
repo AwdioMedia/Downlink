@@ -28,6 +28,7 @@ import { readSection, replaceSection, sectionSettled } from './note-sections';
 import { finishCollection, noUpdates, updateTitle, type UpdateCollection } from './pending-updates';
 import { parsePodcastFeed } from './podcast-rss-parser';
 import { youtubeHashtagUrl } from './resolve-youtube-feed-url';
+import { NOT_IN_A_TAG } from '../utils/hashtags';
 import { reviewsUpdates } from './update-mode';
 import { fetchYouTubePlaylistDetails, fetchYouTubeVideoDetails, requireYouTubeApiKey } from './youtube-api';
 
@@ -80,7 +81,7 @@ export function escapeYouTubeHeadings(description: string): string {
  * links `#a` and leaves `/b` as text — which still leaves no tag behind, because the `#` has been
  * consumed into the link and `/b` cannot start one on its own.
  */
-const HASHTAG = /(^|\s)#([^\u2000-\u206F\u2E00-\u2E7F'!"#$%&()*+,.:;<=>?@^`{|}~[\]\\\s/]+)/gu;
+const HASHTAG = new RegExp(String.raw`(^|\s)#([^${NOT_IN_A_TAG}/]+)`, 'gu');
 /** Obsidian's `/^#\d+$/`: a purely numeric token isn't a tag, and in prose it means "number one". */
 const NUMERIC_ONLY = /^\d+$/;
 

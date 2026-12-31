@@ -338,6 +338,8 @@ export interface DownlinkSettings {
 	 * src/feeds/claim-chapters-css-class.ts.
 	 */
 	chaptersCssClassClaimed: boolean;
+	/** Whether the one-time full read of every chapters file has been asked for. See recheckChapterFiles. */
+	chapterHashtagsRechecked: boolean;
 }
 
 export const DEFAULT_SETTINGS: DownlinkSettings = {
@@ -369,6 +371,7 @@ export const DEFAULT_SETTINGS: DownlinkSettings = {
 	baseUpdateMode: 'review',
 	linkUpdateMode: 'review',
 	chaptersCssClassClaimed: false,
+	chapterHashtagsRechecked: false,
 };
 
 /**

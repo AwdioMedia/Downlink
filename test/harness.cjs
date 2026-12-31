@@ -290,9 +290,9 @@ let origin;
 
 async function serveFeeds() {
 	const server = http.createServer(async (request, response) => {
-		const page = (await pages[request.url]?.()) ?? { status: 404, body: 'no such page' };
-		const { status = 200, type = 'application/rss+xml', body: content } = page;
-		response.writeHead(status, { 'content-type': type, 'cache-control': 'no-store' });
+		const page = (await pages[request.url]?.(request)) ?? { status: 404, body: 'no such page' };
+		const { status = 200, type = 'application/rss+xml', headers, body: content } = page;
+		response.writeHead(status, { 'content-type': type, 'cache-control': 'no-store', ...headers });
 		response.end(content);
 	});
 	await new Promise((resolve, reject) => server.once('error', reject).listen(0, '127.0.0.1', resolve));

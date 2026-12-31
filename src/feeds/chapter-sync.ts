@@ -302,6 +302,26 @@ export async function claimChaptersCssClass(plugin: DownlinkPlugin, file: TFile)
 	await plugin.app.fileManager.processFrontMatter(file, ensureChaptersCssClass);
 }
 
+/**
+ * One-time pass that has the next refresh read every chapters file in full, whether or not it has changed.
+ *
+ * Downlink 1.0.1 and earlier wrote a hashtag in a chapter title as a live tag. The table is written
+ * differently now, but a refresh only finds that out by reading the file, and a server that says "unchanged"
+ * is never asked for it. Forgetting what each one said last time is what gets it read. A note whose table
+ * comes out different is then offered as an update like any other; the rest match and nothing is said.
+ */
+export async function recheckChapterFiles(plugin: DownlinkPlugin): Promise<void> {
+	if (plugin.settings.chapterHashtagsRechecked) return;
+
+	for (const entry of Object.values(plugin.manifestStore.toJSON())) {
+		delete entry.chaptersEtag;
+		delete entry.chaptersModifiedAt;
+	}
+
+	plugin.settings.chapterHashtagsRechecked = true;
+	await plugin.savePluginData();
+}
+
 function validators(entry: DownlinkManifestEntry): { etag?: string; modifiedAt?: string } {
 	return { etag: entry.chaptersEtag, modifiedAt: entry.chaptersModifiedAt };
 }

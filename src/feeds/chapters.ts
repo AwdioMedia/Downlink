@@ -34,6 +34,7 @@ import { PodcastChapter } from '../types';
 import { formatTimecode, parseTimecode } from '../utils/duration';
 import { ensureListEntry } from '../utils/frontmatter';
 import { hashText } from '../utils/hash';
+import { escapeHashtags, unescapeHashtags } from '../utils/hashtags';
 import { hostOf, httpUrl } from '../utils/urls';
 import { queryNodes, queryText } from './xpath-utils';
 
@@ -325,6 +326,9 @@ function parseChaptersXml(text: string): PodcastChapter[] {
  * URLs go in bare. They're long, and a shortened label would read better — but this table is the
  * archival record of a file that lives on someone else's server and can be edited or deleted after
  * publication, so the whole URL is the point. Obsidian links a bare URL in reading view anyway.
+ *
+ * A hashtag in a title is escaped, or Obsidian would add the publisher's hashtag to the user's tags. The
+ * title reads the same in the note, and parseChaptersTable takes the backslash off again.
  */
 export function chaptersSection(chapters: PodcastChapter[]): string {
 	const table = chaptersTable(chapters);
@@ -375,7 +379,7 @@ function tableCells(chapter: PodcastChapter, index: number, columns: Column[]): 
 	// Written but never read back — a chapter's number is its position, so a hand-renumbered table
 	// still reads correctly.
 	place('#', String(index + 1));
-	place('Chapter', chapter.title ?? '');
+	place('Chapter', escapeHashtags(chapter.title ?? ''));
 	place('Start', formatTimecode(chapter.startSeconds));
 	place('Link', chapter.url ?? '');
 	place('Image', chapter.imageUrl ?? '');
@@ -410,7 +414,7 @@ export function parseChaptersTable(markdown: string): PodcastChapter[] {
 
 		chapters.push({
 			startSeconds,
-			title: cleanText(cells[layout.title]),
+			title: cleanText(unescapeHashtags(cells[layout.title] ?? '')),
 			url: cellUrl(cells[layout.url]),
 			imageUrl: cellUrl(cells[layout.image]),
 		});

@@ -697,12 +697,13 @@ tracking to it means an extra `channels.list` call on every apply, and `trackedT
 `description-sync.ts` would need the channel type only once that call exists. Revisit once the show
 note's arrangement has proven itself across a few feeds.
 
-### Hashtags in the three places that still leak them
+### Hashtags in the two places that still leak them
 
 A publisher's `#hashtag` in a YouTube description is now a link to YouTube's own hashtag page rather
 than a tag in the user's vault — see CLAUDE.md's Tags section for why those two things are not the
-same character doing the same job. Three other paths can still put a bare `#token` into a note body,
-and each was left alone deliberately rather than missed:
+same character doing the same job. A chapter title's is escaped, `\#hashtag`, since 1.0.2. Two other
+paths can still put a bare `#token` into a note body, and each was left alone deliberately rather than
+missed:
 
 **A plain-text podcast `<description>`.** `descriptionBody` escapes nothing for podcasts, on the
 reasoning that a `<description>` is HTML by convention and Obsidian renders embedded HTML natively.
@@ -717,11 +718,11 @@ heading and not `#hashtag`, and a mid-speech `#` was never in scope — the one-
 markdown *blocks* impossible, not inline tags. Rare in practice: a speaker says "hashtag blessed",
 they don't pronounce the glyph, so this only bites on a transcript whose author typed one in.
 
-**Chapter titles.** `escapeCell` escapes `|` and nothing else. A chapter titled `#sponsored` would be
-a tag. Rarer still, and the fix is the same open question as the podcast description's.
-
-All three share one unresolved question, which is why they are one item and not three: **what a
-neutralized hashtag should look like when there is no link to turn it into.** Settle that once.
+Both waited on one question: what a neutralized hashtag should look like when there is no link to turn it
+into. **Chapter titles settled it: a backslash**, which Obsidian doesn't show in reading view. `escapeHashtags`
+in `src/utils/hashtags.ts` is what they use. What's left for each of these is its own: a podcast description
+may be HTML, where a backslash inside a tag's own markup would be shown or break it, and a transcript's
+reader has to take the backslash off again, as `parseChaptersTable` does.
 
 ### Source XML for YouTube notes
 

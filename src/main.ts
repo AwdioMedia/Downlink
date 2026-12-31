@@ -30,6 +30,7 @@ import { refreshAllFeeds, refreshDueFeeds, SCHEDULER_TICK_MINUTES } from './feed
 import { migrateChannelNotesIntoFeedFolders } from './feeds/migrate-folder-notes';
 import { backfillFeedAddedDates } from './feeds/backfill-added-dates';
 import { claimChaptersCssClasses } from './feeds/claim-chapters-css-class';
+import { recheckChapterFiles } from './feeds/chapter-sync';
 import { syncNoteDates } from './feeds/note-dates';
 import { recoverFeedNote } from './feeds/recover-notes';
 import { MediaDownloadQueue, sweepPartials } from './feeds/media-downloads';
@@ -187,6 +188,8 @@ export default class DownlinkPlugin extends Plugin {
 				// give the back catalogue's chapters tables the class styles.css reaches them
 				// through. Runs at most once per vault.
 				await claimChaptersCssClasses(this);
+				// Before the refresh that does the reading.
+				await recheckChapterFiles(this);
 				// A download cut short by a quit or a reload leaves a partial under the plugin's own folder;
 				// nothing resumes one, so every one found here is dead. Before the refresh that may start
 				// the next.
