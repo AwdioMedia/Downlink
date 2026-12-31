@@ -95,6 +95,15 @@ Downlink requires only the Obsidian Bases core plugin to function. Nothing else.
 **Telemetry?**
 > No. None. No telemetry. No tracking. See [PRIVACY.md](./PRIVACY.md) for more.
 
+**What does Downlink connect to and why?**
+> Downlink needs an internet connection to read your feeds. It connects to:
+> - **Feeds' servers:** to check for new content and to load the artwork, chapters, transcripts, and media a feed points to. Audio and video load only when you press play, unless you turn on downloads. Podcast media often passes through the publisher's analytics services, as it does in any podcast app.
+> - **Apple Podcasts:** receives your search terms when you search for a podcast to add.
+> - **Podcast Index _(off by default)_:** search terms go through `search.downlink.io`, a small server we run, because the Podcast Index doesn't allow API keys to be included in open source plugins. We don't store or log your searches, and the [server's code](./worker) is public.
+> - **YouTube and Google:** the YouTube Data API provides channel, video, and playlist details, using your own API key. Video notes load YouTube's player. If you choose to import captions, you also sign in with your Google account.
+>
+> See [PRIVACY.md](./PRIVACY.md) for more.
+
 **Does opening a note count as a listen?**
 > No. The Preview panel fetches nothing from a podcast host until you press play, seek or scrub. A YouTube note embeds YouTube's player from its privacy-enhanced `youtube-nocookie.com` host, under which YouTube stores nothing about you until you play. Artwork is still loaded when a note is shown, as on any web page.
 

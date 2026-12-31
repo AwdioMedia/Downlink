@@ -51,7 +51,8 @@ const SETTINGS_TABS: TabSpec<SettingsTabId>[] = [
 interface AboutLink {
 	name: string;
 	desc: string;
-	href: string;
+	/** Absent for something that isn't up yet, whose `text` is then drawn plain rather than as a dead link. */
+	href?: string;
 	/** What the link reads: the destination, so a reader knows where a click lands before making it. */
 	text: string;
 	/** Copied by a button beside the row, for a link that can fail to open — a mailto with no mail client set up. */
@@ -68,8 +69,7 @@ const ABOUT_LINKS: AboutLink[] = [
 	{
 		name: 'Docs',
 		desc: 'Setup guides, and what every setting does.',
-		href: 'https://docs.downlink.io',
-		text: 'docs.downlink.io',
+		text: 'Coming soon',
 	},
 	{
 		name: 'Contact',
@@ -751,7 +751,8 @@ export class DownlinkSettingTab extends PluginSettingTab {
 				createFragment((desc) => {
 					desc.appendText(link.desc);
 					desc.createEl('br');
-					desc.createEl('a', { text: link.text, href: link.href });
+					if (link.href) desc.createEl('a', { text: link.text, href: link.href });
+					else desc.appendText(link.text);
 				}),
 			);
 			const { copy } = link;
@@ -1042,15 +1043,9 @@ export class DownlinkSettingTab extends PluginSettingTab {
 		new Setting(containerEl)
 			.setName('OAuth client ID')
 			.setDesc(
-				createFragment((desc) => {
-					desc.appendText(
-						'Lets Downlink read the caption tracks of channels you manage, as transcripts. In the same Google ' +
-							'Cloud project as your API key, create an OAuth client of type “Desktop app”, paste its client ID ' +
-							'here, and store its client secret under Settings → Keychain. Step by step: ',
-					);
-					desc.createEl('a', { text: 'docs.downlink.io', href: 'https://docs.downlink.io' });
-					desc.appendText('.');
-				}),
+				'Lets Downlink read the caption tracks of channels you manage, as transcripts. In the same Google ' +
+					'Cloud project as your API key, create an OAuth client of type “Desktop app”, paste its client ID ' +
+					'here, and store its client secret under Settings → Keychain. A step-by-step guide is coming soon.',
 			)
 			.addText((text) =>
 				text

@@ -3,7 +3,7 @@
 	"name": "Downlink",
 	"version": "1.0.0",
 	"minAppVersion": "1.13.4",
-	"description": "Content metadata knowledge management system",
+	"description": "Content metadata knowledge management system.",
 	"author": "Awdio LLC",
 	"authorUrl": "https://awdio.org",
 	"fundingUrl": {
