@@ -1131,5 +1131,5 @@ note for the channel, one note per item — extends to anything with a feed:
 <p align="center">
   <img src="./media/logo.png" alt="logo" width="300"><br>
   Pull down, link up.<br>
-  © Awdio LLC. All rights reserved.
+  © 2026 Awdio LLC. Licensed under GPL-3.0.
 </p>

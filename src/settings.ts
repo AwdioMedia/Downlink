@@ -92,7 +92,7 @@ const ABOUT_LINKS: AboutLink[] = [
 	},
 	{
 		name: 'Support Downlink',
-		desc: 'Downlink is free to use. An optional license — pay what you want, or a commercial license for an organization — supports its development.',
+		desc: 'Downlink is free to use. An optional license — pay what you want, or a Standard License for an organization — supports its development.',
 		href: 'https://downlink.io',
 		text: 'downlink.io',
 	},

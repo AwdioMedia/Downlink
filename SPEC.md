@@ -707,5 +707,5 @@ Against the reference feed, after adding it and letting the refresh land:
 <p align="center">
   <img src="./media/logo.png" alt="logo" width="300"><br>
   Pull down, link up.<br>
-  © Awdio LLC. All rights reserved.
+  © 2026 Awdio LLC. Licensed under GPL-3.0.
 </p>

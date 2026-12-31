@@ -47,7 +47,7 @@ Exhaustive search without the algorithm. Instantly reference all your channels, 
 - `Shorts` get their own folder
 
 # 3 Support Downlink
-Downlink is free for personal, commercial, and non-profit use. We encourage you to purchase an <ins>optional</ins> license to support ongoing development. Licenses are non-refundable. MORE ON LICENSES COMING SOON.
+Downlink is free and open source under [GPL-3.0](./LICENSE) for personal, commercial, and non-profit use. We encourage you to purchase an <ins>optional</ins> license to support ongoing development. Licenses are non-refundable. MORE ON LICENSES COMING SOON.
 
 ## 3.1 Standard License
 COMING SOON
@@ -148,5 +148,5 @@ Highlights:
 <p align="center">
   <img src="./media/logo.png" alt="logo" width="300"><br>
   Pull down, link up.<br>
-  © Awdio LLC. All rights reserved.
+  © 2026 Awdio LLC. Licensed under GPL-3.0.
 </p>
