@@ -106,7 +106,7 @@ Downlink requires only the Obsidian Bases core plugin to function. Nothing else.
 > Yes, but only for channels you own/manage. Caption ingest requires valid Google Cloud OAuth credentials.
 
 **Do I need a Podcast Index API key?**
-> No. Further, Podcast Index search is opt-in; you must turn in on in settings. By contrast, Apple Podcasts is on by default. That said, both are optional. You can always add podcasts by pasting an RSS feed URL.
+> No. Further, Podcast Index search is opt-in; you must turn it on in settings. By contrast, Apple Podcasts is on by default. That said, both are optional. You can always add podcasts by pasting an RSS feed URL.
 
 **Mobile support?**
 > We are desktop only for now.
