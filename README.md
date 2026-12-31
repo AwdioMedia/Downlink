@@ -138,12 +138,9 @@ Downlink requires only the Obsidian Bases core plugin to function. Nothing else.
 >
 > Preview doesn't run on phones, tablets, or Obsidian Publish sites either.
 
-**Found a bug or have a question?**
-> Post in [Discussions](https://github.com/AwdioMedia/Downlink/discussions) or email us at [inbox@downlink.io](mailto:inbox@downlink.io). GitHub Issues are limited to maintainers.
-
 # 6 Help
-## 6.1 Documentation
-https://docs.downlink.io is coming soon.
+## 6.1 Bugs, Issues, and Discussions
+Post in [Discussions](https://github.com/AwdioMedia/Downlink/discussions) or email us at [inbox@downlink.io](mailto:inbox@downlink.io). GitHub Issues are limited to maintainers.
 
 ## 6.2 Video Tutorials
 Subscribe to our [YouTube channel (@down-link)](https://youtube.com/@down-link). We will soon be publishing tutorials on a rolling basis. Stay tuned.
