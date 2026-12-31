@@ -21,12 +21,8 @@
 // Pure Node: no `obsidian` import, nothing about feeds or notes. Everything here reports what
 // happened as a typed error, the FeedFetchError mould, so the caller can say *why* in one word.
 
-import { request as httpsRequest } from 'https';
-import { request as httpRequest } from 'http';
-import type { IncomingMessage, ClientRequest } from 'http';
-import { createWriteStream, promises as fsp } from 'fs';
-import { dirname } from 'path';
 import { formatBytes } from '../ui/format';
+import { createWriteStream, dirname, fsp, httpRequest, httpsRequest, pipeToFile, type HttpRequest, type HttpResponse } from './node';
 
 export type DownloadErrorKind =
 	/** The server answered with a status that isn't the file. */
@@ -169,7 +165,9 @@ export async function fetchText(url: string, options: FetchTextOptions): Promise
 	}
 
 	return new Promise((resolve, reject) => {
-		const chunks: Buffer[] = [];
+		// ignoreBOM keeps a leading byte-order mark in the text, rather than dropping it unseen.
+		const decoder = new TextDecoder('utf-8', { ignoreBOM: true });
+		let text = '';
 		let received = 0;
 		let settled = false;
 		const fail = (error: DownloadError): void => {
@@ -181,13 +179,13 @@ export async function fetchText(url: string, options: FetchTextOptions): Promise
 		response.socket?.setTimeout(timeoutMs, () => {
 			fail(new DownloadError('network', `${hostOf(finalUrl)} stopped sending.`, finalUrl));
 		});
-		response.on('data', (chunk: Buffer) => {
+		response.on('data', (chunk) => {
 			received += chunk.length;
 			if (received > maxBytes) {
 				fail(new DownloadError('size', `${hostOf(finalUrl)} sent more than a text file.`, finalUrl));
 				return;
 			}
-			chunks.push(chunk);
+			text += decoder.decode(chunk, { stream: true });
 		});
 		response.on('error', (error: unknown) => {
 			fail(asDownloadError(error, 'network', `Connection to ${hostOf(finalUrl)} dropped`, finalUrl));
@@ -198,7 +196,7 @@ export async function fetchText(url: string, options: FetchTextOptions): Promise
 		response.on('end', () => {
 			if (settled) return;
 			settled = true;
-			resolve({ finalUrl, text: Buffer.concat(chunks).toString('utf8') });
+			resolve({ finalUrl, text: text + decoder.decode() });
 		});
 	});
 }
@@ -213,7 +211,7 @@ async function openFinalResponse(
 	timeoutMs: number,
 	maxRedirects: number,
 	signal: AbortSignal | undefined,
-): Promise<{ response: IncomingMessage; finalUrl: string }> {
+): Promise<{ response: HttpResponse; finalUrl: string }> {
 	let current = url;
 	for (let hop = 0; ; hop++) {
 		const response = await openResponse(current, url, userAgent, timeoutMs, signal);
@@ -247,7 +245,7 @@ function openResponse(
 	userAgent: string,
 	timeoutMs: number,
 	signal: AbortSignal | undefined,
-): Promise<IncomingMessage> {
+): Promise<HttpResponse> {
 	return new Promise((resolve, reject) => {
 		let target: URL;
 		try {
@@ -262,7 +260,7 @@ function openResponse(
 			return;
 		}
 
-		const req: ClientRequest = make(
+		const req: HttpRequest = make(
 			target,
 			{ method: 'GET', headers: { 'User-Agent': userAgent, Accept: '*/*' } },
 			(response) => {
@@ -287,7 +285,7 @@ function openResponse(
 
 /** Streams the body to disk, verifying the length. Removes the partial on every failure. */
 function writeBody(
-	response: IncomingMessage,
+	response: HttpResponse,
 	destPath: string,
 	head: DownloadHead,
 	currentUrl: string,
@@ -322,7 +320,7 @@ function writeBody(
 			fail(new DownloadError('network', `${hostOf(currentUrl)} stopped sending.`, currentUrl));
 		});
 
-		response.on('data', (chunk: Buffer) => {
+		response.on('data', (chunk) => {
 			received += chunk.length;
 			onProgress?.(received, head.contentLength);
 		});
@@ -356,7 +354,7 @@ function writeBody(
 			resolve(received);
 		});
 
-		response.pipe(file);
+		pipeToFile(response, file);
 	});
 }
 
@@ -369,11 +367,10 @@ function writeBody(
 async function assertRoom(destPath: string, contentLength: number | undefined, url: string): Promise<void> {
 	await fsp.mkdir(dirname(destPath), { recursive: true });
 	if (contentLength === undefined) return;
-	const statfs = (fsp as { statfs?: (path: string) => Promise<{ bavail: number | bigint; bsize: number | bigint }> }).statfs;
-	if (!statfs) return;
+	if (!fsp.statfs) return;
 	try {
-		const stats = await statfs(dirname(destPath));
-		const free = Number(stats.bavail) * Number(stats.bsize);
+		const stats = await fsp.statfs(dirname(destPath));
+		const free = stats.bavail * stats.bsize;
 		const margin = 256 * 1024 * 1024;
 		if (free < contentLength + margin) {
 			throw new DownloadError('disk', `Not enough free disk space for a ${formatBytes(contentLength)} file.`, url);

@@ -566,7 +566,7 @@ body {
 
 .downlink-lightbox-caption-description a:hover {
 	opacity: 1;
-	text-decoration-thickness: 2px;
+	text-underline-offset: 0.3em;
 }
 
 /* The way out to the page this pane describes — under the avatar in a row, last in the caption when
@@ -850,7 +850,7 @@ body {
 .downlink-lightbox-listing-description a:hover,
 .downlink-lightbox-listing-link:hover {
 	opacity: 1;
-	text-decoration-thickness: 2px;
+	text-underline-offset: 0.3em;
 }
 
 .downlink-lightbox-listing-link {
@@ -1480,7 +1480,7 @@ button.downlink-lightbox-action:disabled:hover {
 	grid-template-areas:
 		'stage aside'
 		'transport aside';
-	column-gap: var(--size-4-4);
+	gap: 0 var(--size-4-4);
 	background-color: var(--background-primary);
 	padding: var(--size-4-3);
 }
@@ -1545,9 +1545,9 @@ button.downlink-lightbox-action:disabled:hover {
 
 /* The button exists only where there is a panel to open — in fullscreen, once the caller has put
  * something in the aside. For the Preview panel that's the header, drawn on entry; the Review view's
- * player fills nothing and never shows the button. :has() rather than a class the player sets, so the
- * player needn't be told what its caller did. */
-.downlink-preview-player:fullscreen:has(.downlink-preview-player-aside:not(:empty)) .downlink-preview-info {
+ * player fills nothing and never shows the button. The player sets `has-aside` for a caller that
+ * listens for the aside opening, which is one that fills it. */
+.downlink-preview-player.has-aside:fullscreen .downlink-preview-info {
 	display: flex;
 }
 
@@ -1555,11 +1555,11 @@ button.downlink-lightbox-action:disabled:hover {
  * child carries moves onto this one while it's shown, so the free space splits between the rate and
  * *this*, and the two controls about how you're watching sit together at the edge. Without it the row
  * read `gauge · info … maximize`, which paired the panel with the speed. */
-.downlink-preview-player:fullscreen:has(.downlink-preview-player-aside:not(:empty)) .downlink-preview-info {
+.downlink-preview-player.has-aside:fullscreen .downlink-preview-info {
 	margin-left: auto;
 }
 
-.downlink-preview-player:fullscreen:has(.downlink-preview-player-aside:not(:empty))
+.downlink-preview-player.has-aside:fullscreen
 	.downlink-preview-button-group.is-end
 	> :last-child {
 	margin-left: 0;
@@ -1797,15 +1797,15 @@ a.downlink-preview-meta-subtitle:hover {
  * value onto the clipboard, which is why the affordance has to be visible at all. */
 .downlink-preview-meta-copyable {
 	cursor: pointer;
-	text-decoration-line: underline;
-	text-decoration-style: dotted;
-	text-decoration-color: transparent;
-	text-underline-offset: 0.2em;
-	transition: text-decoration-color 100ms ease-in-out;
+	/* A border rather than a dotted text-decoration, which Obsidian's review reports as only partly
+	 * supported. The margin gives back the pixel it takes, so the row stays the height of its neighbours. */
+	border-bottom: 1px dotted transparent;
+	margin-bottom: -1px;
+	transition: border-color 100ms ease-in-out;
 }
 
 .downlink-preview-meta-copyable:hover {
-	text-decoration-color: var(--text-faint);
+	border-bottom-color: var(--text-faint);
 }
 
 /* Linked values (an episode's Podcast row points at the show note). Needed even though the anchor
@@ -2436,14 +2436,14 @@ button.downlink-preview-transcript-follow[hidden] {
  * word per line. Turn the setting off and the same table reads fine, which is what made it look
  * like Downlink's bug rather than a layout constraint.
  *
- * Capping the cells that hold a URL is what gives the title its width back. The note carries
+ * Capping the link is what gives the title its width back. The note carries
  * `cssclasses: [downlink-chapters]` (see CHAPTERS_CSS_CLASS in src/feeds/chapters.ts), which
  * Obsidian puts on `.markdown-preview-view` in reading view and `.markdown-source-view` in Live
  * Preview — one class for both, and the reason the hook is per-note rather than per-table is that a
  * Live Preview table is a CodeMirror widget no markdown post-processor ever sees.
  *
- * Keyed on the cell holding a link rather than on which column it is: the columns have been
- * reordered once already, and notes written by that build still sit in vaults with `Link` third.
+ * Keyed on the link rather than on which column it is: the columns have been reordered once already,
+ * and notes written by that build still sit in vaults with `Link` third.
  *
  * A **descendant** anchor, not a child one. Live Preview moves a cell's rendered content into a
  * `div.table-cell-wrapper` of its own (verified in app.js), so `td > a` matches in reading view and
@@ -2453,28 +2453,21 @@ button.downlink-preview-transcript-follow[hidden] {
  * click handler tests for one. Matching several costs nothing here — the only other thing in a
  * chapters row is a title and a timecode.
  *
- * `--table-column-max-width` is core's own variable, consumed as `max-width` by `.markdown-rendered
- * th, td` — which Live Preview's table widget matches too, since its container carries
- * `markdown-rendered`. Setting the variable rather than the property leaves core's own declaration
- * to do the work, so there's no specificity to fight. Chromium does honour `max-width` on a cell in
- * auto table layout — it clamps the column's max-content contribution — which is the whole
- * mechanism here; 28ch is where a long chapter URL stops taking the title's width without becoming
- * a column of eight-line cells itself. */
-.downlink-chapters td:has(a[href]),
-.downlink-chapters td:has(.cm-url),
-.downlink-chapters td:has(.cm-link),
-.downlink-chapters td:has(.cm-underline) {
-	--table-column-max-width: 28ch;
+ * The cap is on the link and not its cell because a cell can only be picked out by its link with
+ * `:has()`, which Obsidian's review warns about. An inline-block's `max-width` limits what it asks of
+ * the column just as the cell's own would, and the two lay a table out within a few pixels of each
+ * other. 28ch is where a long chapter URL stops taking the title's width without becoming a column of
+ * eight-line cells itself.
+ *
+ * Setting the wrap on the link also settles it in the cell being edited, where core puts
+ * `overflow-wrap: normal` on the nested editor: the link only inherits that, so its own value wins. */
+.downlink-chapters td a[href],
+.downlink-chapters td .cm-url,
+.downlink-chapters td .cm-link,
+.downlink-chapters td .cm-underline {
+	display: inline-block;
+	max-width: 28ch;
 	/* A URL has no spaces to break at, and core sets `word-break: normal` on rendered tables. */
-	overflow-wrap: anywhere;
-}
-
-/* The same, one level in. Live Preview renders each cell as its own editor and sets `overflow-wrap:
- * normal` on it at (0,5,0) — so the wrap has to be re-asserted at more than that, or the URL sails
- * straight past the cap above. */
-.markdown-source-view.downlink-chapters .cm-table-widget td:has(.cm-url) .cm-content.cm-lineWrapping,
-.markdown-source-view.downlink-chapters .cm-table-widget td:has(.cm-link) .cm-content.cm-lineWrapping,
-.markdown-source-view.downlink-chapters .cm-table-widget td:has(.cm-underline) .cm-content.cm-lineWrapping {
 	overflow-wrap: anywhere;
 }
 
@@ -2583,9 +2576,10 @@ button.downlink-preview-transcript-follow[hidden] {
 	display: none;
 }
 
-/* Obsidian hides the tab icon for every plain note tab by default; Downlink notes opt back in. */
-.workspace-tab-header.downlink-note-tab .workspace-tab-header-inner-icon {
-	display: flex !important;
+/* Obsidian hides the tab icon for every plain note tab by default; Downlink notes opt back in. The
+ * selector is Obsidian's own for hiding it, plus Downlink's class, which is what outranks it. */
+.workspace .mod-root .workspace-tab-header.downlink-note-tab[data-type='markdown'] .workspace-tab-header-inner-icon {
+	display: flex;
 }
 
 /* No max-width, deliberately. This element is `.view-content` itself — the leaf's scroll container —
@@ -3251,12 +3245,6 @@ button.downlink-tab {
 .downlink-subfolder-setting .setting-item-control {
 	justify-content: flex-start;
 	margin-top: var(--size-4-2);
-}
-
-/* Feed type is a per-feed answer, and networks are a podcast idea — the row is kept in the DOM so
- * the modal doesn't reflow as the type changes, but takes no space while a YouTube feed is selected. */
-.downlink-hidden {
-	display: none !important;
 }
 
 .downlink-empty-state {

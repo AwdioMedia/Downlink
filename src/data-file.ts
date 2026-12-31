@@ -1,4 +1,5 @@
-import { DataAdapter, Notice, Plugin, moment } from 'obsidian';
+import { DataAdapter, Notice, Plugin } from 'obsidian';
+import { moment } from './utils/moment';
 
 /**
  * Reads `data.json` in place of `Plugin.loadData`, keeping a last-good copy beside it, putting that

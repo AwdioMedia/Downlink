@@ -183,8 +183,8 @@ export class ImageLightbox {
 		// Carries Downlink's own class alongside core's. Core's are undocumented internals, so
 		// styles.css re-states the handful of rules that keep this usable — full-viewport backdrop,
 		// contained image, legible title — and a rename upstream makes it look plain, not broken.
-		this.containerEl = this.doc.createElement('div');
-		this.containerEl.addClass('lightbox', 'downlink-lightbox');
+		// Made in the main document; open() moves it into this one's.
+		this.containerEl = createDiv({ cls: ['lightbox', 'downlink-lightbox'] });
 		this.containerEl.tabIndex = -1;
 		this.containerEl.createDiv('lightbox-bg');
 
@@ -198,8 +198,7 @@ export class ImageLightbox {
 		closeEl.addEventListener('click', () => this.close());
 
 		for (const image of images) {
-			const wrapperEl = this.doc.createElement('div');
-			wrapperEl.addClass('media-wrapper');
+			const wrapperEl = createDiv({ cls: 'media-wrapper' });
 			// The banner, the caption and the listing are built into the wrapper rather than beside
 			// it, because the wrappers are already one per image and showActive() swaps one in whole —
 			// so a pane with four parts navigates exactly as a pane with one does, with no change to

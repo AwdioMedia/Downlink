@@ -211,7 +211,8 @@ export class AddFeedModal extends Modal {
 		const setting = this.networkSetting;
 		if (!setting) return;
 
-		setting.settingEl.toggleClass('downlink-hidden', this.type !== 'podcast');
+		// Kept in the DOM, so the modal doesn't reflow as the type changes, but taking no space.
+		setting.settingEl.toggle(this.type === 'podcast');
 		setting.controlEl.empty();
 		if (this.type !== 'podcast') return;
 

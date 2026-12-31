@@ -9,18 +9,19 @@
 // 127.0.0.1. The port is dynamic, so the redirect URI is built here and handed back for the
 // authorization URL and the token exchange both, which Google requires to match byte for byte.
 //
-// Node's `http`, imported statically. The plugin is desktop-only (manifest.json), under which the
-// obsidianmd lint rule against Node imports is switched off and Node's globals are on, while a bare
-// `require()` is an error under the type-checked config — and esbuild externalizes Node built-ins, so
-// the bundle emits `require("http")` at runtime, which is what works in Obsidian's renderer. The
-// Platform guard is documentation of the same fact rather than a reachable branch.
+// Node's `http`, imported statically (through src/utils/node.ts, which gives it its types). The
+// plugin is desktop-only (manifest.json), under which the obsidianmd lint rule against Node imports
+// is switched off and Node's globals are on, while a bare `require()` is an error under the
+// type-checked config — and esbuild externalizes Node built-ins, so the bundle emits
+// `require("http")` at runtime, which is what works in Obsidian's renderer. The Platform guard is
+// documentation of the same fact rather than a reachable branch.
 //
 // The listener reports what happened as data rather than throwing, and knows nothing about Downlink's
 // OAuth vocabulary: youtube-oauth.ts turns an outcome into the error it means. That keeps this module
 // free of an import back into the one that imports it.
 
 import { Platform } from 'obsidian';
-import { createServer, type ServerResponse } from 'http';
+import { createServer, type ServerReply } from '../utils/node';
 
 /** How long the browser has to come back before the connection attempt is given up. */
 export const LOOPBACK_TIMEOUT_MS = 5 * 60 * 1000;
@@ -103,8 +104,7 @@ export function listenForAuthorizationCode(options: {
 
 		const close = (): void => {
 			server.close();
-			// Node 18.2+; soft-checked because the type ships with @types/node but the runtime is Electron's.
-			(server as { closeAllConnections?: () => void }).closeAllConnections?.();
+			server.closeAllConnections?.();
 		};
 
 		server.once('error', (error: Error) => {
@@ -136,7 +136,7 @@ export function listenForAuthorizationCode(options: {
 	});
 }
 
-function respond(response: ServerResponse, status: number, body: string): void {
+function respond(response: ServerReply, status: number, body: string): void {
 	response.writeHead(status, {
 		'Content-Type': 'text/html; charset=utf-8',
 		'Cache-Control': 'no-store',

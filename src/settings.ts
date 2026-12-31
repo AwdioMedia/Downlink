@@ -1,4 +1,4 @@
-import { App, Notice, PluginSettingTab, SecretComponent, Setting, moment } from 'obsidian';
+import { App, Notice, PluginSettingTab, SecretComponent, Setting } from 'obsidian';
 import DownlinkPlugin from './main';
 import { accountLabel, disconnectYouTubeAccount, youtubeAccountState } from './feeds/youtube-oauth';
 import { connectYouTubeAccount } from './ui/youtube-connect-modal';
@@ -7,6 +7,7 @@ import { REFRESH_INTERVAL_OPTIONS } from './feeds/refresh-scheduler';
 // fill this dropdown and the menu on the jump buttons themselves, so neither can drift from the other.
 import { SKIP_INTERVAL_OPTIONS } from './ui/media-player';
 import { NEEDS_MODIFIED_DATE_FALLBACK } from './utils/file-times';
+import { moment } from './utils/moment';
 // The subfolders module owns the option list for the same reason refresh-scheduler owns the refresh
 // intervals: this dropdown, the add-feed picker and the feed settings modal all read it.
 import { SUBFOLDER_STRUCTURE_OPTIONS, YOUTUBE_SUBFOLDER_STRUCTURE_OPTIONS } from './feeds/subfolders';
@@ -410,6 +411,11 @@ export class DownlinkSettingTab extends PluginSettingTab {
 		this.activeTab = tab;
 	}
 
+	/** Obsidian's call, on opening the tab. Downlink's own redraws go to `render`. */
+	display(): void {
+		this.render();
+	}
+
 	/**
 	 * Draws the tab bar and the active tab's rows, and nothing else.
 	 *
@@ -418,7 +424,7 @@ export class DownlinkSettingTab extends PluginSettingTab {
 	 * change (the keychain links, the account, the modified-date toggle), so a redraw is the one path
 	 * every row is already built for, and each row reads the settings fresh when it's drawn.
 	 */
-	display(): void {
+	private render(): void {
 		const { containerEl } = this;
 
 		containerEl.empty();
@@ -461,7 +467,7 @@ export class DownlinkSettingTab extends PluginSettingTab {
 	 */
 	private switchTab(tab: SettingsTabId): void {
 		this.activeTab = tab;
-		this.display();
+		this.render();
 
 		// Whichever of these scrolls — the tab's own element or the container Obsidian puts it in —
 		// goes back to the top. scrollTop on an element that doesn't scroll is a no-op, so there's no
@@ -922,7 +928,7 @@ export class DownlinkSettingTab extends PluginSettingTab {
 					await this.plugin.saveSettings();
 					// Redrawn so switching it off on a machine that doesn't need it takes the control away
 					// with it, rather than leaving a toggle that no longer applies here sitting on the General tab.
-					this.display();
+					this.render();
 				}),
 			);
 
@@ -1015,7 +1021,7 @@ export class DownlinkSettingTab extends PluginSettingTab {
 					options.apply(secretId ?? '');
 					// Re-render so the description above tracks the change; the component itself has
 					// already repainted its own masked value by this point.
-					void this.plugin.saveSettings().then(() => this.display());
+					void this.plugin.saveSettings().then(() => this.render());
 				});
 
 			// Obsidian labels the button "Link..." — the ellipsis is its convention for "opens a dialog",
@@ -1073,12 +1079,12 @@ export class DownlinkSettingTab extends PluginSettingTab {
 		const state = youtubeAccountState(this.plugin);
 		const connect = async (): Promise<void> => {
 			await connectYouTubeAccount(this.plugin);
-			this.display();
+			this.render();
 		};
 		const disconnect = async (): Promise<void> => {
 			await disconnectYouTubeAccount(this.plugin);
 			new Notice('Downlink: YouTube account disconnected.');
-			this.display();
+			this.render();
 		};
 
 		const account = new Setting(containerEl).setName('YouTube account').setDesc(

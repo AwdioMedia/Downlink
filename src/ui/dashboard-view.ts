@@ -3,7 +3,7 @@
 // here is read from the in-memory manifest/feed-registry/activity-log (backed by data.json),
 // never by scanning note YAML, so it stays cheap regardless of vault size.
 
-import { ItemView, Menu, Notice, Scope, TFile, WorkspaceLeaf, debounce, moment, setIcon } from 'obsidian';
+import { ItemView, Menu, Notice, Scope, TFile, WorkspaceLeaf, debounce, setIcon } from 'obsidian';
 import DownlinkPlugin from '../main';
 import { addFeed } from '../feeds/add-feed';
 import { refreshFeed } from '../feeds/refresh-feed';
@@ -41,6 +41,7 @@ import { formatBytes } from './format';
 import { accountLabel, youtubeReconnectDue } from '../feeds/youtube-oauth';
 import { captionReconnectDue } from '../feeds/caption-sync';
 import { connectYouTubeAccount } from './youtube-connect-modal';
+import { moment } from '../utils/moment';
 import { DownlinkFeed, DownlinkFeedSort, DownlinkFeedType } from '../types';
 import logoDataUrl from '../../media/logo.png';
 

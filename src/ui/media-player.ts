@@ -182,7 +182,8 @@ export interface MediaPlayerOptions {
 	 */
 	onFullscreenChange?: (active: boolean) => void;
 	/** The fullscreen aside has been opened or closed by the `info` button. The pane inside it was
-	 *  `display: none` while closed, so anything that measures itself has to do so now. */
+	 *  `display: none` while closed, so anything that measures itself has to do so now. Passing this is
+	 *  also what puts the button there, so a caller that fills the aside must. */
 	onAsideToggle?: (open: boolean) => void;
 	skipIntervals: () => SkipIntervals;
 	/**
@@ -427,8 +428,8 @@ export class MediaPlayer {
 		// **last child** to the right edge with an auto margin (see .downlink-preview-button-group.is-end
 		// in styles.css), and :last-child is a fact about the DOM rather than about what's displayed —
 		// so a hidden button appended after fullscreen would take that margin and let the group collapse
-		// leftwards in the sidebar. Shown only by the stylesheet, in fullscreen, once the aside has
-		// something in it; the player never toggles its visibility itself.
+		// leftwards in the sidebar. Shown only by the stylesheet, in fullscreen, for a caller that
+		// draws in the aside: `has-aside`, below.
 		const asideId = `downlink-preview-aside-${++asideSequence}`;
 		this.asideButtonEl = this.createButton(
 			endEl,
@@ -451,6 +452,10 @@ export class MediaPlayer {
 			cls: 'downlink-preview-player-aside',
 			attr: { id: asideId, role: 'complementary', 'aria-label': 'Episode details' },
 		});
+
+		// A caller that fills the aside is one that listens for it opening: the Preview panel does, and
+		// the Review view, which leaves it empty, doesn't. So that's what decides whether there's a button.
+		this.rootEl.toggleClass('has-aside', this.options.onAsideToggle !== undefined);
 
 		this.doc.addEventListener('fullscreenchange', this.onFullscreenChange);
 		this.doc.addEventListener('keydown', this.onKeyDown, true);

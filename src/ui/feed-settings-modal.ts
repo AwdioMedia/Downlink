@@ -1,4 +1,4 @@
-import { App, ButtonComponent, Modal, Notice, Setting, TFile, moment, setIcon } from 'obsidian';
+import { App, ButtonComponent, Modal, Notice, Setting, TFile, setIcon } from 'obsidian';
 import DownlinkPlugin from '../main';
 import { refreshFeed } from '../feeds/refresh-feed';
 import {
@@ -29,6 +29,7 @@ import { CAPTIONS_PER_REFRESH, CaptionsGate, captionStatusLine, captionsGate } f
 import { accountLabel, youtubeReconnectDue } from '../feeds/youtube-oauth';
 import { promptPlaylistLinks, promptPodcastLinks } from './link-podcast-modal';
 import { renderTabs, stickToScrollerTop } from './tabs';
+import { moment } from '../utils/moment';
 import { confirmEnableDownloads, DownloadKind } from './enable-downloads-modal';
 import { UPDATE_KINDS, storedUpdateMode, updateModeChoices, updateModeFor } from '../feeds/update-mode';
 import {

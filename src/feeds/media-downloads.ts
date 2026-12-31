@@ -25,14 +25,13 @@
 // manifest, since only a note can carry a `downlink-id`.
 
 import { FileSystemAdapter, normalizePath, Notice, requestUrl, TFile } from 'obsidian';
-import { existsSync, promises as fsp, statSync } from 'fs';
-import { dirname, join } from 'path';
 import DownlinkPlugin from '../main';
 import { DownlinkFeed, DownlinkManifestEntry } from '../types';
 import { ProgressNotice } from '../ui/progress-notice';
 import { DownloadError, downloadToFile, hostOf } from '../utils/download-to-file';
 import { formatBytes } from '../ui/format';
 import { extensionFor, IMAGE_EXTENSIONS, isTextContentType, MEDIA_EXTENSIONS } from '../utils/media-extensions';
+import { dirname, existsSync, fsp, join, statSync } from '../utils/node';
 import { ensureFolder, uniqueFilePath } from '../utils/vault-paths';
 import { resolveLink } from '../utils/wikilinks';
 import { downlinkUserAgent } from './user-agent';

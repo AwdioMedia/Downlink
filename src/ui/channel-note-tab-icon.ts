@@ -11,7 +11,7 @@
 //   { display: none; }
 // so no amount of writing into that element matters until something overrides that rule for
 // this specific tab. We mark the tab header with a `downlink-note-tab` class (see styles.css
-// for the matching `display: flex !important` override) and set the icon, both from a wrap
+// for the matching, more specific `display: flex`) and set the icon, both from a wrap
 // around WorkspaceLeaf.prototype.updateHeader — Obsidian re-derives and redraws the tab icon
 // from `leaf.view.getIcon()` on every header refresh (title/focus/reorder changes), so
 // patching anything *before* that redraw loses the race; running after it, by wrapping the

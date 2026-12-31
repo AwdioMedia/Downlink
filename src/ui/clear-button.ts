@@ -52,7 +52,7 @@ export function addClearButton(input: HTMLInputElement, options: ClearButtonOpti
 	});
 	setIcon(button, 'circle-x');
 
-	const sync = () => button.toggleClass('downlink-hidden', input.value === '');
+	const sync = () => button.toggle(input.value !== '');
 
 	const clear = (): boolean => {
 		if (input.value === '') return false;
