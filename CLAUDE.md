@@ -33,6 +33,18 @@ Podcast Production Companies and YouTube Channel Managers:
 - users will never be required to download any other community plugins in order for Downlink to operate
 - Access Bases via `app.internalPlugins` (core plugins), not `app.plugins` (community plugins), to keep this guarantee true in practice
 
+# Releasing
+- **Never push a version number to `main` before the GitHub release with that number is published.** `manifest.json` on `main` is live: Obsidian reads the version from it, then downloads the release whose tag matches. With no such release, installing or updating Downlink from the plugin browser can fail for everyone until one is published. Pushing `main` is never "users get nothing yet" when `manifest.json` changed.
+- What happened, 2026-12-30: the 1.0.1 version change was pushed to `main` ahead of a preview scan, with the tag and release left for afterwards. `main` advertised a version that didn't exist until 1.0.1 was hurried out that night.
+- The order for every release:
+  1. On a branch that already contains everything on `main`, commit the fixes and the version change (`npm version x.y.z --no-git-tag-version`, which updates `manifest.json`, `versions.json`, `package.json` and `package-lock.json`). Run the build, lint and `npm test`, then push the branch.
+  2. Josh runs **Review branch** on that branch in Obsidian's dashboard. Fix what it finds now, because a published version can only be corrected by a new one.
+  3. Tag the branch's last commit `x.y.z` (no `v`) and push the tag. The release workflow builds a **draft** release; check it has `main.js`, `manifest.json` and `styles.css`.
+  4. Josh publishes the draft.
+  5. Only then fast-forward `main` to the tagged commit and push it. Josh presses **Check for new releases** in the dashboard.
+- Never give a branch the same name as a version. The tag needs that name, and Git can't tell the two apart; use something like `fixes-1.0.2`.
+- README-only changes can go to `main` without a release.
+
 # Topic rules
 Design rationale for each subsystem lives in `.claude/rules/`, one file per topic. Each loads automatically when you read a source file it is scoped to (its `paths:` frontmatter). For a cross-cutting change, or a file no rule is scoped to, read the relevant rule file directly before editing.
 - `vault-layout.md` — Vault layout: one folder per feed, folder notes, explorer badges, titles, graph labels
