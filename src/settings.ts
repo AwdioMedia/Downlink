@@ -736,8 +736,9 @@ export class DownlinkSettingTab extends PluginSettingTab {
 		title.createSpan({ cls: 'downlink-about-version', text: `Version ${manifest.version}` });
 		header.createEl('p', {
 			text:
-				'Downlink turns feeds — podcasts, YouTube channels, blogs — into notes in your vault, with ' +
-				'structured properties that Bases can query, so your archive stays on your own disk.',
+				'Downlink is a content metadata knowledge management system (KMS). We transform your already ' +
+				'published podcast and YouTube content into easily searchable databases. Simply add your feeds ' +
+				'and we do the rest.',
 		});
 		const byline = header.createEl('p', { cls: 'downlink-about-byline' });
 		byline.appendText('Made by ');
